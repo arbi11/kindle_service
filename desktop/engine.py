@@ -29,6 +29,7 @@ from .medium import freedium_address, creator_list, fetch_freedium, resolve_crea
 from .publications import Publications, select_articles
 from .publication_browser import PublicationBrowser
 from .agent import PiSelection, PiTextReview
+from .meetings import Meetings
 
 log = logging.getLogger("daily-edition")
 
@@ -36,6 +37,7 @@ log = logging.getLogger("daily-edition")
 class Engine:
     def __init__(self, store, secrets):
         self.store, self.secrets = store, secrets
+        self.meetings = Meetings(store)
         self.catalogue = Catalogue()
         self.catalogue.get("publications").browser = PublicationBrowser(store.root)
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="edition-worker")
@@ -62,7 +64,7 @@ class Engine:
                 "transcribe": {"openai_model": "gpt-transcribe", "cloud_max_minutes_per_video": s["audio_minutes_per_video"]}}
 
     def submit(self, kind, payload=None):
-        allowed = {"prepare", "send", "test_ai", "test_raindrop", "test_smtp", "add_youtube", "add_subscription", "import_freedium", "login_publication", "import_legacy", "import_epub"}
+        allowed = {"prepare", "send", "test_ai", "test_raindrop", "test_smtp", "add_youtube", "add_subscription", "import_freedium", "login_publication", "import_legacy", "import_epub", "meeting_chat", "meeting_replay"}
         if kind not in allowed:
             raise ValueError("Unknown task")
         with self.store.lock:
@@ -82,6 +84,17 @@ class Engine:
                 error = self.secrets.redact(exc)
                 self.store.finish_job(job_id, error=error or "The task could not finish. Please try again.")
                 log.warning("%s: %s", kind, error)
+
+    def job_meeting_chat(self, job_id, payload):
+        self.store.progress(job_id, "Reading the shared conversation…", 10)
+        context_id = self.meetings.attach_chat(payload.get('project_id'), payload)
+        return {'message': 'Conversation added to this project.', 'context_id': context_id}
+
+    def job_meeting_replay(self, job_id, payload):
+        settings = self.store.settings()
+        return self.meetings.replay(payload.get('meeting_id'), payload.get('minutes', 5), self.config()['shared'],
+            self.secrets.get(settings['provider'] + '_key'), settings['model'],
+            lambda message, percent: self.store.progress(job_id, message, percent), self.closed.is_set)
 
     def job_add_youtube(self, job_id, payload):
         query = str(payload.get("url", "")).strip()

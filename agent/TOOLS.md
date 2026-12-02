@@ -60,3 +60,13 @@ models, usage, source URLs and a text hash. They are stored in owner-only
 also included in `jobs.result.text_checks`. They contain no article bodies or keys.
 
 API contract: https://developers.openai.com/api/docs/guides/decisions
+
+## Review a meeting segment
+
+This is a separate Pi run; publication tools are not present. The host supplies
+scoped context before the model starts. Its only tool is
+`propose_meeting_updates`, called once. The run is capped at three model turns and 90
+seconds. It proposes up to six changes to supported meeting cards, using supplied
+evidence IDs and verbatim quotes. The host validates state changes and citations
+before writing. There are no browsing, shell, filesystem, login or delivery tools.
+See [Meetings behavior](../MEETINGS.md) for replay, confirmation and input limits.

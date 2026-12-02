@@ -221,7 +221,7 @@ def main():
         raise RuntimeError('The bundle contains unrelated optional Qt components: ' + ', '.join(unused))
     (target / 'agent').mkdir(exist_ok=True)
     shutil.copy2(ROOT / 'agent/TOOLS.md', target / 'agent/TOOLS.md')
-    for source, name in [('desktop/COPYRIGHT.txt', 'COPYRIGHT.txt'), ('INSTALL.md', 'READ-ME.txt')]:
+    for source, name in [('desktop/COPYRIGHT.txt', 'COPYRIGHT.txt'), ('INSTALL.md', 'READ-ME.txt'), ('MEETINGS.md', 'MEETINGS.txt')]:
         shutil.copy2(ROOT / source, target / name)
     notices(target)
     if system == 'Linux':

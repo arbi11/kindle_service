@@ -348,3 +348,10 @@ and are retained as historical workflow fixtures. They are not the current
 navigation checks. Backend connection/import/delivery tests remain in the offline
 Python suite; `tests/navigation.test.cjs` covers the current navigation state and
 runs in CI.
+## Meetings recording preview
+
+The development build adds **Meetings** for project briefs, PDF attachments,
+ChatGPT shared/pasted conversation snapshots and chronological recording tests.
+See [Meetings setup and limits](MEETINGS.md). This is a separate workspace; it
+does not alter article collection or send editions. Live audio capture and
+automatic conversation synchronization are not implemented.

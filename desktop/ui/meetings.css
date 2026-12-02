@@ -1,0 +1,26 @@
+.meeting-section{padding:24px 0;border-top:1px solid var(--line)}
+.meeting-section h2{font:500 22px/1.35 var(--serif,Georgia,serif);margin:0 0 16px}
+.meeting-section .hint{display:block;line-height:1.65;margin:9px 0}
+.meeting-section summary{cursor:pointer;color:var(--ink);font-size:14px;line-height:1.6}
+.meeting-section summary.meeting-section-title{font:500 20px/1.5 var(--serif,Georgia,serif)}
+.meeting-section details[open]>summary.meeting-section-title{margin-bottom:18px}
+.meeting-resolved{padding:16px 0;border-top:1px solid var(--line)}
+.meeting-form{margin-top:18px;max-width:680px}.meeting-form .field{margin-bottom:16px}
+.meeting-form textarea{min-height:110px;resize:vertical}.meeting-form details{margin:14px 0}
+.meeting-project-bar,.meeting-replay,.meeting-status{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.meeting-project-bar{margin:0 0 25px}.meeting-project-bar .field{flex:1;margin:0;min-width:180px}
+.meeting-context-list{margin-bottom:16px}.meeting-source{padding:10px 0;border-bottom:1px solid var(--line)}
+.meeting-source strong{font-weight:500;font-size:14px;overflow-wrap:anywhere}.meeting-source .hint{margin:4px 0}
+.meeting-file-label{position:relative;cursor:pointer;overflow:hidden}.meeting-file-label input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%}
+.meeting-replay{align-items:end;margin:18px 0}.meeting-replay .field{width:170px;margin:0}
+.meeting-status{margin-bottom:15px}.meeting-status h2{margin:0}.meeting-status .text-btn{margin-left:auto}
+.meeting-card{padding:20px 0;border-top:1px solid var(--line)}
+.meeting-card h3{font-size:18px;line-height:1.5;margin:12px 0 7px;color:var(--ink)}
+.meeting-card p{font-size:14px;line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere}
+.meeting-card-meta{display:flex;gap:12px;align-items:center;flex-wrap:wrap;font-size:11px;color:var(--muted)}
+.meeting-card-meta strong{font-weight:500;color:var(--green)}.meeting-card.is-resolved{opacity:.76}
+.meeting-citations{margin:13px 0}.meeting-citations summary{font-size:12px}
+.meeting-citations blockquote{margin:12px 0;padding:0 0 0 14px;border-left:2px solid var(--line);font-size:13px;line-height:1.65;color:var(--muted)}
+.meeting-transcript{border-top:1px solid var(--line);padding-top:18px;margin-top:16px}.meeting-transcript p{font-size:13px;line-height:1.7;white-space:pre-wrap}
+.meeting-evidence-text{max-height:60vh;overflow:auto;white-space:pre-wrap;font-size:15px;line-height:1.8}
+.meeting-audio{display:block;width:100%;margin:16px 0}

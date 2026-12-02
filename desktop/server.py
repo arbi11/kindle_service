@@ -24,6 +24,7 @@ from .publications import publication_values
 from .knowledge import load as load_knowledge, graph as knowledge_graph, PILOT_FILE
 from .secrets import Secrets, NAMES
 from .store import DEFAULTS, Store, now, private_write, uid
+from .meeting_inputs import MAX_PDF, MAX_RECORDING, AUDIO_SUFFIXES
 
 ASSETS = Path(__file__).resolve().parent / "ui"
 
@@ -219,6 +220,18 @@ class Handler(BaseHTTPRequestHandler):
                 self.json(self.app.bootstrap())
             elif path == "/api/connections":
                 self.json({"connections": self.app.engine.catalogue.public(self.app.store.sources())})
+            elif path == '/api/meeting-projects':
+                self.json({'projects': self.app.engine.meetings.projects()})
+            elif re.fullmatch(r'/api/meeting-projects/[a-f0-9]{32}', path):
+                self.json(self.app.engine.meetings.workspace(path.rsplit('/', 1)[1]))
+            elif re.fullmatch(r'/api/meeting-sessions/[a-f0-9]{32}', path):
+                self.json(self.app.engine.meetings.view(path.rsplit('/', 1)[1]))
+            elif re.fullmatch(r'/api/meeting-evidence/(?:ctx|seg)_[a-f0-9]{32}_\d+', path):
+                self.json(self.app.engine.meetings.evidence(path.rsplit('/', 1)[1]))
+            elif re.fullmatch(r'/api/meeting-evidence/seg_[a-f0-9]{32}_\d+/audio', path):
+                payload = self.app.engine.meetings.audio_clip(path.split('/')[-2]).read_bytes()
+                self.headers_common('audio/wav', len(payload))
+                self.wfile.write(payload)
             elif path == "/api/knowledge":
                 self.json(load_knowledge(self.app.store))
             elif path == "/api/knowledge/graph":
@@ -250,7 +263,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.wfile.write(payload)
             else:
                 assets = {"/": "index.html", "/app.css": "app.css", "/theme.css": "theme.css", "/workspace.css": "workspace.css", "/app.js": "app.js", "/icon.svg": "icon.svg",
-                          "/knowledge-graph.js": "knowledge-graph.js",
+                          "/knowledge-graph.js": "knowledge-graph.js", "/meetings.js": "meetings.js", "/meetings.css": "meetings.css",
                           "/vendor/vis-network.min.js": "vendor/vis-network/vis-network.min.js"}
                 if path not in assets:
                     self.json({"error": "Not found"}, 404)
@@ -273,6 +286,50 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:
             self.json({"error": self.app.secrets.redact(exc)}, 500)
 
+    def meeting_upload(self):
+        file = None
+        try:
+            parsed = urlparse(self.path)
+            params = parse_qs(parsed.query)
+            project_id = params.get('project_id', [''])[0]
+            self.app.engine.meetings.project(project_id)
+            name = Path(params.get('filename', [''])[0].replace('\\', '/')).name
+            if not name or len(name) > 200:
+                raise ValueError('Choose a file with a name shorter than 200 characters.')
+            suffix = Path(name).suffix.lower()
+            pdf, conversation = parsed.path.endswith('/pdf'), parsed.path.endswith('/conversation')
+            maximum = MAX_PDF if pdf else 4 * 1024 * 1024 if conversation else MAX_RECORDING
+            if suffix not in ({'.pdf'} if pdf else {'.json', '.html', '.htm'} if conversation else AUDIO_SUFFIXES):
+                raise ValueError('Choose a PDF.' if pdf else 'Choose a saved conversation HTML or JSON file.' if conversation else 'Choose an MP3, M4A, MP4, WAV, WebM, Ogg, FLAC or AAC recording.')
+            length = int(self.headers.get('Content-Length', 0))
+            if not 1 <= length <= maximum:
+                raise ValueError(f'Choose a file smaller than {maximum // (1024 * 1024)} MB.')
+            folder = self.app.store.root / 'meeting-files'
+            folder.mkdir(mode=0o700, exist_ok=True)
+            file = folder / (uid() + suffix)
+            self.connection.settimeout(45)
+            fd = os.open(file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, 'wb') as target:
+                remaining = length
+                while remaining:
+                    data = self.rfile.read(min(65536, remaining))
+                    if not data:
+                        raise ValueError('The upload stopped before the file was complete.')
+                    target.write(data)
+                    remaining -= len(data)
+            if pdf:
+                record_id = self.app.engine.meetings.attach_pdf(project_id, file, name)
+            elif conversation:
+                record_id = self.app.engine.meetings.attach_conversation_file(project_id, file)
+            else:
+                record_id = self.app.engine.meetings.attach_recording(project_id, file, name)
+            file = None
+            self.json({'id': record_id, 'message': 'PDF attached.' if pdf else 'Conversation imported.' if conversation else 'Recording attached. Start a test when ready.'})
+        except Exception as exc:
+            if file:
+                file.unlink(missing_ok=True)
+            self.json({'error': self.app.secrets.redact(exc)}, 400)
+
     def do_POST(self):
         self.mutate("POST")
 
@@ -286,6 +343,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized() or self.headers.get("Origin", self.app.origin) != self.app.origin or self.headers.get("X-Daily-Edition") != "1":
             self.json({"error": "This request did not come from your app session."}, 403)
             return
+        if method == 'POST' and urlparse(self.path).path in ('/api/meeting-upload/pdf', '/api/meeting-upload/recording', '/api/meeting-upload/conversation'):
+            self.meeting_upload()
+            return
         if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
             self.json({"error": "Use a JSON request"}, 415)
             return
@@ -298,7 +358,20 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Invalid request")
             path = urlparse(self.path).path
             store = self.app.store
-            if path == "/api/settings" and method == "POST":
+            if path == '/api/meeting-projects' and method == 'POST':
+                self.json({'id': self.app.engine.meetings.create_project(data), 'message': 'Project created.'})
+            elif re.fullmatch(r'/api/meeting-projects/[a-f0-9]{32}', path) and method == 'PATCH':
+                self.app.engine.meetings.save_brief(path.rsplit('/', 1)[1], data)
+                self.json({'message': 'Project brief saved.'})
+            elif re.fullmatch(r'/api/meeting-sessions/[a-f0-9]{32}/stop', path) and method == 'POST':
+                meeting_id = path.split('/')[3]
+                self.app.engine.meetings.meeting(meeting_id)
+                store.execute('UPDATE meeting_sessions SET stop_requested=1 WHERE id=?', (meeting_id,))
+                self.json({'message': 'Stopping after the current request. Completed work is saved.'})
+            elif re.fullmatch(r'/api/meeting-cards/[a-f0-9]{32}', path) and method == 'PATCH':
+                self.app.engine.meetings.card_action(path.rsplit('/', 1)[1], data.get('action'))
+                self.json({'message': 'Meeting suggestion updated.'})
+            elif path == "/api/settings" and method == "POST":
                 settings = validate_settings(data.get("settings", {}))
                 merged = {**store.settings(), **settings}
                 if merged["auto_send"] and not (merged["email_enabled"] and merged["email_to"] or merged["kindle_enabled"] and merged["kindle_to"]):

@@ -117,6 +117,7 @@ async function refresh(renderPage=true) {
   const brain = data.knowledge_available ? await api('/knowledge').catch(error => ({available:true,error:error.message})) : null;
   if(epoch!==refreshEpoch) return;
   state = data; knowledge = brain; items = [...new Map(allItems.map(item=>[item.id,item])).values()];
+  if(view==='meetings') await MeetingWorkspace.load();
   if(!themeSaving) applyTheme(state.settings.reader_theme);
   if (renderPage) render();
 }
@@ -187,8 +188,8 @@ function render() {
   if (currentItem) { renderReader(); return; }
   KnowledgeGraph.unmount();
   captureConnectionDraft();
-  const pages = [['today','home','Today'],['library','book','Library'],['knowledge','graph','Knowledge']];
-  const page = currentEdition ? editionPage() : ({today:todayPage,library:libraryPage,knowledge:knowledgePage,connections:connectionsPage,settings:settingsPage}[view] || todayPage)();
+  const pages = [['today','home','Today'],['library','book','Library'],['knowledge','graph','Knowledge'],['meetings','article','Meetings']];
+  const page = currentEdition ? editionPage() : ({today:todayPage,library:libraryPage,knowledge:knowledgePage,meetings:MeetingWorkspace.render,connections:connectionsPage,settings:settingsPage}[view] || todayPage)();
   $('#app').innerHTML = `
     <div class="shell digest-shell workspace-shell ${!currentEdition&&view==='knowledge'?'knowledge-shell':''}">
       <aside class="sidebar">
@@ -545,6 +546,8 @@ async function poll() {
     const finished=next.jobs.filter(j=>['done','failed','interrupted'].includes(j.status)&&!knownJobIds.has(j.id));
     for(const job of next.jobs) if(['done','failed','interrupted'].includes(job.status)) knownJobIds.add(job.id);
     state=next; updateTask();
+    await MeetingWorkspace.finished(finished);
+    await MeetingWorkspace.poll();
     for(const job of finished) {
       const result=JSON.parse(job.result||'{}');
       toast(job.message,job.status!=='done',result.edition_id,job.kind==='import_freedium'&&job.status==='done'?result.item_id:null);
@@ -727,6 +730,7 @@ document.addEventListener('keydown',async event=>{
   if(event.key==='Escape'&&currentItem&&!dialog.open) $('[data-action="reader-back"]')?.click();
   if(event.key==='/'&&!/INPUT|TEXTAREA|SELECT/.test(event.target.tagName)&&!dialog.open) {event.preventDefault();if(view==='knowledge'&&!currentItem){$(knowledgeMode==='graph'?'#graph-search':'#knowledge-search')?.focus();return;}await navigation('library');$('#search')?.focus();}
 });
+dialog.addEventListener('close',()=>dialog.querySelectorAll('audio,video').forEach(media=>media.pause()));
 dialog.addEventListener('click',event=>{if(event.target===dialog){const box=dialog.getBoundingClientRect();if(event.clientX<box.left||event.clientX>box.right||event.clientY<box.top||event.clientY>box.bottom)dialog.close();}});
 window.addEventListener('scroll',()=>{if(currentItem){const max=document.documentElement.scrollHeight-window.innerHeight;const bar=$('#reading-progress');if(bar)bar.style.width=(max>0?window.scrollY/max*100:100)+'%';}},{passive:true});
 async function boot() {

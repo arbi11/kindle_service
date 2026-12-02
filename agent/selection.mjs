@@ -2,6 +2,7 @@
 import { Agent } from '@earendil-works/pi-agent-core';
 import { publicationProvider } from './provider.mjs';
 import { reviewArticle } from './quality.mjs';
+import { reviewMeeting } from './meeting.mjs';
 import { pathToFileURL } from 'node:url';
 import { realpathSync } from 'node:fs';
 import { isIP } from 'node:net';
@@ -159,8 +160,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
       if (payload.length > 256000) throw new Error('Publication request is too large');
     }
     input = JSON.parse(payload);
-    if (input.phase && input.phase !== 'text_review') throw new Error('Unknown publication agent phase');
-    process.stdout.write(JSON.stringify(await (input.phase === 'text_review' ? reviewArticle(input) : chooseArticles(input))));
+    if (input.phase && !['text_review', 'meeting_review'].includes(input.phase)) throw new Error('Unknown agent phase');
+    process.stdout.write(JSON.stringify(await (input.phase === 'meeting_review' ? reviewMeeting(input) : input.phase === 'text_review' ? reviewArticle(input) : chooseArticles(input))));
   } catch (error) {
     const message = String(error?.message || 'Pi selection failed').replaceAll(input?.api_key || '\0', '[credential hidden]');
     process.stdout.write(JSON.stringify({ error: message.slice(0, 700) }));

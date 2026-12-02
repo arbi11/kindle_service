@@ -2,6 +2,7 @@
 requests
 wordfreq
 lxml
+pypdf==7.2.0
 trafilatura
 ddgs==9.16.1
 primp==2.0.1

@@ -151,13 +151,18 @@ def decisions(session, cfg: dict, state: dict, questions: dict) -> dict:
     return {"answers": answers, "model": data.get("model"), "usage": data.get("usage", {})}
 
 
-def transcribe(session, cfg: dict, path: Path, model: str) -> dict:
+def transcribe(session, cfg: dict, path: Path, model: str, *, prompt: str = '') -> dict:
     if provider(cfg) != "openai":
         raise ValueError("Native transcription requires the OpenAI provider")
     key, headers = _credentials(cfg)
+    data = {"model": model}
+    if prompt:
+        data['prompt'] = prompt[:1500]
+    import mimetypes
+    media = mimetypes.guess_type(path.name)[0] or 'application/octet-stream'
     with path.open("rb") as audio:
         response = session.post(f"{OPENAI_API}/audio/transcriptions", headers=headers, timeout=90,
-                                data={"model": model}, files={"file": (path.name, audio, "audio/mpeg")})
+                                data=data, files={"file": (path.name, audio, media)})
     data = _result(response, key)
     if not isinstance(data.get("text"), str):
         raise RuntimeError("OpenAI returned an invalid transcript")
