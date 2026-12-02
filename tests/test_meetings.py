@@ -103,11 +103,11 @@ class MeetingTests(unittest.TestCase):
         session = MagicMock();r = session.get.return_value.__enter__.return_value
         r.is_redirect = False;r.status_code = 503
         with self.assertRaisesRegex(ValueError, 'HTTP 503.*saved conversation file'):
-            fetch_chat(session, 'https://chatgpt.com/share/6b0f1513-7720-83ee-95a7-f71af4470ea6')
+            fetch_chat(session, 'https://chatgpt.com/share/01234567-89ab-cdef-0123-456789abcdef')
         self.assertEqual(self.meetings.workspace(self.project)['contexts'], [])
 
     def test_share_url_is_public_and_drops_preview_parameters(self):
-        url = 'https://chatgpt.com/share/6b0e780a-7b64-83ee-8712-1dfaf497edb4'
+        url = 'https://chatgpt.com/share/fedcba98-7654-3210-fedc-ba9876543210'
         self.assertEqual(share_url(url+'?ogimg=plain'), url)
         for bad in ['http://chatgpt.com/share/'+uid(), 'https://chatgpt.com.evil/share/'+uid(),
                     'https://user:secret@chatgpt.com/share/'+uid(), 'https://127.0.0.1/share/'+uid(),
