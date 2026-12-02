@@ -24,7 +24,7 @@ from .publications import publication_values
 from .knowledge import load as load_knowledge, graph as knowledge_graph, PILOT_FILE
 from .secrets import Secrets, NAMES
 from .store import DEFAULTS, Store, now, private_write, uid
-from .meeting_inputs import MAX_PDF, MAX_RECORDING, AUDIO_SUFFIXES
+from .meeting_inputs import MAX_PDF, MAX_RECORDING, MAX_CHAT_PAGE, AUDIO_SUFFIXES
 
 ASSETS = Path(__file__).resolve().parent / "ui"
 
@@ -298,7 +298,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError('Choose a file with a name shorter than 200 characters.')
             suffix = Path(name).suffix.lower()
             pdf, conversation = parsed.path.endswith('/pdf'), parsed.path.endswith('/conversation')
-            maximum = MAX_PDF if pdf else 4 * 1024 * 1024 if conversation else MAX_RECORDING
+            maximum = MAX_PDF if pdf else MAX_CHAT_PAGE if conversation else MAX_RECORDING
             if suffix not in ({'.pdf'} if pdf else {'.json', '.html', '.htm'} if conversation else AUDIO_SUFFIXES):
                 raise ValueError('Choose a PDF.' if pdf else 'Choose a saved conversation HTML or JSON file.' if conversation else 'Choose an MP3, M4A, MP4, WAV, WebM, Ogg, FLAC or AAC recording.')
             length = int(self.headers.get('Content-Length', 0))

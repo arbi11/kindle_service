@@ -4,12 +4,21 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import re
-from urllib.parse import urlparse
+import time
+from urllib.parse import urlparse, urljoin
 
 MAX_PDF = 25 * 1024 * 1024
 MAX_PDF_PAGES = 300
 MAX_RECORDING = 300 * 1024 * 1024
 MAX_CONTEXT = 250_000
+MAX_CHAT_TEXT = 1_000_000
+MAX_CHAT_PAGE = 32 * 1024 * 1024
+MAX_CHAT_DATA_ENTRIES = 300_000
+CHAT_PAGE_HEADERS = {
+    'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36',
+    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+    'Accept-Language': 'en-US,en;q=0.9',
+}
 AUDIO_SUFFIXES = {'.mp3', '.m4a', '.mp4', '.wav', '.webm', '.ogg', '.flac', '.aac'}
 
 
@@ -71,8 +80,14 @@ def pdf_context(path):
         raise ValueError('The PDF could not be read. Try exporting a fresh PDF.') from exc
 
 
-def _conversation(value):
+def _conversation(value, seen=None):
     """Find structured messages in Next.js / React Router shared-page data."""
+    if seen is None:
+        seen = set()
+    if isinstance(value, (dict, list)):
+        if id(value) in seen:
+            return []
+        seen.add(id(value))
     if isinstance(value, dict):
         mapping = value.get('mapping')
         if isinstance(mapping, dict) and mapping:
@@ -80,9 +95,9 @@ def _conversation(value):
             if current not in mapping:
                 parents = {n.get('parent') for n in mapping.values() if isinstance(n, dict)}
                 current = next((k for k in reversed(mapping) if k not in parents), None)
-            messages, seen = [], set()
-            while current in mapping and current not in seen:
-                seen.add(current)
+            messages, branch_seen = [], set()
+            while current in mapping and current not in branch_seen:
+                branch_seen.add(current)
                 node = mapping[current]
                 if not isinstance(node, dict):
                     break
@@ -97,23 +112,25 @@ def _conversation(value):
             return [value]
         for key in ('linear_conversation', 'messages', 'data', 'serverResponse', 'props', 'pageProps', 'loaderData'):
             if key in value:
-                found = _conversation(value[key])
+                found = _conversation(value[key], seen)
                 if found:
                     return found
         for child in value.values():
             if isinstance(child, (list, dict)):
-                found = _conversation(child)
+                found = _conversation(child, seen)
                 if found:
                     return found
     elif isinstance(value, list):
         messages = []
         for child in value:
-            messages.extend(_conversation(child))
+            messages.extend(_conversation(child, seen))
         return messages
     return []
 
 
 def _unflatten(values):
+    if len(values) > MAX_CHAT_DATA_ENTRIES:
+        raise ValueError('The shared page has too much embedded data to import.')
     cache, active = {}, set()
     def expand(value, depth=0):
         if depth > 70:
@@ -129,7 +146,8 @@ def _unflatten(values):
             cache[value] = result
             return result
         if isinstance(value, dict):
-            return {(str(values[int(k[1:])]) if re.fullmatch(r'_\d+', k) and int(k[1:]) < len(values) else k): expand(v, depth + 1)
+            return {(values[int(k[1:])] if re.fullmatch(r'_\d+', k) and int(k[1:]) < len(values)
+                     and isinstance(values[int(k[1:])], str) else k): expand(v, depth + 1)
                     for k, v in value.items()}
         if isinstance(value, list):
             return [expand(v, depth + 1) for v in value]
@@ -137,16 +155,38 @@ def _unflatten(values):
     return expand(0)
 
 
+def _mobile_conversation(value):
+    """The lightweight shared-page format carries rendered messages separately."""
+    if not isinstance(value, dict):
+        return []
+    conversation = value.get('conversation') or value.get('conversationState')
+    if not isinstance(conversation, dict) or not isinstance(conversation.get('messages'), list):
+        return []
+    messages = []
+    for message in conversation['messages']:
+        if not isinstance(message, dict):
+            continue
+        content = message.get('content')
+        if isinstance(content, str):
+            content = {'content_type': 'text', 'parts': [content]}
+        if not isinstance(content, dict) or not isinstance(content.get('parts'), list):
+            continue
+        messages.append({**{key: message[key] for key in ('channel', 'recipient', 'metadata') if key in message},
+                         'author': {'role': message.get('role')}, 'content': content})
+    return messages
+
+
 def chat_context(content):
     from lxml import html
-    if len(content) > 4 * 1024 * 1024:
+    if len(content) > MAX_CHAT_PAGE:
         raise ValueError('The shared conversation is too large. Paste the relevant part instead.')
     try:
-        doc = html.fromstring(content)
+        doc = html.fromstring(content, parser=html.HTMLParser(huge_tree=True, no_network=True))
     except Exception as exc:
         raise ValueError('ChatGPT did not return a readable conversation.') from exc
     messages = []
-    for script in doc.xpath('//script'):
+    scripts = sorted(doc.xpath('//script'), key=lambda s: s.get('id') != '__WEB_MOBILE_DATA__')
+    for script in scripts:
         text = script.text or ''
         candidates = [text] if script.get('type') == 'application/json' or script.get('id') == '__NEXT_DATA__' else []
         for match in re.finditer(r'\.enqueue\(("(?:[^"\\]|\\.)*")\)', text):
@@ -157,8 +197,8 @@ def chat_context(content):
         for candidate in candidates:
             try:
                 data = json.loads(candidate)
-                found = _conversation(data)
-                if not found and isinstance(data, list) and len(data) < 100_000:
+                found = _mobile_conversation(data) if script.get('id') == '__WEB_MOBILE_DATA__' else _conversation(data)
+                if not found and isinstance(data, list) and len(data) <= MAX_CHAT_DATA_ENTRIES:
                     found = _conversation(_unflatten(data))
                 if found:
                     messages = found
@@ -173,6 +213,13 @@ def chat_context(content):
         if not isinstance(author, dict) or not isinstance(body, dict) or not isinstance(body.get('parts'), list):
             continue
         role = author.get('role')
+        metadata = message.get('metadata') or {}
+        if (role not in ('user', 'assistant') or message.get('recipient') not in (None, 'all')
+                or message.get('channel') not in (None, 'final', 'commentary')
+                or body.get('content_type') not in (None, 'text', 'multimodal_text')
+                or not isinstance(metadata, dict) or metadata.get('is_visually_hidden_from_conversation')
+                or metadata.get('is_user_system_message')):
+            continue
         parts = body['parts']
         text = '\n'.join(part for part in parts if isinstance(part, str))
         if role in ('user', 'assistant') and text.strip():
@@ -184,38 +231,59 @@ def chat_context(content):
             pairs.append((node.get('data-message-author-role'), node.text_content()))
     if not any(role == 'user' for role, _ in pairs) or not any(role == 'assistant' for role, _ in pairs):
         raise ValueError('ChatGPT returned a preview or sign-in page, not the conversation. Open the link, copy the conversation, and use Paste conversation below.')
-    if sum(len(text) for _, text in pairs) > MAX_CONTEXT:
+    if sum(len(text) for _, text in pairs) > MAX_CHAT_TEXT:
         raise ValueError('The conversation is too long. Paste the relevant discussion instead.')
     units = []
     for number, (role, text) in enumerate(pairs, 1):
         for part, text in enumerate(chunks(text), 1):
             units.append({'locator': f'Message {number} · {role}' + (f' · passage {part}' if part > 1 else ''),
                           'role': role, 'text': text})
-    return units, {'messages': len(pairs)}
+    title = re.sub(r'^ChatGPT\s*[-–—:]\s*', '', doc.xpath('string(//title)')).strip()[:200]
+    detail = {'messages': len(pairs), 'text_characters': sum(len(text) for _, text in pairs)}
+    if title and title != 'ChatGPT':
+        detail['title'] = title
+    return units, detail
 
 
 def fetch_chat(session, url):
     url = share_url(url)
-    for _ in range(3):
-        with session.get(url, timeout=15, stream=True, allow_redirects=False,
-                         headers={'User-Agent': 'Mozilla/5.0 (compatible; Quib27/0.5)'}) as response:
-            if response.is_redirect:
-                url = share_url(response.headers.get('Location', ''))
+    import requests
+    redirects = retries = 0
+    deadline = time.monotonic() + 60
+    while True:
+        try:
+            with session.get(url, timeout=20, stream=True, allow_redirects=False, headers=CHAT_PAGE_HEADERS) as response:
+                if response.is_redirect:
+                    if redirects >= 3:
+                        raise ValueError('The shared chat redirected too many times. Paste the conversation instead.')
+                    url = share_url(urljoin(url, response.headers.get('Location', '')))
+                    redirects += 1
+                    continue
+                if response.status_code in (429, 500, 502, 503, 504) and not retries:
+                    retries += 1
+                    time.sleep(.3)
+                    continue
+                if response.status_code != 200:
+                    raise ValueError(f'ChatGPT link import returned HTTP {response.status_code}. Import a saved conversation file (HTML/JSON), or paste the conversation. The link has not been imported.')
+                content = bytearray()
+                for part in response.iter_content(65536):
+                    content.extend(part)
+                    if len(content) > MAX_CHAT_PAGE:
+                        raise ValueError('The shared chat page exceeds the 32 MB import limit.')
+                    if time.monotonic() > deadline:
+                        raise ValueError('The shared chat took too long to download. Try again.')
+                return chat_context(bytes(content))
+        except requests.RequestException as exc:
+            if not retries and time.monotonic() < deadline:
+                retries += 1
+                time.sleep(.3)
                 continue
-            if response.status_code != 200:
-                raise ValueError(f'ChatGPT link import returned HTTP {response.status_code}. Import a saved conversation file (HTML/JSON), or paste the conversation. The link has not been imported.')
-            content = bytearray()
-            for part in response.iter_content(65536):
-                content.extend(part)
-                if len(content) > 4 * 1024 * 1024:
-                    raise ValueError('The shared chat is too large. Paste the relevant discussion.')
-            return chat_context(bytes(content))
-    raise ValueError('The shared chat redirected too many times. Paste the conversation instead.')
+            raise ValueError('The ChatGPT page could not be reached. Try importing the link again, or use a saved conversation file.') from exc
 
 
 def pasted_context(text):
-    if not isinstance(text, str) or not 80 <= len(text.strip()) <= MAX_CONTEXT:
-        raise ValueError('Paste 80–250,000 characters of conversation text.')
+    if not isinstance(text, str) or not 80 <= len(text.strip()) <= MAX_CHAT_TEXT:
+        raise ValueError('Paste 80–1,000,000 characters of conversation text.')
     # Do not guess who spoke when the pasted format omits explicit role labels.
     return [{'locator': f'Pasted conversation · passage {i}', 'role': 'pasted', 'text': part}
             for i, part in enumerate(chunks(text), 1)], {'import_method': 'paste'}
@@ -223,8 +291,8 @@ def pasted_context(text):
 
 def conversation_file(path):
     """A saved shared page, a single-conversation export, or a Quib27 snapshot."""
-    if path.stat().st_size > 4 * 1024 * 1024:
-        raise ValueError('Choose a single conversation file smaller than 4 MB.')
+    if path.stat().st_size > MAX_CHAT_PAGE:
+        raise ValueError('Choose a single conversation file smaller than 32 MB.')
     content = path.read_text(encoding='utf-8-sig')
     title, url = path.stem, ''
     if path.suffix.lower() == '.json':
@@ -242,7 +310,8 @@ def conversation_file(path):
         if value.get('source_url'):
             url = share_url(value['source_url'])
         if isinstance(value.get('messages'), list) and all(isinstance(m, dict) and 'role' in m for m in value['messages']):
-            messages = [{'author': {'role': m['role']}, 'content': {'parts': [m.get('text') or m.get('content') or '']}}
+            messages = [{**{k: m[k] for k in ('channel', 'recipient', 'metadata') if k in m},
+                         'author': {'role': m['role']}, 'content': {'parts': [m.get('text') or m.get('content') or '']}}
                         for m in value['messages']]
             value = {'messages': messages}
         # Reuse the same role filtering and selected-branch reader as share pages.

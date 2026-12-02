@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, MagicMock
 from urllib.request import Request, urlopen
 
 from pypdf import PdfWriter
@@ -31,6 +31,25 @@ def sample_pdf():
 def response(updates):
     return {'runtime': 'pi-agent-core', 'phase': 'meeting_review', 'tools_used': TOOLS,
             'model_turns': 2, 'updates': updates, 'usage': {}}
+
+
+def conversation_page(messages=None, padding=''):
+    messages = messages or [
+        {'author': {'role': 'user'}, 'content': {'parts': ['Help me plan this project.']}},
+        {'author': {'role': 'assistant'}, 'content': {'parts': ['Clarify the business goal first.']}},
+    ]
+    data = json.dumps({'padding': padding, 'messages': messages}).replace('<', '\\u003c')
+    return ('<title>ChatGPT - Project notes</title><script type="application/json">'+data+'</script>').encode()
+
+
+def page_response(status=200, body=None, location=''):
+    value = MagicMock()
+    value.__enter__.return_value = value
+    value.status_code = status
+    value.is_redirect = bool(location)
+    value.headers = {'Location': location} if location else {}
+    value.iter_content.return_value = [body if body is not None else conversation_page()]
+    return value
 
 
 class MeetingTests(unittest.TestCase):
@@ -145,6 +164,90 @@ class MeetingTests(unittest.TestCase):
         units, _ = chat_context(page)
         self.assertEqual([unit['role'] for unit in units], ['user', 'assistant'])
         self.assertIn('clarify the scope', units[-1]['text'])
+
+    def test_shared_page_larger_than_four_mb_keeps_the_conversation(self):
+        units, detail = chat_context(conversation_page(padding='x' * (4 * 1024 * 1024)))
+        self.assertEqual(detail['messages'], 2)
+        self.assertEqual(detail['title'], 'Project notes')
+        self.assertIn('business goal', units[-1]['text'])
+
+    def test_realistic_large_react_router_table_is_decoded(self):
+        flat = [{'messages': 1}, [2, 7], {'author': 3, 'content': 5}, {'role': 4}, 'user',
+                {'parts': 6}, [10], {'author': 8, 'content': 11}, {'role': 9}, 'assistant',
+                'Please help with my pilot.', {'parts': 12}, [13], 'Clarify the business goal first.']
+        flat.extend([None] * (118791 - len(flat)))
+        page = '<script>window.__reactRouterContext.streamController.enqueue('+json.dumps(json.dumps(flat))+')</script>'
+        units, detail = chat_context(page)
+        self.assertEqual(detail['messages'], 2)
+        self.assertIn('business goal', units[-1]['text'])
+
+    def test_hidden_messages_and_tool_commands_are_not_project_context(self):
+        def message(role, value, **extra):
+            return {'author': {'role': role}, 'content': {'parts': [value], 'content_type': 'text'}, **extra}
+        messages = [message('user', 'Help plan this project.'),
+                    message('user', 'trap hidden user', metadata={'is_visually_hidden_from_conversation': True}),
+                    message('assistant', 'trap internal analysis', channel='analysis'),
+                    message('assistant', 'trap tool command', channel='commentary', recipient='container.exec'),
+                    message('assistant', 'trap hidden final', channel='final', metadata={'is_visually_hidden_from_conversation': True}),
+                    {'author': {'role': 'assistant'}, 'content': {'content_type': 'thoughts', 'parts': ['trap thoughts']}},
+                    message('assistant', 'Reading the project brief.', channel='commentary', recipient='all'),
+                    message('assistant', 'Clarify the business goal first.', channel='final', recipient='all')]
+        units, detail = chat_context(conversation_page(messages))
+        self.assertEqual(detail['messages'], 3)
+        self.assertNotIn('trap', str(units))
+        self.assertIn('Reading the project brief.', str(units))
+
+    def test_lightweight_shared_page_imports_the_conversation_once(self):
+        messages = [{'role':'user', 'content':'Help plan this meeting.'},
+                    {'role':'assistant', 'content':'Clarify the business goal first.',
+                     'reasoningSummary':'trap internal reasoning', 'renderedHtml':'trap interface HTML'}]
+        data = {'conversation':{'messages':messages}, 'conversationState':{'messages':messages}}
+        page = '<title>Meeting ideas</title><script id="octane-conversation-transcript" type="application/json">'+json.dumps({'templates':{'assistant':{'role':'assistant','text':'trap template'}}})+'</script>'
+        page += '<script id="__WEB_MOBILE_DATA__" type="application/json">'+json.dumps(data)+'</script>'
+        units, detail = chat_context(page)
+        self.assertEqual(detail['messages'], 2)
+        self.assertEqual(detail['title'], 'Meeting ideas')
+        self.assertEqual([u['role'] for u in units], ['user','assistant'])
+        self.assertNotIn('trap', str(units))
+
+    def test_long_conversation_is_not_silently_truncated(self):
+        messages = [{'author': {'role': 'user'}, 'content': {'parts': ['x' * 270000]}},
+                    {'author': {'role': 'assistant'}, 'content': {'parts': ['The final answer is retained.']}}]
+        units, detail = chat_context(conversation_page(messages))
+        self.assertGreater(detail['text_characters'], 270000)
+        self.assertEqual(sum(len(u['text']) for u in units if u['role']=='user'), 270000)
+        self.assertIn('final answer', units[-1]['text'])
+
+    def test_link_request_uses_html_headers_and_retries_one_transient_error(self):
+        session = MagicMock();session.get.side_effect = [page_response(503), page_response()]
+        with patch('desktop.meeting_inputs.time.sleep'):
+            units, detail = fetch_chat(session, 'https://chatgpt.com/share/01234567-89ab-cdef-0123-456789abcdef')
+        self.assertEqual(detail['messages'], 2);self.assertEqual(session.get.call_count, 2)
+        self.assertIn('Chrome/', session.get.call_args.kwargs['headers']['User-Agent'])
+        self.assertIn('text/html', session.get.call_args.kwargs['headers']['Accept'])
+
+    def test_relative_redirects_work_but_external_redirects_are_not_followed(self):
+        address = 'https://chatgpt.com/share/01234567-89ab-cdef-0123-456789abcdef'
+        session = MagicMock();session.get.side_effect = [page_response(302, location='/share/01234567-89ab-cdef-0123-456789abcdef?ogimg=plain'), page_response()]
+        fetch_chat(session, address)
+        self.assertEqual(session.get.call_args.args[0], address)
+        session = MagicMock();session.get.return_value = page_response(302, location='https://example.com/private')
+        with self.assertRaisesRegex(ValueError, 'public https://chatgpt.com/share'):fetch_chat(session, address)
+        self.assertEqual(session.get.call_count, 1)
+
+    def test_streamed_shared_page_still_has_a_hard_size_limit(self):
+        session = MagicMock();session.get.return_value = page_response(body=b'x' * 1500)
+        with patch('desktop.meeting_inputs.MAX_CHAT_PAGE', 1000), self.assertRaisesRegex(ValueError, 'import limit'):
+            fetch_chat(session, 'https://chatgpt.com/share/01234567-89ab-cdef-0123-456789abcdef')
+
+    def test_pasting_only_a_link_uses_the_shared_conversation_title(self):
+        session = MagicMock();session.get.return_value = page_response()
+        with patch('desktop.meetings.rk.http') as http:
+            http.return_value.__enter__.return_value = session
+            cid = self.meetings.attach_chat(self.project, {'url':'https://chatgpt.com/share/01234567-89ab-cdef-0123-456789abcdef'})
+        source = next(c for c in self.meetings.workspace(self.project)['contexts'] if c['id']==cid)
+        self.assertEqual(source['title'], 'Project notes')
+        self.assertEqual(source['detail']['import_method'], 'share_link')
 
     def test_retained_transcript_cannot_leak_beyond_a_shorter_replay_limit(self):
         first = self.segment()

@@ -8,9 +8,14 @@ assistant with a saved recording; microphone and call capture are not implemente
 2. Attach PDFs of slides or documents. Text is saved with page references. Up to
    300 pages / 25 MB per PDF are supported. Image-only PDFs need OCR beforehand;
    charts, diagrams and slide images are not interpreted by this preview.
-3. Paste a public ChatGPT share link and import it. The importer reads visible
-   conversation messages or structured shared-page data and preserves speaker
-   roles when supplied. A preview, sign-in page or unavailable conversation is
+3. Paste a public ChatGPT share link and select **Import conversation**. The title
+   is optional; the page title is used automatically. The importer reads the
+   selected conversation branch and preserves user and assistant roles, including
+   visible progress messages. Hidden/internal messages and tool calls are excluded.
+   Shared pages and saved conversation files support up to 32 MB of page data and
+   one million characters of conversation text. Attached images and files are not
+   downloaded with the conversation; attach relevant PDFs separately.
+   A preview, sign-in page or unavailable conversation is
    an error, not a successful import. If the shared page is unavailable, use
    **Import conversation file** with a saved HTML page or a single-conversation
    JSON export. A whole-account archive is rejected rather than mixing projects.

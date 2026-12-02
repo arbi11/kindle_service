@@ -134,6 +134,8 @@ class Meetings:
             with rk.http() as session:
                 units, detail = fetch_chat(session, url)
             detail['import_method'] = 'share_link'
+            if not values.get('title') and detail.get('title'):
+                title = detail['title']
         return self.add_context(project_id, 'chat', title, units, detail, url=url)
 
     def attach_conversation_file(self, project_id, path):
