@@ -12,8 +12,7 @@ import android.view.*;
 import android.webkit.*;
 import android.widget.FrameLayout;
 import org.json.*;
-import java.io.*;
-import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.*;
 import java.util.concurrent.*;
 
@@ -21,7 +20,7 @@ public final class MainActivity extends Activity {
     private WebView web;private QuibApp app;private Store store;
     private final ExecutorService queries=Executors.newFixedThreadPool(2);
     private String pickerRequest="",pickerKind="",pickerProject="",startRequest="";private volatile String route="";private JSONObject startValues;
-    private boolean visible;
+    private boolean visible,importing;
     @Override public void onCreate(Bundle saved){super.onCreate(saved);app=(QuibApp)getApplication();store=app.store;
         boolean dark=(getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
         FrameLayout root=new FrameLayout(this);root.setBackgroundColor(dark?Color.rgb(20,26,23):Color.rgb(248,248,243));
@@ -56,27 +55,51 @@ public final class MainActivity extends Activity {
         if(request==27){String id=startRequest;JSONObject values=startValues;startRequest="";startValues=null;
             if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED&&values!=null)start(id,values);
             else reply(id,null,new IllegalArgumentException("Microphone access is needed to listen. You can still import a recording."));}}
-    private void choose(String request,JSONObject values){try{
-        if(!pickerRequest.isEmpty())throw new IllegalStateException("Finish choosing the current attachment.");
+    private void choose(String request,JSONObject values){
+        if(importing||!pickerRequest.isEmpty()){reply(request,null,new IllegalStateException("Finish adding the current files first."));return;}
+        try{
         String kind=values.optString("kind");if(!List.of("pdf","conversation","recording").contains(kind))throw new IllegalArgumentException("Choose a PDF, conversation or recording.");
         store.project(values.optString("project_id"));pickerRequest=request;pickerKind=kind;pickerProject=values.optString("project_id");
         Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("pdf".equals(kind)?"application/pdf":"*/*");
         if("recording".equals(kind))intent.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"audio/*","video/*"});
-        if("conversation".equals(kind))intent.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"application/json","text/html","text/plain"});
+        if("conversation".equals(kind))intent.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"application/json","text/html","application/xhtml+xml","text/plain","text/markdown"});
+        if(!"recording".equals(kind))intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
         startActivityForResult(intent,29);
-    }catch(Exception e){pickerRequest="";reply(request,null,e);}}
+    }catch(Exception e){pickerRequest="";pickerKind="";pickerProject="";reply(request,null,e);}}
     @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request!=29)return;
         String id=pickerRequest,kind=pickerKind,project=pickerProject;pickerRequest="";pickerKind="";pickerProject="";
-        if(id.isEmpty())return;if(result!=RESULT_OK||data==null||data.getData()==null){reply(id,J.obj("cancelled",true),null);return;}
-        Uri uri=data.getData();app.files.submit(()->{
-            Documents.LocalFile file=null;boolean retained=false;
+        if(id.isEmpty())return;if(result!=RESULT_OK||data==null){reply(id,J.obj("cancelled",true),null);return;}
+        LinkedHashSet<Uri> selected=new LinkedHashSet<>();ClipData clips=data.getClipData();
+        if(clips!=null)for(int i=0;i<clips.getItemCount();i++){Uri uri=clips.getItemAt(i).getUri();if(uri!=null)selected.add(uri);}
+        if(data.getData()!=null)selected.add(data.getData());
+        if(selected.isEmpty()){reply(id,J.obj("cancelled",true),null);return;}
+        if(selected.size()>20||"recording".equals(kind)&&selected.size()>1){reply(id,null,new IllegalArgumentException("recording".equals(kind)?"Choose one recording at a time.":"Choose up to 20 files at a time."));return;}
+        importing=true;app.files.submit(()->{
+            JSONArray added=new JSONArray(),errors=new JSONArray();int index=0;
             try {
-                progress(id,"Saving the selected file locally…");file=Documents.copy(this,uri,kind);String record;
-                if("pdf".equals(kind)){record=Documents.pdf(store,project,file,value->progress(id,value));retained=true;reply(id,J.obj("source_id",record),null);}
-                else if("conversation".equals(kind)){String raw=OpenAI.read(new FileInputStream(file.file()),32*1024*1024);ChatInput.Parsed chat=ChatInput.parse(raw,file.title().toLowerCase(Locale.ROOT).endsWith(".json"),file.title());
-                    record=store.addSource(project,"chat",chat.title(),"",file.file().getAbsolutePath(),chat.units(),J.obj("messages",chat.messages(),"import_method","conversation_file"));retained=true;reply(id,J.obj("source_id",record),null);}
-                else {record=store.newSession(project,file.title(),"import");store.update("sessions",J.obj("original_file",file.file().getAbsolutePath()),"id=?",record);retained=true;reply(id,J.obj("meeting_id",record),null);}
-            }catch(Exception e){reply(id,null,e);}finally{if(file!=null&&!retained)file.file().delete();}
+                for(Uri uri:selected){
+                    Documents.LocalFile file=null;boolean retained=false;String filename="Selected file";
+                    final String prefix="Adding file "+(++index)+" of "+selected.size();
+                    try {
+                        progress(id,prefix+"…");file=Documents.copy(this,uri,kind);filename=file.title();String record;
+                        if("pdf".equals(kind)){
+                            record=Documents.pdf(store,project,file,value->progress(id,prefix+" · "+value));retained=true;
+                            added.put(J.obj("name",filename,"source_id",record));
+                        }else if("conversation".equals(kind)){
+                            ChatInput.Parsed chat=ChatInput.file(Files.readAllBytes(file.file().toPath()),file.title(),file.mimeType());
+                            record=store.addSource(project,"chat",chat.title(),"",file.file().getAbsolutePath(),chat.units(),J.obj("messages",chat.messages(),"format",chat.format(),"passages",chat.units().length(),"import_method","conversation_file"));retained=true;
+                            added.put(J.obj("name",filename,"source_id",record));
+                        }else {
+                            record=store.newSession(project,file.title(),"import");store.update("sessions",J.obj("original_file",file.file().getAbsolutePath()),"id=?",record);retained=true;
+                            added.put(J.obj("name",filename,"meeting_id",record));
+                        }
+                    }catch(Exception e){errors.put(J.obj("name",filename,"message",app.keys.redact(e)));}
+                    finally{if(file!=null&&!retained)file.file().delete();}
+                }
+                JSONObject response=J.obj("added",added,"errors",errors,"selected",selected.size());
+                if(added.length()==1&&selected.size()==1){JSONObject item=added.optJSONObject(0);for(String key:List.of("source_id","meeting_id"))if(item.has(key))J.put(response,key,item.opt(key));}
+                reply(id,response,null);
+            }catch(Exception e){reply(id,null,e);}finally{runOnUiThread(()->importing=false);}
         });
     }
     public final class Bridge {
@@ -118,7 +141,7 @@ public final class MainActivity extends Activity {
                             case "retry_question" -> {JSONObject q=store.one("SELECT * FROM questions WHERE id=?",values.optString("id"));store.update("questions",J.obj("status","queued","error",""),"id=?",q.optString("id"));runOnUiThread(()->{try{if(!visible)throw new IllegalStateException("Open the app to retry.");ListeningService.command(MainActivity.this,ListeningService.WAKE,q.optString("meeting_id"));reply(id,J.obj(),null);}catch(Exception e){store.update("questions",J.obj("status","error","error",app.keys.redact(e)),"id=?",q.optString("id"));reply(id,null,e);}});return;}
                             case "card_action" -> {store.cardAction(values.optString("id"),values.optString("action"));result=J.obj();}
                             case "chat_link" -> result=J.obj("id",Documents.importLink(store,values.optString("project_id"),J.text(values,"url",2000,true),message->progress(id,message)));
-                            case "chat_paste" -> {ChatInput.Parsed parsed=ChatInput.pasted("Conversation notes",J.text(values,"text",1000000,true));result=J.obj("id",store.addSource(values.optString("project_id"),"chat",parsed.title(),"","",parsed.units(),J.obj("import_method","paste")));}
+                            case "chat_paste" -> {ChatInput.Parsed parsed=ChatInput.pasted("Pasted text",J.text(values,"text",1000000,true));result=J.obj("id",store.addSource(values.optString("project_id"),"chat",parsed.title(),"","",parsed.units(),J.obj("format","text","passages",parsed.units().length(),"import_method","paste")));}
                             default -> throw new IllegalArgumentException("Unsupported app action.");
                         }
                         reply(id,result,null);

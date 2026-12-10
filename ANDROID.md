@@ -7,7 +7,7 @@ assistant, not a mobile edition of the desktop reading library.
 
 ## Install on your Samsung S24
 
-1. Transfer `quib27-android-0.2.1.apk` to the phone, for example using LocalSend or
+1. Transfer `quib27-android-0.2.2.apk` to the phone, for example using LocalSend or
    a USB cable. Open the APK in Samsung My Files.
 2. If Android asks, allow that file-opening app to install this APK. Complete the
    installation. Samsung's Auto Blocker may also need to permit this installation.
@@ -19,6 +19,27 @@ Requires Android 14 or later, internet access for transcription/assistance and
 sufficient local storage for recordings. The supplied APK is signed for direct
 installation; it is not a Google Play release. Keep the same signing key for
 future updates, which Android can install over this version without clearing data.
+
+## v0.2.2 import fixes
+
+**Project context → Text / chat files** accepts plain `.txt` transcripts and
+Markdown, alongside single-conversation JSON and saved ChatGPT HTML. UTF-8 and
+UTF-16 files are supported, including byte-order marks. Plain text keeps the
+filename and is available as project evidence without inventing speaker roles.
+**Paste text** accepts notes, transcripts and conversation text directly.
+
+You can select several PDFs or text/chat files in one Android file-picker visit
+(long-press a file to start selecting). Files are processed in order. If one fails,
+the others are kept and the failed filenames are shown. Unsaved pasted text and
+links remain in place during attachment refresh. Up to 20 context files can
+be attached to a project. Recordings are still selected one at a time.
+
+Shared-link failures now report unavailable content or the actual HTTP error and
+expand **Paste text**. A shared page that ChatGPT does not serve cannot be imported;
+a text file or pasted transcript works independently of that link.
+
+This version includes the quieter copy and section shading below. Install over the
+existing app with the same signing key; the database format is unchanged.
 
 ## v0.2.1 interface update
 
@@ -92,15 +113,15 @@ Do not uninstall the previous app to update it.
   latency; the UI displays transcription progress and pending segments.
 - Asking a question flushes the current microphone clip and waits for that audio
   to be transcribed. The question stays anchored to that point when retried.
-- **Import a saved recording** copies the file into private app storage first.
-  Tap **Analyse saved audio** to begin. Android decodes it into 90-second clips;
+- **Import a recording** copies the file into private app storage first.
+  Tap **Analyse recording** to begin. Android decodes it into 90-second clips;
   processing can be paused and resumed. Supported formats depend on Android's
   codecs, including M4A/AAC, MP3 and PCM WAV. Limits: 300 MB and six hours.
 - PDFs: up to 50 MB / 300 pages. Bundled Latin OCR reads text on the phone, including
   scanned slides. Charts, diagrams, layout and handwritten material are not
   interpreted. Check extracted numbers against the original.
 - Public ChatGPT links can be unavailable, revoked or blocked by ChatGPT. If a
-  direct import fails, import saved HTML/JSON or paste the conversation. Page
+  direct import fails, attach a `.txt` transcript, saved HTML/JSON or paste the text. Page
   scripts are parsed as data and never executed. User/assistant messages retain
   their roles; prior AI answers remain unverified material.
 - The model receives a bounded selection of recent speech, relevant project
@@ -147,7 +168,7 @@ python3 build_android.py
 ```
 
 The builder runs the agent tests, Android unit tests and release lint, then creates
-`dist/quib27-android-0.2.1.apk` and its SHA-256 file. Use `--debug` for development.
+`dist/quib27-android-0.2.2.apk` and its SHA-256 file. Use `--debug` for development.
 The Gradle wrapper is pinned to Gradle 8.13 with its distribution checksum. Build
 products, generated agent assets, API keys and signing files are excluded from Git.
 
@@ -173,6 +194,20 @@ See [third-party notices](android/THIRD_PARTY_NOTICES.md). This Android preview
 uses the repository's proprietary license.
 
 ## Validation for this preview
+
+For v0.2.2, 60 agent checks, 43 JVM tests and release lint passed. The signed APK
+was installed over v0.2.0; projects, context, a recording and the encrypted API key
+were retained. The supplied 21 KB transcript was selected through Android’s actual
+file picker. All 12 saved passages matched its normalized text, including after an
+app restart. No model API calls were made for these import checks.
+
+Native checks also covered two PDFs selected together, a three-file batch with one
+invalid JSON export (two saved, one reported), failed and successful imports with
+unsaved drafts, duplicate detection, and a second picker request leaving the first
+request intact. Short pasted notes, success/error notices, both themes and the
+composer with Android’s keyboard were checked. The supplied shared link still
+returned HTTP 503; the app displayed that error, kept the link and opened the paste
+fallback without creating a source.
 
 For v0.2.1, all 60 agent checks, 35 JVM checks and release lint passed. Interface
 checks cover the project page, meeting workspace and Settings in light/dark mode,

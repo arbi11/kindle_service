@@ -3,11 +3,13 @@ package com.arbi11.quib27;
 import org.json.*;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.*;
+import java.nio.ByteBuffer;
+import java.nio.charset.*;
 import java.util.*;
 
 /** Reads data from a shared page or exported conversation; never runs page scripts. */
 final class ChatInput {
-    record Parsed(String title,JSONArray units,int messages) {}
+    record Parsed(String title,JSONArray units,int messages,String format) {}
     static JSONArray chunks(String text,String role,String locator) {
         text=J.normal(text);JSONArray result=new JSONArray();int part=1;
         while(!text.isEmpty()){
@@ -15,7 +17,45 @@ final class ChatInput {
             result.put(J.obj("text",text.substring(0,end),"role",role,"locator",locator+(part>1?" · passage "+part:"")));text=text.substring(end).trim();part++;
         }return result;
     }
-    static Parsed pasted(String title,String text){if(text.trim().length()<80||text.length()>1000000)throw new IllegalArgumentException("Paste 80–1,000,000 characters of conversation text.");return new Parsed(title,chunks(text,"pasted","Pasted conversation"),0);}
+    private static Parsed plain(String title,String text,String role,String locator){
+        text=text.replaceFirst("^\\uFEFF","");
+        if(text.isBlank())throw new IllegalArgumentException("There is no text to add.");
+        if(text.length()>1000000)throw new IllegalArgumentException("Use up to 1,000,000 characters of text.");
+        if(text.indexOf('\0')>=0)throw new IllegalArgumentException("This file is not readable text. Save it as UTF-8 or UTF-16 text.");
+        return new Parsed(title.substring(0,Math.min(200,title.length())),chunks(text,role,locator),0,"text");
+    }
+    static Parsed pasted(String title,String text){return plain(title,text,"pasted","Pasted text");}
+    static Parsed file(byte[] bytes,String title,String mime)throws Exception {
+        if(bytes.length>32*1024*1024)throw new IllegalArgumentException("Choose a text or chat file smaller than 32 MB.");
+        String name=title.trim().toLowerCase(Locale.ROOT),type=mime==null?"":mime.split(";",2)[0].trim().toLowerCase(Locale.ROOT);
+        String format;
+        if(name.endsWith(".json"))format="json";
+        else if(name.endsWith(".html")||name.endsWith(".htm"))format="html";
+        else if(name.endsWith(".txt")||name.endsWith(".md")||name.endsWith(".markdown"))format="text";
+        else if("application/json".equals(type))format="json";
+        else if("text/html".equals(type)||"application/xhtml+xml".equals(type))format="html";
+        else if("text/plain".equals(type)||"text/markdown".equals(type))format="text";
+        else throw new IllegalArgumentException("Choose a .txt, .md, .json or .html file.");
+        Charset encoding=StandardCharsets.UTF_8;int offset=0;
+        if(bytes.length>=2&&(bytes[0]&255)==255&&(bytes[1]&255)==254){encoding=StandardCharsets.UTF_16LE;offset=2;}
+        else if(bytes.length>=2&&(bytes[0]&255)==254&&(bytes[1]&255)==255){encoding=StandardCharsets.UTF_16BE;offset=2;}
+        else if(bytes.length>=3&&(bytes[0]&255)==239&&(bytes[1]&255)==187&&(bytes[2]&255)==191)offset=3;
+        String text;
+        try{text=encoding.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes,offset,bytes.length-offset)).toString();}
+        catch(CharacterCodingException e){throw new IllegalArgumentException("Couldn’t read this text encoding. Save the file as UTF-8 or UTF-16.",e);}
+        if("text".equals(format))return plain(title,text,"document","Text file");
+        try{return parse(text,"json".equals(format),title);}
+        catch(JSONException e){throw new IllegalArgumentException("Couldn’t read this conversation JSON. Use a single-chat export or attach a .txt file.",e);}
+    }
+    static String linkError(int status){
+        String reason=switch(status){
+            case 401,403 -> "ChatGPT isn’t allowing access to this shared conversation";
+            case 404,410 -> "This shared conversation is unavailable";
+            case 429 -> "ChatGPT is limiting requests. Try again later";
+            default -> status>=500?"ChatGPT couldn’t load this shared conversation. Try again later":"ChatGPT couldn’t open this shared conversation";
+        };
+        return reason+" (HTTP "+status+"). You can attach a .txt file or paste the text below.";
+    }
     static Parsed parse(String content,boolean json,String fallback)throws Exception {
         if(content.length()>32*1024*1024)throw new IllegalArgumentException("Use a conversation smaller than 32 MB.");
         String title=fallback;List<JSONObject> messages=new ArrayList<>();
@@ -60,9 +100,9 @@ final class ChatInput {
             if(text.toString().isBlank())continue;total+=text.length();if(total>1000000)throw new IllegalArgumentException("The conversation is too long. Import the relevant part.");number++;user|="user".equals(role);assistant|="assistant".equals(role);
             for(JSONObject part:J.list(chunks(text.toString(),role,"Message "+number+" · "+role)))units.put(part);
         }
-        if(!user||!assistant)throw new IllegalArgumentException("The page contains a preview or sign-in screen, rather than the conversation. Import a saved conversation file or paste the text.");
+        if(!user||!assistant)throw new IllegalArgumentException(json?"This JSON does not contain a complete conversation. Attach a .txt file or paste the text.":"The page did not include the conversation text. Attach a .txt file or paste the text below.");
         if(units.length()>1000)throw new IllegalArgumentException("The conversation has too many passages. Import the relevant part.");
-        return new Parsed(title.substring(0,Math.min(200,title.length())),units,number);
+        return new Parsed(title.substring(0,Math.min(200,title.length())),units,number,json?"json":"html");
     }
     private static Set<Object> identitySet(){return Collections.newSetFromMap(new IdentityHashMap<>());}
     private static String optional(JSONObject value,String key){return value.isNull(key)?"":value.optString(key,"");}

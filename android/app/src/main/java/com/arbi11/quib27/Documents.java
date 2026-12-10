@@ -23,9 +23,10 @@ import java.util.concurrent.TimeoutException;
 
 final class Documents {
     interface Progress {void message(String value);}
-    record LocalFile(File file,String title){}
+    record LocalFile(File file,String title,String mimeType){}
     static LocalFile copy(Context app,Uri uri,String kind)throws Exception {
         String title="Attachment";try(Cursor c=app.getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){if(c!=null&&c.moveToFirst())title=c.getString(0);}
+        String mime=app.getContentResolver().getType(uri);
         if(title==null||title.isBlank())title="Attachment";title=title.replaceAll("[\\\\/\\p{Cntrl}]","_");if(title.length()>200)title=title.substring(0,200);
         long maximum="recording".equals(kind)?300L*1024*1024:"pdf".equals(kind)?50L*1024*1024:32L*1024*1024;
         File dir=new File(app.getFilesDir(),"attachments");if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("Attachment storage is unavailable.");
@@ -36,7 +37,7 @@ final class Documents {
             while((count=in.read(buffer))!=-1){total+=count;if(total>maximum)throw new IOException("Choose a "+kind+" smaller than "+maximum/(1024*1024)+" MB.");out.write(buffer,0,count);}
             if(total==0)throw new IOException("The selected file is empty.");
         }catch(Exception e){target.delete();throw e;}
-        return new LocalFile(target,title);
+        return new LocalFile(target,title,mime);
     }
     static String pdf(Store store,String project,LocalFile input,Progress progress)throws Exception {
         byte[] signature=new byte[5];try(InputStream in=new FileInputStream(input.file)){if(in.read(signature)!=5||!"%PDF-".equals(new String(signature,StandardCharsets.US_ASCII)))throw new IllegalArgumentException("Choose a PDF document.");}
@@ -72,7 +73,7 @@ final class Documents {
             c.setRequestProperty("Accept","text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8");c.setRequestProperty("Accept-Language","en-US,en;q=0.9");
             try{int status=c.getResponseCode();if(status>=300&&status<400){url=shareUrl(new URI(url).resolve(c.getHeaderField("Location")).toString());continue;}
                 if((status==429||status>=500)&&attempt==0)continue;
-                if(status!=200)throw new IOException("ChatGPT returned HTTP "+status+". Import a saved conversation file or paste the text.");
+                if(status!=200)throw new IOException(ChatInput.linkError(status));
                 String html=OpenAI.read(c.getInputStream(),32*1024*1024);if(System.nanoTime()>deadline)throw new IOException("The shared page took too long to download. Retry or import a saved file.");
                 ChatInput.Parsed chat=ChatInput.parse(html,false,"ChatGPT conversation");return store.addSource(project,"chat",chat.title(),url,"",chat.units(),J.obj("messages",chat.messages(),"import_method","share_link"));
             }finally{c.disconnect();}
