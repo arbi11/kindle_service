@@ -24,11 +24,11 @@ public final class MainActivity extends Activity {
     private boolean visible;
     @Override public void onCreate(Bundle saved){super.onCreate(saved);app=(QuibApp)getApplication();store=app.store;
         boolean dark=(getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
-        FrameLayout root=new FrameLayout(this);root.setBackgroundColor(dark?Color.rgb(23,30,24):Color.rgb(248,248,243));
+        FrameLayout root=new FrameLayout(this);root.setBackgroundColor(dark?Color.rgb(20,26,23):Color.rgb(248,248,243));
         getWindow().setDecorFitsSystemWindows(false);
         root.setOnApplyWindowInsetsListener((v,insets)->{android.graphics.Insets b=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.ime());v.setPadding(b.left,b.top,b.right,b.bottom);
             WindowInsetsController controller=v.getWindowInsetsController();if(controller!=null)controller.setSystemBarsAppearance(dark?0:WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);return insets;});
-        web=new WebView(this);web.setBackgroundColor(dark?Color.rgb(23,30,24):Color.rgb(248,248,243));LocalContent.configure(web);web.setWebViewClient(new LocalContent(this,store,true));
+        web=new WebView(this);web.setBackgroundColor(dark?Color.rgb(20,26,23):Color.rgb(248,248,243));LocalContent.configure(web);web.setWebViewClient(new LocalContent(this,store,true));
         web.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);web.setWebChromeClient(new WebChromeClient());
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG);web.addJavascriptInterface(new Bridge(),"NativeHost");root.addView(web,new FrameLayout.LayoutParams(-1,-1));setContentView(root);
         if(saved!=null){pickerRequest=saved.getString("picker_request","");pickerKind=saved.getString("picker_kind","");pickerProject=saved.getString("picker_project","");route=saved.getString("route","");startRequest=saved.getString("start_request","");try{String v=saved.getString("start_values","");if(!v.isEmpty())startValues=new JSONObject(v);}catch(JSONException ignored){}}

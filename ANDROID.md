@@ -7,7 +7,7 @@ assistant, not a mobile edition of the desktop reading library.
 
 ## Install on your Samsung S24
 
-1. Transfer `quib27-android-0.2.0.apk` to the phone, for example using LocalSend or
+1. Transfer `quib27-android-0.2.1.apk` to the phone, for example using LocalSend or
    a USB cable. Open the APK in Samsung My Files.
 2. If Android asks, allow that file-opening app to install this APK. Complete the
    installation. Samsung's Auto Blocker may also need to permit this installation.
@@ -19,6 +19,17 @@ Requires Android 14 or later, internet access for transcription/assistance and
 sufficient local storage for recordings. The supplied APK is signed for direct
 installation; it is not a Google Play release. Keep the same signing key for
 future updates, which Android can install over this version without clearing data.
+
+## v0.2.1 interface update
+
+Meeting actions, project context and saved meetings use muted sage, slate and warm
+grey surfaces in both light and dark mode. File rows show the filename and page or
+message count. General import limits, OCR notes and data information live in
+**Settings → Data & app info**. Actionable import errors stay visible. Short success
+messages clear automatically.
+
+Install over the existing app to keep your projects, recordings, context and API
+key. This update does not change the database format.
 
 ## Your first meeting
 
@@ -47,7 +58,7 @@ execute tasks. This version does not capture phone calls or other apps' audio.
 
 ## OpenAI usage in Settings
 
-**Settings → OpenAI usage** shows this month's estimated spending on this phone,
+**Settings → API usage** shows this month's estimated spending on this phone,
 with separate Assistant/token and transcription/audio-minute totals. It also shows
 the total tracked since this update was first opened. Counters persist across
 restarts and include connection tests and repeated requests, even if an AI result
@@ -136,7 +147,7 @@ python3 build_android.py
 ```
 
 The builder runs the agent tests, Android unit tests and release lint, then creates
-`dist/quib27-android-0.2.0.apk` and its SHA-256 file. Use `--debug` for development.
+`dist/quib27-android-0.2.1.apk` and its SHA-256 file. Use `--debug` for development.
 The Gradle wrapper is pinned to Gradle 8.13 with its distribution checksum. Build
 products, generated agent assets, API keys and signing files are excluded from Git.
 
@@ -162,6 +173,11 @@ See [third-party notices](android/THIRD_PARTY_NOTICES.md). This Android preview
 uses the repository's proprietary license.
 
 ## Validation for this preview
+
+For v0.2.1, all 60 agent checks, 35 JVM checks and release lint passed. Interface
+checks cover the project page, meeting workspace and Settings in light/dark mode,
+legacy PDF notes, temporary success messages, readable text and upgrade retention.
+The new installer uses the same signing key.
 
 The signed v0.2 APK was installed over v0.1 on an Android 16 emulator. The update
 preserved the project, attached conversation, imported recording and encrypted API
