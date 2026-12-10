@@ -21,7 +21,7 @@ public final class ListeningService extends Service {
     private volatile String meetingId="";private volatile boolean paused=false,importing=false,stopCapture=false,destroyed=false,flushCapture=false;
     private volatile AudioRecord recorder;private Thread capture;
     private AudioManager.AudioRecordingCallback recordingCallback;private volatile boolean silenced;private double silencedAt;
-    @Override public void onCreate(){super.onCreate();instance=this;app=(QuibApp)getApplication();store=app.store;api=new OpenAI(app.keys);
+    @Override public void onCreate(){super.onCreate();instance=this;app=(QuibApp)getApplication();store=app.store;api=new OpenAI(app.keys,store);
         getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel(CHANNEL,"Meeting listening",NotificationManager.IMPORTANCE_LOW));
         lock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"quib27:meeting");lock.setReferenceCounted(false);
     }
@@ -144,7 +144,10 @@ public final class ListeningService extends Service {
                 String prompt="Transcribe only audible speech. Mark unclear speech rather than inventing it. Context and names: "+project.optString("title")+". "+project.optString("brief");
                 List<JSONObject> previous=store.rows("SELECT text FROM evidence WHERE meeting_id=? AND ordinal<? AND transcribed=1 ORDER BY ordinal DESC LIMIT 1",id,String.valueOf(segment.optInt("ordinal")));
                 if(!previous.isEmpty()){String p=previous.get(0).optString("text");prompt=prompt.substring(0,Math.min(1100,prompt.length()))+" Previous speech: "+p.substring(Math.max(0,p.length()-300));}
-                File audio=new File(segment.optString("file"));String transcript=Wav.hasSignal(audio)?api.transcribe(audio,prompt):"";
+                File audio=new File(segment.optString("file"));double seconds=segment.optDouble("end")-segment.optDouble("start");
+                // A sub-100ms tail cannot provide intelligible speech on its own. Keep the
+                // original clip locally without sending an invalid near-empty ASR request.
+                String transcript=seconds>=.1&&Wav.hasSignal(audio)?api.transcribe(audio,prompt,seconds):"";
                 store.update("evidence",J.obj("text",transcript,"transcribed",1),"id=?",segment.optString("id"));store.update("sessions",J.obj("error",""),"id=?",id);continue;
             }
             if(meeting.optInt("capture_active")==0&&!importing){store.update("sessions",J.obj("status","done","error",""),"id=?",id);main.post(this::finishService);}

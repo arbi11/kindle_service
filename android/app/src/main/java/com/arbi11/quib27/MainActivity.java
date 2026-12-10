@@ -87,11 +87,21 @@ public final class MainActivity extends Activity {
                 JSONObject values=new JSONObject(raw);String op=values.optString("op");
                 if("start".equals(op)){runOnUiThread(()->start(id,values));return;}
                 if("choose".equals(op)){runOnUiThread(()->choose(id,values));return;}
+                if("open_dashboard".equals(op)){
+                    String url=switch(values.optString("target")){
+                        case "usage" -> "https://platform.openai.com/usage";
+                        case "credits" -> "https://platform.openai.com/settings/organization/billing/credit-grants";
+                        case "pricing" -> "https://developers.openai.com/api/docs/pricing";
+                        default -> throw new IllegalArgumentException("Unknown OpenAI page.");
+                    };
+                    runOnUiThread(()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));reply(id,J.obj(),null);}catch(ActivityNotFoundException e){reply(id,null,new IllegalStateException("No browser is available to open OpenAI."));}});return;
+                }
                 queries.submit(()->{
                     try {
                         Object result;
                         switch(op){
                             case "home" -> result=store.home();
+                            case "usage" -> result=store.usage();
                             case "project" -> result=store.projectView(values.optString("id"));
                             case "project_save" -> result=J.obj("id",store.saveProject(values));
                             case "meeting" -> result=store.sessionView(values.optString("id"));
@@ -99,7 +109,7 @@ public final class MainActivity extends Activity {
                             case "older_transcript" -> result=J.array(store.rows("SELECT id,ordinal,locator,text,start,end,transcribed,reviewed FROM evidence WHERE meeting_id=? AND ordinal<? ORDER BY ordinal DESC LIMIT 50",values.optString("meeting_id"),String.valueOf(values.optInt("before"))));
                             case "older_cards" -> {List<JSONObject> all=store.cards(values.optString("meeting_id"));Collections.reverse(all);int from=Math.max(0,values.optInt("offset"));result=J.array(all.subList(Math.min(from,all.size()),Math.min(from+100,all.size())));}
                             case "settings_save" -> {String model=J.text(values,"model",100,true);store.model(model);String key=values.optString("api_key","").trim();if(!key.isEmpty())app.keys.set(key);if(values.optBoolean("clear_key"))app.keys.set("");result=store.home();}
-                            case "test_connection" -> {new OpenAI(app.keys).test(store.model());result=J.obj("message","Connected. "+store.model()+" is ready.");}
+                            case "test_connection" -> {new OpenAI(app.keys,store).test(store.model());result=J.obj("message","Connected. "+store.model()+" is ready.");}
                             case "resume" -> {String mid=values.optString("id");if(ListeningService.busy()&&store.session(mid).optInt("capture_active")!=1)throw new IllegalArgumentException("Finish or pause the current meeting first.");
                                 runOnUiThread(()->{try{if(!visible)throw new IllegalStateException("Open the app to resume processing.");ListeningService.command(MainActivity.this,ListeningService.RESUME,mid);reply(id,J.obj(),null);}catch(Exception e){reply(id,null,e);}});return;}
                             case "stop" -> {ListeningService running=ListeningService.instance;if(running!=null)startService(new Intent(MainActivity.this,ListeningService.class).setAction(ListeningService.STOP));result=J.obj();}

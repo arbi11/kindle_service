@@ -55,7 +55,7 @@ final class AgentRuntime {
             if(active==null){result(id,J.obj("error","The review is no longer active."));return;}
             final String run=activeId,expectedTool=tool,expectedModel=model;
             network.submit(()->{
-                HttpsURLConnection connection=null;File response=null;
+                HttpsURLConnection connection=null;File response=null;String usageId="";
                 try {
                     if(!run.equals(activeId))throw new IOException("The review was cancelled.");
                     if(!url.equals("https://api.openai.com/v1/responses")||body.length()>200000)throw new IllegalArgumentException("The model request is outside the allowed transport.");
@@ -64,16 +64,18 @@ final class AgentRuntime {
                         !"required".equals(payload.optString("tool_choice"))||payload.optInt("max_output_tokens",4001)>4000)throw new IllegalArgumentException("The model requested unsupported capabilities.");
                     payload.put("store",false);payload.remove("previous_response_id");
                     connection=api.connection("responses","application/json");requests.put(id,connection);
+                    usageId=store.startUsage("assistant",expectedModel);
                     byte[] data=payload.toString().getBytes(StandardCharsets.UTF_8);connection.setFixedLengthStreamingMode(data.length);
                     try(OutputStream out=connection.getOutputStream()){out.write(data);}
                     int status=connection.getResponseCode();File folder=new File(app.getCacheDir(),"responses");if(!folder.isDirectory()&&!folder.mkdirs())throw new IOException("Response storage is unavailable.");
                     String responseId=J.id();response=new File(folder,responseId);
                     if(status>=300){String error=api.safeError(OpenAI.read(connection.getErrorStream(),100000),status);result(id,J.obj("error",error));return;}
                     long total=0;try(InputStream in=connection.getInputStream();OutputStream out=new FileOutputStream(response)){byte[] buffer=new byte[32768];int n;while((n=in.read(buffer))!=-1){total+=n;if(total>8*1024*1024)throw new IOException("The assistant response is too large.");out.write(buffer,0,n);}}
+                    store.finishUsage(usageId,Usage.stream(response,expectedModel));
                     if(!run.equals(activeId))throw new IOException("The review was cancelled.");
                     result(id,J.obj("response_id",responseId,"status",status,"headers",J.obj("content-type",connection.getContentType())));response=null;
                 } catch(Exception e){result(id,J.obj("error",api.keys.redact(e)));}
-                finally{if(response!=null)response.delete();requests.remove(id);if(connection!=null)connection.disconnect();}
+                finally{store.unreportedUsage(usageId);if(response!=null)response.delete();requests.remove(id);if(connection!=null)connection.disconnect();}
             });
         }
     }

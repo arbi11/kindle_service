@@ -25,7 +25,9 @@ Add your own API key when you want summaries of articles or YouTube videos.
 A separate **quib27 Android preview** provides microphone listening for in-person
 meetings, saved-recording imports and a personal live assistant on the phone.
 Use your own OpenAI API key and add project briefs, PDFs or ChatGPT conversations.
-It does not require a laptop or sync the desktop reading library.
+It does not require a laptop or sync the desktop reading library. The v0.2 preview
+adds a collapsible transcript strip, a separate Assistant workspace and API usage
+estimates in Settings.
 
 See [Android installation, setup and build instructions](ANDROID.md). Android
 builds are currently supplied for testing separately from the desktop release below.

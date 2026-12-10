@@ -75,7 +75,11 @@ def main():
     apk = ROOT / f'android/app/build/outputs/apk/{variant.lower()}/app-{variant.lower()}.apk'
     signer = sdk / 'build-tools/35.0.0' / ('apksigner.bat' if os.name == 'nt' else 'apksigner')
     subprocess.run([str(signer), 'verify', '--verbose', str(apk)], env=env, check=True)
-    output = ROOT / 'dist' / f'quib27-android-0.1.0{("-debug" if args.debug else "")}.apk'
+    metadata = json.loads(apk.with_name('output-metadata.json').read_text())
+    version = metadata['elements'][0]['versionName']
+    if not isinstance(version, str) or not version or any(c not in '0123456789.-abcdefghijklmnopqrstuvwxyz' for c in version):
+        raise SystemExit('The APK has an invalid version name.')
+    output = ROOT / 'dist' / f'quib27-android-{version}{("-debug" if args.debug else "")}.apk'
     output.parent.mkdir(exist_ok=True)
     shutil.copy2(apk, output)
     digest = hashlib.file_digest(output.open('rb'), 'sha256').hexdigest()

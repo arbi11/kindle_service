@@ -7,7 +7,7 @@ assistant, not a mobile edition of the desktop reading library.
 
 ## Install on your Samsung S24
 
-1. Transfer `quib27-android-0.1.0.apk` to the phone, for example using LocalSend or
+1. Transfer `quib27-android-0.2.0.apk` to the phone, for example using LocalSend or
    a USB cable. Open the APK in Samsung My Files.
 2. If Android asks, allow that file-opening app to install this APK. Complete the
    installation. Samsung's Auto Blocker may also need to permit this installation.
@@ -32,9 +32,11 @@ future updates, which Android can install over this version without clearing dat
    while using the app and allow notifications. Place the phone where the room's
    speech is audible. Start this from the open app; recording has a visible
    Android notification and microphone indicator.
-4. Read occasional suggestions and explanations, or type a question. The three
-   shortcuts are **What should I ask next?**, **Explain that** and **How does this
-   affect us?** Replies show the transcript timestamp they used.
+4. The shaded **Transcript** strip shows the speech being transcribed and its
+   progress. It scrolls separately and can be collapsed. The larger **Assistant**
+   area below holds suggestions, questions and replies, with the question box at
+   its bottom. Use **Ask next**, **Explain** or **Impact**, or type your own question.
+   Replies show the transcript timestamp they used.
 5. Tap a supporting passage to inspect its source or play the recording clip.
    Confirm a proposed personal commitment only if it is yours. Dismiss unhelpful
    notes. Tap **Stop** to end microphone listening; saved audio finishes processing.
@@ -42,6 +44,35 @@ future updates, which Android can install over this version without clearing dat
 The assistant is silent and selective: an empty suggestion feed is valid. It does
 not speak over the meeting, identify speakers from their voices, send messages or
 execute tasks. This version does not capture phone calls or other apps' audio.
+
+## OpenAI usage in Settings
+
+**Settings → OpenAI usage** shows this month's estimated spending on this phone,
+with separate Assistant/token and transcription/audio-minute totals. It also shows
+the total tracked since this update was first opened. Counters persist across
+restarts and include connection tests and repeated requests, even if an AI result
+is subsequently rejected by the app's evidence checks.
+
+This is a local estimate, not an account-wide billing report or your remaining
+$100 credit. Earlier v0.1 usage and other devices are excluded. Requests without
+billing counters are marked unknown; models or service tiers without a known
+price stay unpriced. The local price table currently covers standard
+[`gpt-6.2-sol`](https://developers.openai.com/api/docs/models/gpt-6.2-sol)
+(including dated snapshots, cached reads and cache writes) and
+[`gpt-transcribe`](https://developers.openai.com/api/docs/models/gpt-transcribe),
+checked on 10 December 2026. Transcription uses OpenAI's returned duration when
+available and the submitted clip's duration otherwise. Provider rounding, discounts
+and pricing changes can affect the final charge.
+
+Use **Account usage** and **Credit balance** to open the official OpenAI pages in
+your phone's browser. OpenAI's [organization Costs API](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs)
+requires a separate Admin API key; the ordinary model key does not grant access to
+that account report. This app does not request an Admin key. Cost totals also do
+not establish the remaining balance of grants or credits.
+
+Install v0.2 over v0.1 using the same signing key. The database migration adds the
+usage ledger without deleting projects, context, recordings, transcripts or notes.
+Do not uninstall the previous app to update it.
 
 ## Timing, recordings and context
 
@@ -105,7 +136,7 @@ python3 build_android.py
 ```
 
 The builder runs the agent tests, Android unit tests and release lint, then creates
-`dist/quib27-android-0.1.0.apk` and its SHA-256 file. Use `--debug` for development.
+`dist/quib27-android-0.2.0.apk` and its SHA-256 file. Use `--debug` for development.
 The Gradle wrapper is pinned to Gradle 8.13 with its distribution checksum. Build
 products, generated agent assets, API keys and signing files are excluded from Git.
 
@@ -132,15 +163,26 @@ uses the repository's proprietary license.
 
 ## Validation for this preview
 
-The signed APK was installed and exercised from a clean Android 16 emulator.
-All 60 agent checks, 22 JVM validation/parser checks and release lint passed.
-Emulator checks covered actual microphone input from a saved recording, locked
-screen processing, cited replies and audio playback, microphone privacy gaps,
-process interruption/recovery, dark mode, navigation and the final installer.
+The signed v0.2 APK was installed over v0.1 on an Android 16 emulator. The update
+preserved the project, attached conversation, imported recording and encrypted API
+key. All 60 agent checks, 35 JVM checks and release lint passed. Live OpenAI checks
+covered connection testing, a 90-second recording, a cited direct reply, source
+audio playback and persistent usage counters. The import test also covered a
+sub-100ms trailing fragment: its audio stays local and does not trigger a separate
+transcription request.
 
-A full 92-minute M4A was decoded into 62 continuous clips across interruption and
-resume; its first six minutes were transcribed and reviewed. A scanned 23-page
-PDF and a complete 445-message conversation were imported on Android. The tested
-public ChatGPT link returned HTTP 503 on both Android and the laptop; the saved
-HTML/file and paste paths are available. Physical Samsung S24 validation remains
-the next step, especially room acoustics, calls and long background listening.
+UI checks covered light/dark appearance, independent transcript and Assistant
+scrolling, keeping the reading position when more speech arrives, collapsing the
+strip and using the composer with Android's keyboard open. The final APK was
+signature-verified and checked for absence of the owner's API key.
+
+The earlier v0.1 baseline also covered actual microphone input, locked-screen
+processing, microphone privacy gaps and process interruption/recovery. A complete
+92-minute M4A was decoded across interruption/resume; its first six minutes were
+transcribed and reviewed. A scanned 23-page PDF and a complete 445-message
+conversation were imported. The tested public ChatGPT link returned HTTP 503 on
+both Android and the laptop; saved-file and paste fallbacks are available.
+
+Physical Samsung S24 testing remains necessary for room acoustics, incoming calls
+and long background listening. The emulator does not reproduce Samsung battery
+management or establish physical microphone quality.

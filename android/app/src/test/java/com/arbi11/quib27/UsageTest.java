@@ -1,0 +1,74 @@
+package com.arbi11.quib27;
+
+import org.json.*;
+import org.junit.Test;
+import java.nio.file.*;
+import java.nio.charset.StandardCharsets;
+import static org.junit.Assert.*;
+
+public class UsageTest {
+    private JSONObject response(JSONObject usage){return J.obj("model","gpt-6.2-sol","service_tier","default","usage",usage);}
+    private JSONObject tokens(long input,long output){return J.obj("input_tokens",input,"output_tokens",output);}
+    @Test public void standardTokensIncludeReasoningOnlyOnce(){
+        JSONObject u=tokens(1000,200);J.put(u,"output_tokens_details",J.obj("reasoning_tokens",150));
+        JSONObject row=Usage.text(response(u),"gpt-6.2-sol");
+        assertEquals(.004,row.optDouble("usd"),1e-10);
+        assertEquals(200,row.optLong("output_tokens"));
+    }
+    @Test public void readsAndBothWriteLifetimesAreDisjoint(){
+        JSONObject u=tokens(12000,100);J.put(u,"input_tokens_details",J.obj("cached_tokens",4000,"cache_write_tokens",7000,
+            "cache_write_tokens_details",J.obj("ttl_30m_tokens",3000,"ttl_12h_tokens",4000)));
+        assertEquals(.0309,Usage.text(response(u),"gpt-6.2-sol").optDouble("usd"),1e-10);
+    }
+    @Test public void incompleteWriteDetailsAreUnpriced(){
+        JSONObject u=tokens(12000,100);J.put(u,"input_tokens_details",J.obj("cached_tokens",4000,"cache_write_tokens",7000));
+        JSONObject row=Usage.text(response(u),"gpt-6.2-sol");assertTrue(row.isNull("usd"));assertEquals("reported",row.optString("status"));assertEquals(12000,row.optLong("input_tokens"));
+    }
+    @Test public void invalidCacheCountersCannotCreateNegativeSpend(){
+        JSONObject u=tokens(10,0);J.put(u,"input_tokens_details",J.obj("cached_tokens",11));assertTrue(Usage.text(response(u),"gpt-6.2-sol").isNull("usd"));
+        J.put(u,"input_tokens_details",J.obj("cached_tokens",-1));assertTrue(Usage.text(response(u),"gpt-6.2-sol").isNull("usd"));
+    }
+    @Test public void unsupportedModelIsUnpricedEvenWhenRequestedModelIsKnown(){
+        JSONObject r=response(tokens(100,10));J.put(r,"model","custom-unknown");JSONObject row=Usage.text(r,"gpt-6.2-sol");assertTrue(row.isNull("usd"));assertEquals("custom-unknown",row.optString("model"));
+    }
+    @Test public void unsupportedServiceTierIsUnpriced(){
+        JSONObject r=response(tokens(100,10));J.put(r,"service_tier","priority");assertTrue(Usage.text(r,"gpt-6.2-sol").isNull("usd"));
+    }
+    @Test public void longContextMultiplierAppliesToWholeRequest(){
+        assertEquals(1.092,Usage.text(response(tokens(273000,0)),"gpt-6.2-sol").optDouble("usd"),1e-10);
+        assertEquals(.544,Usage.text(response(tokens(272000,0)),"gpt-6.2-sol").optDouble("usd"),1e-10);
+    }
+    @Test public void chatCompletionCountersAreRecorded(){
+        JSONObject u=J.obj("prompt_tokens",1000,"completion_tokens",100,"prompt_tokens_details",J.obj("cached_tokens",500));
+        assertEquals(.00205,Usage.text(response(u),"gpt-6.2-sol").optDouble("usd"),1e-10);
+    }
+    @Test public void missingOrInvalidCountersAreUnknownRatherThanZero(){
+        assertEquals("unreported",Usage.text(J.obj(),"gpt-6.2-sol").optString("status"));
+        assertEquals("unreported",Usage.text(response(tokens(-1,1)),"gpt-6.2-sol").optString("status"));
+        assertEquals("unreported",Usage.text(response(J.obj("input_tokens",1.5,"output_tokens",3)),"gpt-6.2-sol").optString("status"));
+        assertEquals("unreported",Usage.text(response(J.obj("input_tokens",12)),"gpt-6.2-sol").optString("status"));
+        assertEquals(0,Usage.text(response(tokens(0,0)),"gpt-6.2-sol").optDouble("usd"),0);
+    }
+    @Test public void transcriptionUsesReportedDurationWhenAvailable(){
+        JSONObject row=Usage.transcription(J.obj("usage",J.obj("type","duration","seconds",60)),15);
+        assertEquals(60,row.optDouble("audio_seconds"),0);assertEquals(.0045,row.optDouble("usd"),1e-10);
+    }
+    @Test public void transcriptionFallbackIsExplicitlyEstimatedFromSubmittedAudio(){
+        JSONObject row=Usage.transcription(J.obj(),90);assertEquals(.00675,row.optDouble("usd"),1e-10);assertEquals("Submitted audio duration",row.optString("note"));
+        assertTrue(Usage.transcription(J.obj(),Double.NaN).isNull("usd"));
+    }
+    @Test public void terminalStreamUsageIsCountedOnceEvenWhenResponseIsIncomplete()throws Exception {
+        JSONObject r=response(tokens(1000,200));J.put(r,"status","incomplete");J.put(r,"output","private answer never stored");
+        String event="data: "+J.obj("type","response.incomplete","response",r)+"\n\n";
+        Path file=Files.createTempFile("quib-usage-",".sse");
+        try{Files.write(file,("event: response.created\ndata: {}\n\n"+event+event+"data: [DONE]\n\n").getBytes(StandardCharsets.UTF_8));
+            JSONObject row=Usage.stream(file.toFile(),"gpt-6.2-sol");assertEquals(.004,row.optDouble("usd"),1e-10);assertFalse(row.toString().contains("private answer"));
+        }finally{Files.deleteIfExists(file);}
+    }
+    @Test public void truncatedStreamStaysUnknown()throws Exception {
+        Path file=Files.createTempFile("quib-usage-",".sse");
+        try{Files.write(file,"data: {\"type\":\"response.output_text.delta\",\"delta\":\"hello\"}\n\n".getBytes(StandardCharsets.UTF_8));
+            JSONObject row=Usage.stream(file.toFile(),"gpt-6.2-sol");assertEquals("unreported",row.optString("status"));assertTrue(row.isNull("usd"));
+        }finally{Files.deleteIfExists(file);}
+    }
+}

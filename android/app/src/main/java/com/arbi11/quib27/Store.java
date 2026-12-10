@@ -12,7 +12,7 @@ import java.util.regex.*;
 
 final class Store extends SQLiteOpenHelper {
     final Context app;
-    Store(Context context){super(context,"quib27.sqlite3",null,1);app=context.getApplicationContext();setWriteAheadLoggingEnabled(true);}
+    Store(Context context){super(context,"quib27.sqlite3",null,2);app=context.getApplicationContext();setWriteAheadLoggingEnabled(true);}
     @Override public void onConfigure(SQLiteDatabase db){db.setForeignKeyConstraintsEnabled(true);}
     @Override public void onCreate(SQLiteDatabase db){
         String[] schema={
@@ -30,9 +30,18 @@ final class Store extends SQLiteOpenHelper {
             "INSERT INTO settings VALUES('model','gpt-6.2-sol')"
         };
         for(String sql:schema)db.execSQL(sql);
+        createUsage(db);
     }
-    @Override public void onUpgrade(SQLiteDatabase db,int oldVersion,int newVersion){throw new IllegalStateException("An explicit data migration is required.");}
+    @Override public void onUpgrade(SQLiteDatabase db,int oldVersion,int newVersion){
+        if(oldVersion<2)createUsage(db);
+    }
+    private static void createUsage(SQLiteDatabase db){
+        db.execSQL("CREATE TABLE api_usage(id TEXT PRIMARY KEY,created_at INTEGER NOT NULL,kind TEXT NOT NULL,model TEXT NOT NULL,status TEXT NOT NULL,input_tokens INTEGER,output_tokens INTEGER,cached_tokens INTEGER,cache_write_tokens INTEGER,audio_seconds REAL,usd REAL,note TEXT DEFAULT '',pricing_date TEXT)");
+        db.execSQL("CREATE INDEX api_usage_date ON api_usage(created_at)");
+        db.execSQL("INSERT INTO settings(name,value) VALUES('usage_since',?)",new Object[]{String.valueOf(System.currentTimeMillis())});
+    }
     void recover(){
+        db().execSQL("UPDATE api_usage SET status='unreported',note='The app closed before billing counters were saved.' WHERE status='started'");
         for(JSONObject s:rows("SELECT * FROM sessions WHERE capture_active=1")) {
             try{Wav.recover(this,s.optString("id"));}catch(Exception ignored){}
         }
@@ -69,6 +78,21 @@ final class Store extends SQLiteOpenHelper {
     JSONObject home(){return J.obj("version",BuildConfig.VERSION_NAME,"model",model(),"key_present",((QuibApp)app).keys.present(),
         "projects",J.array(rows("SELECT p.*,(SELECT count(*) FROM sessions s WHERE s.project_id=p.id) AS meetings FROM projects p ORDER BY p.created_at DESC")),
         "active",J.array(rows("SELECT id,project_id,title,status,duration,processed,error,capture_active FROM sessions WHERE capture_active=1 OR status IN ('processing','importing','starting')")));}
+    String startUsage(String kind,String model){String id=J.id();insert("api_usage",J.obj("id",id,"kind",kind,"model",model,"status","started","created_at",System.currentTimeMillis()));return id;}
+    void finishUsage(String id,JSONObject report){update("api_usage",report,"id=?",id);}
+    void unreportedUsage(String id){if(!id.isEmpty())db().execSQL("UPDATE api_usage SET status='unreported',note='No billing counters received; check OpenAI for the final charge.' WHERE id=? AND status='started'",new Object[]{id});}
+    private JSONObject usageTotals(long start,long end){return one("SELECT count(*) AS requests,coalesce(sum(usd),0) AS estimated_usd,"+
+        "coalesce(sum(usd IS NOT NULL),0) AS priced_requests,coalesce(sum(status='reported' AND usd IS NULL),0) AS unpriced,"+
+        "coalesce(sum(status='unreported'),0) AS unreported,coalesce(sum(status='started'),0) AS pending,"+
+        "coalesce(sum(input_tokens),0) AS input_tokens,coalesce(sum(output_tokens),0) AS output_tokens,coalesce(sum(cached_tokens),0) AS cached_tokens,coalesce(sum(audio_seconds),0) AS audio_seconds "+
+        "FROM api_usage WHERE created_at>=? AND created_at<?",String.valueOf(start),String.valueOf(end));}
+    JSONObject usage(){
+        Calendar calendar=Calendar.getInstance();calendar.set(Calendar.DAY_OF_MONTH,1);calendar.set(Calendar.HOUR_OF_DAY,0);calendar.set(Calendar.MINUTE,0);calendar.set(Calendar.SECOND,0);calendar.set(Calendar.MILLISECOND,0);
+        long start=calendar.getTimeInMillis();calendar.add(Calendar.MONTH,1);long end=calendar.getTimeInMillis();
+        List<JSONObject> groups=rows("SELECT kind,count(*) AS requests,coalesce(sum(usd),0) AS estimated_usd,coalesce(sum(usd IS NOT NULL),0) AS priced_requests,coalesce(sum(input_tokens),0) AS input_tokens,coalesce(sum(output_tokens),0) AS output_tokens,coalesce(sum(audio_seconds),0) AS audio_seconds FROM api_usage WHERE created_at>=? AND created_at<? GROUP BY kind",String.valueOf(start),String.valueOf(end));
+        return J.obj("tracking_since",Long.parseLong(one("SELECT value FROM settings WHERE name='usage_since'").optString("value")),"month_start",start,"month_end",end,
+            "month",usageTotals(start,end),"total",usageTotals(0,Long.MAX_VALUE),"by_kind",J.array(groups),"pricing_date",Usage.PRICING_DATE,"updated_at",System.currentTimeMillis());
+    }
     JSONObject projectView(String id){return J.obj("project",project(id),"contexts",J.array(rows("SELECT id,kind,title,url,detail FROM sources WHERE project_id=? AND kind!='brief' ORDER BY created_at",id)),
         "sessions",J.array(rows("SELECT id,title,mode,status,capture_active,duration,processed,error,created_at FROM sessions WHERE project_id=? ORDER BY created_at DESC LIMIT 100",id)));}
     String saveProject(JSONObject values) {
@@ -116,7 +140,8 @@ final class Store extends SQLiteOpenHelper {
         if(cards.size()>100)cards=new ArrayList<>(cards.subList(0,100));
         return J.obj("meeting",s,"cards",J.array(cards),"card_total",one("SELECT count(*) AS n FROM cards WHERE meeting_id=? AND status!='dismissed'",id).optInt("n"),
             "segments",J.array(rows("SELECT id,ordinal,locator,text,start,end,transcribed,reviewed FROM evidence WHERE meeting_id=? ORDER BY ordinal DESC LIMIT 50",id)),
-            "questions",J.array(questionRows(id)),"transcribed_through",one("SELECT coalesce(max(end),0) AS n FROM evidence WHERE meeting_id=? AND transcribed=1",id).optDouble("n"),"pending",one("SELECT count(*) AS n FROM evidence WHERE meeting_id=? AND reviewed=0",id).optInt("n"));}
+            "questions",J.array(questionRows(id)),"transcribed_through",one("SELECT coalesce(max(end),0) AS n FROM evidence WHERE meeting_id=? AND transcribed=1",id).optDouble("n"),
+            "transcription_pending",one("SELECT count(*) AS n FROM evidence WHERE meeting_id=? AND transcribed=0",id).optInt("n"),"pending",one("SELECT count(*) AS n FROM evidence WHERE meeting_id=? AND reviewed=0",id).optInt("n"));}
     List<JSONObject> cards(String id){List<JSONObject> list=rows("SELECT * FROM cards WHERE meeting_id=? ORDER BY created_at",id);for(JSONObject c:list){try{J.put(c,"citations",new JSONArray(c.optString("citations","[]")));}catch(JSONException e){throw new IllegalStateException(e);}}return list;}
     List<JSONObject> questionRows(String id){List<JSONObject> list=rows("SELECT * FROM questions WHERE meeting_id=? ORDER BY created_at DESC LIMIT 40",id);Collections.reverse(list);for(JSONObject q:list){try{J.put(q,"citations",new JSONArray(q.optString("citations","[]")));}catch(JSONException e){throw new IllegalStateException(e);}}return list;}
     String ask(String id,String question){JSONObject meeting=session(id);if(question.isBlank()||question.length()>2000)throw new IllegalArgumentException("Ask a question up to 2,000 characters.");String qid=J.id();long now=System.currentTimeMillis();double elapsed=one("SELECT coalesce(max(end),0) AS n FROM evidence WHERE meeting_id=? AND transcribed=1",id).optDouble("n");insert("questions",J.obj("id",qid,"meeting_id",id,"question",question,"status","queued","elapsed",elapsed,"audio_until",meeting.optInt("capture_active")==1?now:0,"created_at",now));return qid;}
