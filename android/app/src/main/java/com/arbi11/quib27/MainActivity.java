@@ -1,0 +1,120 @@
+package com.arbi11.quib27;
+
+import android.Manifest;
+import android.app.*;
+import android.content.*;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.*;
+import android.view.*;
+import android.webkit.*;
+import android.widget.FrameLayout;
+import org.json.*;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import java.util.concurrent.*;
+
+public final class MainActivity extends Activity {
+    private WebView web;private QuibApp app;private Store store;
+    private final ExecutorService queries=Executors.newFixedThreadPool(2);
+    private String pickerRequest="",pickerKind="",pickerProject="",startRequest="";private volatile String route="";private JSONObject startValues;
+    private boolean visible;
+    @Override public void onCreate(Bundle saved){super.onCreate(saved);app=(QuibApp)getApplication();store=app.store;
+        boolean dark=(getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
+        FrameLayout root=new FrameLayout(this);root.setBackgroundColor(dark?Color.rgb(23,30,24):Color.rgb(248,248,243));
+        getWindow().setDecorFitsSystemWindows(false);
+        root.setOnApplyWindowInsetsListener((v,insets)->{android.graphics.Insets b=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.ime());v.setPadding(b.left,b.top,b.right,b.bottom);
+            WindowInsetsController controller=v.getWindowInsetsController();if(controller!=null)controller.setSystemBarsAppearance(dark?0:WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);return insets;});
+        web=new WebView(this);web.setBackgroundColor(dark?Color.rgb(23,30,24):Color.rgb(248,248,243));LocalContent.configure(web);web.setWebViewClient(new LocalContent(this,store,true));
+        web.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);web.setWebChromeClient(new WebChromeClient());
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG);web.addJavascriptInterface(new Bridge(),"NativeHost");root.addView(web,new FrameLayout.LayoutParams(-1,-1));setContentView(root);
+        if(saved!=null){pickerRequest=saved.getString("picker_request","");pickerKind=saved.getString("picker_kind","");pickerProject=saved.getString("picker_project","");route=saved.getString("route","");startRequest=saved.getString("start_request","");try{String v=saved.getString("start_values","");if(!v.isEmpty())startValues=new JSONObject(v);}catch(JSONException ignored){}}
+        String focus=getIntent().getStringExtra("meeting_id");if(focus!=null&&focus.matches("[0-9a-f]{32}"))route="#meeting/"+focus;
+        web.loadUrl(LocalContent.ORIGIN+"/assets/index.html"+route);
+        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,()->{if(route.isEmpty())finish();else if(web!=null)web.evaluateJavascript("window.goBack?.()",null);});
+    }
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);String id=intent.getStringExtra("meeting_id");if(id!=null&&id.matches("[0-9a-f]{32}"))web.evaluateJavascript("location.hash="+JSONObject.quote("#meeting/"+id),null);}
+    @Override protected void onResume(){super.onResume();visible=true;}
+    @Override protected void onPause(){visible=false;if(web!=null)web.evaluateJavascript("window.pauseEvidence?.()",null);super.onPause();}
+    @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putString("picker_request",pickerRequest);out.putString("picker_kind",pickerKind);out.putString("picker_project",pickerProject);out.putString("route",route);out.putString("start_request",startRequest);if(startValues!=null)out.putString("start_values",startValues.toString());}
+    @Override protected void onDestroy(){queries.shutdown();if(web!=null){web.removeJavascriptInterface("NativeHost");web.destroy();web=null;}super.onDestroy();}
+    private void reply(String id,Object result,Throwable error){JSONObject packet=error==null?J.obj("ok",true,"value",result):J.obj("ok",false,"error",app.keys.redact(error));
+        runOnUiThread(()->{if(web!=null&&!isDestroyed())web.evaluateJavascript("window.nativeReply("+JSONObject.quote(id)+","+packet.toString()+")",null);});}
+    private void progress(String id,String message){runOnUiThread(()->{if(web!=null&&!isDestroyed())web.evaluateJavascript("window.nativeProgress("+JSONObject.quote(id)+","+JSONObject.quote(message)+")",null);});}
+    private void start(String request,JSONObject values){
+        try {
+            if(ListeningService.busy())throw new IllegalStateException("Finish or pause the current meeting first.");
+            if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){startRequest=request;startValues=values;requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO,Manifest.permission.POST_NOTIFICATIONS},27);return;}
+            String id=store.newSession(values.optString("project_id"),J.text(values,"title",200,false),"microphone");ListeningService.command(this,ListeningService.START,id);reply(request,J.obj("meeting_id",id),null);
+            if(checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},28);
+        }catch(Exception e){reply(request,null,e);}
+    }
+    @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){super.onRequestPermissionsResult(request,permissions,results);
+        if(request==27){String id=startRequest;JSONObject values=startValues;startRequest="";startValues=null;
+            if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED&&values!=null)start(id,values);
+            else reply(id,null,new IllegalArgumentException("Microphone access is needed to listen. You can still import a recording."));}}
+    private void choose(String request,JSONObject values){try{
+        if(!pickerRequest.isEmpty())throw new IllegalStateException("Finish choosing the current attachment.");
+        String kind=values.optString("kind");if(!List.of("pdf","conversation","recording").contains(kind))throw new IllegalArgumentException("Choose a PDF, conversation or recording.");
+        store.project(values.optString("project_id"));pickerRequest=request;pickerKind=kind;pickerProject=values.optString("project_id");
+        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("pdf".equals(kind)?"application/pdf":"*/*");
+        if("recording".equals(kind))intent.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"audio/*","video/*"});
+        if("conversation".equals(kind))intent.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"application/json","text/html","text/plain"});
+        startActivityForResult(intent,29);
+    }catch(Exception e){pickerRequest="";reply(request,null,e);}}
+    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request!=29)return;
+        String id=pickerRequest,kind=pickerKind,project=pickerProject;pickerRequest="";pickerKind="";pickerProject="";
+        if(id.isEmpty())return;if(result!=RESULT_OK||data==null||data.getData()==null){reply(id,J.obj("cancelled",true),null);return;}
+        Uri uri=data.getData();app.files.submit(()->{
+            Documents.LocalFile file=null;boolean retained=false;
+            try {
+                progress(id,"Saving the selected file locally…");file=Documents.copy(this,uri,kind);String record;
+                if("pdf".equals(kind)){record=Documents.pdf(store,project,file,value->progress(id,value));retained=true;reply(id,J.obj("source_id",record),null);}
+                else if("conversation".equals(kind)){String raw=OpenAI.read(new FileInputStream(file.file()),32*1024*1024);ChatInput.Parsed chat=ChatInput.parse(raw,file.title().toLowerCase(Locale.ROOT).endsWith(".json"),file.title());
+                    record=store.addSource(project,"chat",chat.title(),"",file.file().getAbsolutePath(),chat.units(),J.obj("messages",chat.messages(),"import_method","conversation_file"));retained=true;reply(id,J.obj("source_id",record),null);}
+                else {record=store.newSession(project,file.title(),"import");store.update("sessions",J.obj("original_file",file.file().getAbsolutePath()),"id=?",record);retained=true;reply(id,J.obj("meeting_id",record),null);}
+            }catch(Exception e){reply(id,null,e);}finally{if(file!=null&&!retained)file.file().delete();}
+        });
+    }
+    public final class Bridge {
+        @JavascriptInterface public void route(String value){if(value.length()<200)route=value;}
+        @JavascriptInterface public void request(String id,String raw){
+            if(id.length()>100||raw.length()>1200000){reply(id,null,new IllegalArgumentException("The request is too large."));return;}
+            try {
+                JSONObject values=new JSONObject(raw);String op=values.optString("op");
+                if("start".equals(op)){runOnUiThread(()->start(id,values));return;}
+                if("choose".equals(op)){runOnUiThread(()->choose(id,values));return;}
+                queries.submit(()->{
+                    try {
+                        Object result;
+                        switch(op){
+                            case "home" -> result=store.home();
+                            case "project" -> result=store.projectView(values.optString("id"));
+                            case "project_save" -> result=J.obj("id",store.saveProject(values));
+                            case "meeting" -> result=store.sessionView(values.optString("id"));
+                            case "source" -> result=store.source(values.optString("id"));
+                            case "older_transcript" -> result=J.array(store.rows("SELECT id,ordinal,locator,text,start,end,transcribed,reviewed FROM evidence WHERE meeting_id=? AND ordinal<? ORDER BY ordinal DESC LIMIT 50",values.optString("meeting_id"),String.valueOf(values.optInt("before"))));
+                            case "older_cards" -> {List<JSONObject> all=store.cards(values.optString("meeting_id"));Collections.reverse(all);int from=Math.max(0,values.optInt("offset"));result=J.array(all.subList(Math.min(from,all.size()),Math.min(from+100,all.size())));}
+                            case "settings_save" -> {String model=J.text(values,"model",100,true);store.model(model);String key=values.optString("api_key","").trim();if(!key.isEmpty())app.keys.set(key);if(values.optBoolean("clear_key"))app.keys.set("");result=store.home();}
+                            case "test_connection" -> {new OpenAI(app.keys).test(store.model());result=J.obj("message","Connected. "+store.model()+" is ready.");}
+                            case "resume" -> {String mid=values.optString("id");if(ListeningService.busy()&&store.session(mid).optInt("capture_active")!=1)throw new IllegalArgumentException("Finish or pause the current meeting first.");
+                                runOnUiThread(()->{try{if(!visible)throw new IllegalStateException("Open the app to resume processing.");ListeningService.command(MainActivity.this,ListeningService.RESUME,mid);reply(id,J.obj(),null);}catch(Exception e){reply(id,null,e);}});return;}
+                            case "stop" -> {ListeningService running=ListeningService.instance;if(running!=null)startService(new Intent(MainActivity.this,ListeningService.class).setAction(ListeningService.STOP));result=J.obj();}
+                            case "ask" -> {String mid=values.optString("meeting_id"),qid=store.ask(mid,J.text(values,"question",2000,true));
+                                runOnUiThread(()->{try{if(!visible)throw new IllegalStateException("Open the app to ask your assistant.");ListeningService.command(MainActivity.this,ListeningService.WAKE,mid);reply(id,J.obj("question_id",qid),null);}catch(Exception e){store.update("questions",J.obj("status","error","error",app.keys.redact(e)),"id=?",qid);reply(id,null,e);}});return;}
+                            case "retry_question" -> {JSONObject q=store.one("SELECT * FROM questions WHERE id=?",values.optString("id"));store.update("questions",J.obj("status","queued","error",""),"id=?",q.optString("id"));runOnUiThread(()->{try{if(!visible)throw new IllegalStateException("Open the app to retry.");ListeningService.command(MainActivity.this,ListeningService.WAKE,q.optString("meeting_id"));reply(id,J.obj(),null);}catch(Exception e){store.update("questions",J.obj("status","error","error",app.keys.redact(e)),"id=?",q.optString("id"));reply(id,null,e);}});return;}
+                            case "card_action" -> {store.cardAction(values.optString("id"),values.optString("action"));result=J.obj();}
+                            case "chat_link" -> result=J.obj("id",Documents.importLink(store,values.optString("project_id"),J.text(values,"url",2000,true),message->progress(id,message)));
+                            case "chat_paste" -> {ChatInput.Parsed parsed=ChatInput.pasted("Conversation notes",J.text(values,"text",1000000,true));result=J.obj("id",store.addSource(values.optString("project_id"),"chat",parsed.title(),"","",parsed.units(),J.obj("import_method","paste")));}
+                            default -> throw new IllegalArgumentException("Unsupported app action.");
+                        }
+                        reply(id,result,null);
+                    }catch(Exception e){reply(id,null,e);}
+                });
+            }catch(Exception e){reply(id,null,e);}
+        }
+    }
+}

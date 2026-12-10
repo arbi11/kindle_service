@@ -1,0 +1,54 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'com.arbi11.quib27'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'com.arbi11.quib27'
+        minSdk 34
+        targetSdk 36
+        versionCode 1
+        versionName '0.1.0'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    buildFeatures { buildConfig true }
+    signingConfigs {
+        if (System.getenv('QUIB27_SIGNING_STORE')) {
+            release {
+                storeFile file(System.getenv('QUIB27_SIGNING_STORE'))
+                storePassword System.getenv('QUIB27_SIGNING_PASSWORD')
+                keyAlias 'quib27'
+                keyPassword System.getenv('QUIB27_SIGNING_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (System.getenv('QUIB27_SIGNING_STORE')) signingConfig signingConfigs.release
+        }
+    }
+    packaging { resources.excludes += ['META-INF/DEPENDENCIES', 'META-INF/INDEX.LIST'] }
+    lint { abortOnError true; checkReleaseBuilds true }
+}
+
+dependencies {
+    implementation 'com.google.mlkit:text-recognition:16.0.1'
+    implementation 'org.jsoup:jsoup:1.21.2'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20250517'
+}
+
+tasks.register('bundleMeetingAgent', Exec) {
+    workingDir rootProject.projectDir.parentFile
+    def node = System.getenv('QUIB27_NODE') ?: new File(workingDir, 'agent/runtime/node').absolutePath
+    commandLine node, 'agent/bundle-android.mjs'
+    inputs.files(fileTree(new File(rootProject.projectDir.parentFile, 'agent')) { include '*.mjs'; exclude '*.test.mjs' })
+    inputs.file(new File(rootProject.projectDir.parentFile, 'agent/package-lock.json'))
+    inputs.file(new File(rootProject.projectDir, 'THIRD_PARTY_NOTICES.md'))
+    outputs.files('src/main/assets/meeting-agent.js', 'src/main/assets/third-party.txt')
+}
+tasks.named('preBuild').configure { dependsOn 'bundleMeetingAgent' }

@@ -1,0 +1,11 @@
+package com.arbi11.quib27;
+
+import android.app.Application;
+import java.util.concurrent.*;
+
+public final class QuibApp extends Application {
+    Store store;
+    KeyStore keys;
+    final ExecutorService files=Executors.newSingleThreadExecutor();
+    @Override public void onCreate(){super.onCreate();keys=new KeyStore(this);store=new Store(this);store.recover();}
+}

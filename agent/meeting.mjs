@@ -53,7 +53,8 @@ export async function reviewMeeting(input, overrides={}) {
     'New cards must have status open. Resolve only an existing card with target_id. Reuse exact existing subject keys; make new keys lowercase slugs. '+
     'Prefer at most three substantive changes. Travel chatter, repetition and speculative opportunities usually need no card. '+
     'A check card describes a possible mismatch, not an independently verified fact. '+
-    'Do not propose updates to dismissed or user-confirmed cards. There are no browsing, shell, filesystem, credential, email or task-execution tools.'},
+    'Do not propose updates to dismissed or user-confirmed cards. There are no browsing, shell, filesystem, credential, email or task-execution tools.'+
+    (overrides.systemPromptAppend||'')},
     toolExecution:'sequential',streamFn:(m,c,o)=>(overrides.streamFn||streamFn)(m,c,{...o,toolChoice:'required'}),
     beforeToolCall:async({toolCall})=>{
       if(!violation&&toolCall.name!==MEETING_TOOLS[used.length]) violation='Call the meeting proposal tool once';
