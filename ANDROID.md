@@ -260,6 +260,16 @@ uses the repository's proprietary license.
 
 ## Validation for this preview
 
+Portable signing was verified on a fresh GitHub runner in
+[Android APK run 48753153441](https://github.com/arbi11/kindle_service/actions/runs/48753153441).
+Nine signing checks, 60 agent checks, 52 JVM tests and release lint passed. The
+keystore and finished APK matched the original publisher certificate, the artifact
+was uploaded, and temporary-key cleanup completed. GitHub's artifact archive
+digest matched the uploader's digest. The repository's separate test workflow also
+passed for source commit `20b238b`. Local builds produced the existing published
+APK unchanged and confirmed that private signing material was absent from its
+packaged files.
+
 For v0.2.4, all 60 agent checks, 52 JVM tests and release lint passed in a clean
 build (zero lint errors). Both header SVGs match the approved artwork and render
 through the desktop icon generator. The APK uses the same release certificate as

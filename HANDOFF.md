@@ -72,6 +72,12 @@ After the run succeeds, download its **quib27-android** artifact. It contains th
 APK, SHA-256 checksum and a build record identifying the source commit and signing
 certificate. Existing public downloads remain in the GitHub Releases section.
 
+The first [verified hosted build](https://github.com/arbi11/kindle_service/actions/runs/48753153441)
+ran from a fresh GitHub runner on 11 December 2026. It passed the signing, agent,
+JVM and lint checks, signed the APK with the original certificate, uploaded the
+artifact and completed temporary-key cleanup. The separate repository tests also
+passed for that source commit (`20b238b`).
+
 **No signing-folder transfer or local Android SDK is needed for this release
 route.** Log into GitHub as the owner or an authorized maintainer from the new
 computer. With GitHub CLI, start the same build using:
