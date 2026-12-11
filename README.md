@@ -25,12 +25,14 @@ Add your own API key when you want summaries of articles or YouTube videos.
 A separate **quib27 Android preview** provides microphone listening for in-person
 meetings, saved-recording imports and a personal live assistant on the phone.
 Use your own OpenAI API key and add project briefs, PDFs or ChatGPT conversations.
-It does not require a laptop or sync the desktop reading library. The v0.2 preview
-adds a collapsible transcript strip, a separate Assistant workspace and API usage
-estimates in Settings.
+It does not require a laptop or sync the desktop reading library. The v0.2.4 preview
+includes a collapsible transcript strip, a separate Assistant workspace, API usage
+estimates, direct ChatGPT sharing and the refined Quib27 identity.
 
-See [Android installation, setup and build instructions](ANDROID.md). Android
-builds are currently supplied for testing separately from the desktop release below.
+See [Android installation, setup and build instructions](ANDROID.md), or download
+the [Android preview APK](https://github.com/arbi11/kindle_service/releases/tag/android-v0.2.4).
+Android builds are separate from the desktop release below. To continue development
+on another computer, start with [the development handoff](HANDOFF.md).
 
 ## Download
 
@@ -127,7 +129,8 @@ processing.
 
 Schedules run on your computer. It must be awake, connected and running Quib27;
 missed scheduled slots can catch up when it resumes. Launch at login is currently
-Linux-only. There is no mobile app or automatic cross-device sync in this preview.
+Linux-only. The desktop library has no automatic cross-device sync; the separate
+Android preview is a standalone meeting assistant.
 
 ## Project status and feedback
 

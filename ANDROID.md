@@ -7,7 +7,7 @@ assistant, not a mobile edition of the desktop reading library.
 
 ## Install on your Samsung S24
 
-1. Transfer `quib27-android-0.2.3.apk` to the phone, for example using LocalSend or
+1. Transfer `quib27-android-0.2.4.apk` to the phone, for example using LocalSend or
    a USB cable. Open the APK in Samsung My Files.
 2. If Android asks, allow that file-opening app to install this APK. Complete the
    installation. Samsung's Auto Blocker may also need to permit this installation.
@@ -19,6 +19,20 @@ Requires Android 14 or later, internet access for transcription/assistance and
 sufficient local storage for recordings. The supplied APK is signed for direct
 installation; it is not a Google Play release. Keep the same signing key for
 future updates, which Android can install over this version without clearing data.
+
+## v0.2.4 — Refined identity
+
+The approved Q/27 mark now uses balanced numerals, a curved Q tail and forest
+green. The app header and desktop logo use the same artwork. Android has separate
+foreground/background layers for launcher masks and a monochrome themed-icon
+layer, following the [Android adaptive-icon guidance](https://developer.android.com/develop/ui/compose/system/icon_design_adaptive).
+The recording notification uses a transparent white mark.
+
+Install over the existing app to keep its data and API key. This visual update
+does not change recording, conversation importing or the database.
+
+For moving development to another computer, read [HANDOFF.md](HANDOFF.md) and
+restore the existing private signing files before making a release build.
 
 ## v0.2.3 — Share directly from ChatGPT
 
@@ -196,7 +210,7 @@ python3 build_android.py
 ```
 
 The builder runs the agent tests, Android unit tests and release lint, then creates
-`dist/quib27-android-0.2.3.apk` and its SHA-256 file. Use `--debug` for development.
+`dist/quib27-android-0.2.4.apk` and its SHA-256 file. Use `--debug` for development.
 The Gradle wrapper is pinned to Gradle 8.13 with its distribution checksum. Build
 products, generated agent assets, API keys and signing files are excluded from Git.
 
@@ -222,6 +236,13 @@ See [third-party notices](android/THIRD_PARTY_NOTICES.md). This Android preview
 uses the repository's proprietary license.
 
 ## Validation for this preview
+
+For v0.2.4, all 60 agent checks, 52 JVM tests and release lint passed in a clean
+build (zero lint errors). Both header SVGs match the approved artwork and render
+through the desktop icon generator. The APK uses the same release certificate as
+v0.2.3, and an update installation over v0.2.3 succeeded on the Android 16 emulator.
+The APK's embedded logo matches the source; signing material and personal data are
+excluded from its packaged files.
 
 For v0.2.3, all 60 agent checks, 52 JVM tests and release lint passed. A disposable
 Android sender exercised the real system Share sheet and its content-URI grants

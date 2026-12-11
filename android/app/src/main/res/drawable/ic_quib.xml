@@ -1,6 +1,11 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="48dp" android:viewportWidth="128" android:viewportHeight="128">
-    <path android:fillColor="#354B3B" android:pathData="M25,0H103Q128,0 128,25V103Q128,128 103,128H25Q0,128 0,103V25Q0,0 25,0Z" />
-    <path android:strokeColor="#F5F3E9" android:strokeWidth="7" android:fillColor="#00000000" android:pathData="M61,22a36,36 0,1 0,0 72a36,36 0,0 0,0 -72" />
-    <path android:strokeColor="#BAC9A4" android:strokeWidth="8" android:strokeLineCap="square" android:fillColor="#00000000" android:pathData="M81,80l22,23" />
-    <path android:strokeColor="#F5F3E9" android:strokeWidth="4.5" android:strokeLineCap="square" android:strokeLineJoin="round" android:fillColor="#00000000" android:pathData="M41,48c0,-10 15,-10 15,0c0,7 -15,11 -15,20h15M66,41h17L71,68" />
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="96" android:viewportHeight="96">
+    <group android:translateX="-14" android:translateY="-15">
+        <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="7.5"
+            android:pathData="M61,26.5a33.5,33.5 0,1 0,0 67a33.5,33.5 0,1 0,0 -67" />
+        <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="7.5"
+            android:pathData="M74,81C83,83 88,99 101,99" />
+        <path android:fillColor="#FFFFFFFF" android:pathData="M59.599 72.5H41.113V68.288L49.81 60.527Q51.877 58.655 52.989 56.959Q54.1 55.262 54.1 53.39V52.883Q54.1 50.894 52.911 49.763Q51.721 48.632 49.693 48.632Q48.562 48.632 47.724 48.964Q46.885 49.295 46.261 49.88Q45.637 50.465 45.228 51.245Q44.818 52.025 44.584 52.922L40.723 51.44Q41.152 50.153 41.893 48.964Q42.634 47.774 43.765 46.838Q44.896 45.902 46.437 45.356Q47.977 44.81 50.044 44.81Q52.111 44.81 53.749 45.415Q55.387 46.019 56.499 47.091Q57.61 48.164 58.195 49.646Q58.78 51.128 58.78 52.883Q58.78 54.521 58.273 55.925Q57.766 57.329 56.869 58.577Q55.972 59.825 54.783 60.956Q53.593 62.087 52.267 63.257L45.871 68.756H59.599ZM67.769 72.5L77.636 48.905H63.557V45.278H82.004V49.1L72.41 72.5Z" />
+    </group>
 </vector>

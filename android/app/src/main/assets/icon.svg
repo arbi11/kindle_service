@@ -1,11 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="title desc">
   <title id="title">Quib27</title>
-  <desc id="desc">The number 27 inside a Q, on a dark green square.</desc>
-  <rect width="128" height="128" rx="25" fill="#354b3b"/>
-  <circle cx="61" cy="58" r="36" fill="none" stroke="#f5f3e9" stroke-width="7"/>
-  <path d="m81 80 22 23" fill="none" stroke="#bac9a4" stroke-width="8" stroke-linecap="square"/>
-  <g fill="none" stroke="#f5f3e9" stroke-width="4.5" stroke-linecap="square" stroke-linejoin="round">
-    <path d="M41 48c0-10 15-10 15 0 0 7-15 11-15 20h15"/>
-    <path d="M66 41h17L71 68"/>
-  </g>
+  <desc id="desc">The number 27 inside a cream Q with a curved tail, on forest green.</desc>
+  <rect width="128" height="128" rx="35.84" fill="#243e35"/>
+  <circle cx="61" cy="60" r="33.5" fill="none" stroke="#f0ecdd" stroke-width="7.5"/>
+  <path d="M74 81C83 83 88 99 101 99" fill="none" stroke="#f0ecdd" stroke-width="7.5"/>
+  <path d="M59.599 72.5H41.113V68.288L49.81 60.527Q51.877 58.655 52.989 56.959Q54.1 55.262 54.1 53.39V52.883Q54.1 50.894 52.911 49.763Q51.721 48.632 49.693 48.632Q48.562 48.632 47.724 48.964Q46.885 49.295 46.261 49.88Q45.637 50.465 45.228 51.245Q44.818 52.025 44.584 52.922L40.723 51.44Q41.152 50.153 41.893 48.964Q42.634 47.774 43.765 46.838Q44.896 45.902 46.437 45.356Q47.977 44.81 50.044 44.81Q52.111 44.81 53.749 45.415Q55.387 46.019 56.499 47.091Q57.61 48.164 58.195 49.646Q58.78 51.128 58.78 52.883Q58.78 54.521 58.273 55.925Q57.766 57.329 56.869 58.577Q55.972 59.825 54.783 60.956Q53.593 62.087 52.267 63.257L45.871 68.756H59.599ZM67.769 72.5L77.636 48.905H63.557V45.278H82.004V49.1L72.41 72.5Z" fill="#f0ecdd"/>
 </svg>

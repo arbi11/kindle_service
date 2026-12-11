@@ -1,0 +1,165 @@
+# Continue Quib27 on another computer
+
+Development handoff: **11 December 2026**. Start with this file and [AGENTS.md](AGENTS.md).
+The repository is public and proprietary; personal data and credentials stay private.
+
+## Get the current work
+
+```sh
+git clone --branch main https://github.com/arbi11/kindle_service.git
+cd kindle_service
+git status --short --branch
+```
+
+For an existing checkout, use `git pull --ff-only`. **Work on `main` only.** Do not
+create branches unless the owner explicitly asks. Preserve agreed milestones with
+tags on `main`. Authenticate GitHub as the owner before pushing.
+
+Open this folder in Codex and start with:
+
+> Read AGENTS.md and HANDOFF.md, inspect git status and the recent commits, and
+> continue Quib27 from the latest milestone on main. Discuss new features and
+> design changes with me before implementing them.
+
+This file supplies the working context for a new chat. The Git checkout contains
+the implementation and documentation; it does not contain the original chat
+history, private recordings, API keys or installed app databases.
+
+## Current state
+
+- **Android meeting assistant:** v0.2.4, version code 6, milestone
+  `android-v0.2.4`. The approved refined Q/27 identity uses balanced numerals, a
+  curved tail, cream and forest green. The launcher has adaptive and themed
+  layers; recording notifications have a transparent mark. The desktop and
+  Android headers share the same SVG artwork.
+- **Full ChatGPT conversation import:** v0.2.3 added Android Share-sheet support,
+  a project picker and a durable import inbox. It tries anonymous conversation
+  JSON, the other share JSON interface, then saved HTML. A live owner-supplied
+  share imported 534 user/assistant messages as 698 passages, matching the
+  independent reference exactly. Attachment bytes are separate from chat text.
+  These ChatGPT interfaces are internal and can change.
+- **Meeting workflow:** phone microphone listening, saved recordings, project
+  briefs, PDF/text/chat context, a collapsible transcript strip, a separate
+  Assistant workspace, citations and local API-usage estimates. Multiple PDFs
+  and text/chat files can be selected together. See [ANDROID.md](ANDROID.md).
+- **Pi scope:** the Android agent gets only `propose_meeting_updates` or
+  `answer_meeting_question` for its current operation. Native code owns credentials,
+  network access, recording and storage. Keep this limited tool surface.
+- **Desktop reader:** the separate v0.4.0 preview has Today, Library, connections,
+  reading views, editions and optional email/Kindle delivery. See [DESKTOP.md](DESKTOP.md).
+  Changing the development computer does not move its library automatically.
+- **Original Kindle services:** keep running independently on the original laptop.
+  The reader's historical import was a one-time operation; do not reconnect it to
+  those services or start another delivery scheduler while setting up development.
+
+The owner is testing the Android app on a Samsung S24. Emulator checks establish
+installation, UI and import behavior; real-room microphone quality, long locked
+meetings and Samsung battery handling still need testing on that phone. No new
+model/effort selectors or further features are approved by this handoff.
+
+## Copy these privately before leaving the old laptop
+
+For compatible Android release updates, copy **both** files from:
+
+```text
+~/.config/quib27/android-signing/quib27-release.jks
+~/.config/quib27/android-signing/signing.json
+```
+
+Transfer that folder using a private channel such as your USB drive or LocalSend.
+Restore it under the new computer's home directory **before the first release
+build**. On Windows this is `C:\Users\<you>\.config\quib27\android-signing\`.
+The builder reads this directory on all supported host systems. Do not let a new
+release key replace the existing one: Android requires the same key to update the
+installed app while preserving its data. Debug builds can use a development key.
+
+The existing release certificate's SHA-256 fingerprint is
+`bf04c8a9cd43f06b873245660ea00cc5c2d526008ccc0552b4e616e8f86feeb5`.
+Check a rebuilt release against this before distributing it to existing users.
+
+Your meetings, recordings and saved API key in the S24 app remain on the phone;
+switching development computers does not require moving that app data.
+
+Other private material is optional, depending on what you need to run:
+
+| Local item on the current Linux laptop | When to transfer it |
+| --- | --- |
+| `~/.local/share/daily-edition-preview/` | To keep the owner's desktop preview library, settings and context |
+| `~/.local/share/daily-edition/` | To keep the older default desktop library |
+| `~/.config/raindrop-kindle/openai_api_key` | If live development tests need the existing OpenAI key; entering a project key again also works |
+| `~/.config/raindrop-kindle/` and `~/.config/youtube-kindle/` | Only if deliberately migrating the original services |
+| `~/.local/state/raindrop-kindle/` and `~/.local/state/youtube-kindle/` | Delivery history, transcripts and books if deliberately migrating those services |
+| Owner-supplied recordings, PDFs and transcript files | If further tests need those private fixtures |
+
+Close the desktop reader before copying its whole data directory. Filesystem
+copies do not move OS credential-store entries; re-enter those keys on the new
+computer. For a different host OS, use the data locations in [INSTALL.md](INSTALL.md)
+or open the copied library with `--data-dir`. None of these private items belongs
+in GitHub. Build caches and virtual environments can be recreated.
+
+## Build the Android app
+
+Install Git, Python 3.11+, JDK 17, Android SDK **platform 36**, **build-tools 35.0.0**
+and platform-tools. Set `JAVA_HOME` and `ANDROID_HOME` to those installations.
+Android Studio's SDK manager can install the SDK packages.
+
+The following commands use a Unix shell; in PowerShell use `python` and set the
+environment variables with `$env:JAVA_HOME` and `$env:ANDROID_HOME` instead.
+
+```sh
+export JAVA_HOME=/path/to/jdk-17
+export ANDROID_HOME=/path/to/android-sdk
+python3 build_agent.py
+python3 build_android.py
+```
+
+`build_agent.py` installs the pinned Node runtime and npm dependencies for the
+current host. `build_android.py` bundles the agent, runs the offline agent/JVM
+checks and release lint, and builds and verifies the signed APK. No model API key
+is required for these build checks. The Gradle wrapper downloads its pinned distribution on first
+use. Use `python3 build_android.py --debug` for an emulator development build.
+
+The signed output is `dist/quib27-android-0.2.4.apk` with its `.apk.sha256` file.
+Release APKs belong in GitHub Release assets rather than the source tree. See the
+[`android-v0.2.4` milestone](https://github.com/arbi11/kindle_service/releases/tag/android-v0.2.4).
+Install the release over the current phone app; do not uninstall it to upgrade.
+
+Do not copy the old laptop's `agent/runtime`, `node_modules`, Python virtual
+environments or SDK as a substitute for setting up a different OS/architecture.
+
+## Run desktop development if needed
+
+After building the agent, create a Python virtual environment and install the
+desktop dependencies. On Linux/macOS:
+
+```sh
+python3 -m venv .desktop-venv
+.desktop-venv/bin/python -m pip install -r requirements-desktop.txt
+.desktop-venv/bin/python daily_edition.py --data-dir artifacts/dev-reader --no-keyring --no-scheduler
+```
+
+On Windows the interpreter is `.desktop-venv\Scripts\python.exe`. This creates
+an isolated reader profile. Use the privately copied library path only when you
+intend to open your own reading data. The original Kindle jobs do not need to be
+installed or started to develop the Android app or reader.
+
+## Files to start with
+
+| Area | Source |
+| --- | --- |
+| Android release/version and dependencies | `android/app/build.gradle`, `build_android.py` |
+| Android native app, persistence and import | `android/app/src/main/java/com/arbi11/quib27/` |
+| Android meeting UI | `android/app/src/main/assets/app.js`, `app.css`, `index.html` |
+| Android launcher/notification artwork | `android/app/src/main/res/` |
+| Shared brand artwork | `android/app/src/main/assets/icon.svg`, `desktop/ui/icon.svg` |
+| Android Pi runtime and tests | `agent/android.mjs`, `agent/android.test.mjs` |
+| ChatGPT share retrieval | `ChatShares.java`, `SharedImports.java`, `Documents.java` in the native source directory |
+| Desktop reading UI/backend | `desktop/ui/`, `desktop/` |
+
+Private test captures under the old checkout's ignored `artifacts/` directory are
+not distributed. Durable behavior, limitations and validation results are recorded
+in [ANDROID.md](ANDROID.md), [DESKTOP.md](DESKTOP.md) and the release notes.
+
+Before leaving a session, commit completed authorized work, push `main`, and update
+this handoff when the project status or next step changes. Check the remote commit
+matches the local commit. Keep incomplete or private test material out of commits.
