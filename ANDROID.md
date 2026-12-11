@@ -31,8 +31,9 @@ The recording notification uses a transparent white mark.
 Install over the existing app to keep its data and API key. This visual update
 does not change recording, conversation importing or the database.
 
-For moving development to another computer, read [HANDOFF.md](HANDOFF.md) and
-restore the existing private signing files before making a release build.
+For moving development to another computer, read [HANDOFF.md](HANDOFF.md). Signed
+updates can be built in GitHub Actions using the existing private publisher key;
+there is no signing-folder transfer to perform for that workflow.
 
 ## v0.2.3 — Share directly from ChatGPT
 
@@ -196,6 +197,23 @@ cross-device sync or backup/export workflow.
 
 ## Build from source
 
+### Signed APK through GitHub
+
+Open [Actions → Android APK](https://github.com/arbi11/kindle_service/actions/workflows/android-build.yml)
+and select **Run workflow → main**. When the run succeeds, download the
+**quib27-android** artifact. It includes the APK, checksum and source/certificate
+record. The workflow uses the existing key from GitHub's private `android-release`
+environment; only `main` can use it. This is a manual build and does not publish or
+overwrite a GitHub Release automatically.
+
+The publisher key remains outside the public source. The runner creates a private
+temporary keystore, verifies its identity, builds and tests the APK, checks the
+finished signature and removes the temporary key. Only APKs, checksums and public
+build records are uploaded as artifacts. The new computer needs GitHub access to
+run this build, with no local signing-file transfer.
+
+### Local development
+
 Use JDK 17, Android SDK platform 36 with build-tools 35.0.0, Python 3.11+ and
 Node.js 22.19+ (the desktop repository's bundled Node 24 also works).
 
@@ -206,18 +224,23 @@ cd ..
 export JAVA_HOME=/path/to/jdk-17
 export ANDROID_HOME=/path/to/android-sdk
 export QUIB27_NODE=/path/to/node
-python3 build_android.py
+python3 build_android.py --debug
 ```
 
-The builder runs the agent tests, Android unit tests and release lint, then creates
-`dist/quib27-android-0.2.4.apk` and its SHA-256 file. Use `--debug` for development.
+The builder runs the signing checks, agent tests, Android unit tests and release
+lint, then creates `dist/quib27-android-0.2.4-debug.apk`, its SHA-256 file and a build
+record. This development APK is intended for an emulator. Use the signed GitHub
+APK to update the existing phone app. A local signed build with the original
+publisher credentials omits `--debug` and produces `quib27-android-0.2.4.apk`.
 The Gradle wrapper is pinned to Gradle 8.13 with its distribution checksum. Build
 products, generated agent assets, API keys and signing files are excluded from Git.
 
-Release signing material is created locally in
-`~/.config/quib27/android-signing/`. Back up that directory securely: losing the
-key prevents compatible updates to existing installations. The builder refuses
-to silently replace a missing key/configuration. Never commit these files.
+Local release signing can use the original files in
+`~/.config/quib27/android-signing/`, or `QUIB27_SIGNING_STORE` and
+`QUIB27_SIGNING_PASSWORD`. A fresh computer should use the GitHub build for signed
+updates, or `--debug` for local development. The builder checks the public
+certificate fingerprint in `android/release-certificate.sha256` and refuses to
+generate a replacement key. Signing files remain private.
 
 ## Implementation
 

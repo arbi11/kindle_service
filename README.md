@@ -31,8 +31,10 @@ estimates, direct ChatGPT sharing and the refined Quib27 identity.
 
 See [Android installation, setup and build instructions](ANDROID.md), or download
 the [Android preview APK](https://github.com/arbi11/kindle_service/releases/tag/android-v0.2.4).
-Android builds are separate from the desktop release below. To continue development
-on another computer, start with [the development handoff](HANDOFF.md).
+Android builds are separate from the desktop release below. Signed APKs can also
+be built with [GitHub Actions](https://github.com/arbi11/kindle_service/actions/workflows/android-build.yml),
+using the private publisher key stored there. To continue development on another
+computer, start with [the development handoff](HANDOFF.md).
 
 ## Download
 

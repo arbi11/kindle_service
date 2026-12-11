@@ -59,6 +59,8 @@ android/local.properties
 android/app/src/main/assets/meeting-agent.js
 *.jks
 *.keystore
+**/android-signing/
+**/signing.json
 *.apk
 *.aab
 android/app/src/main/assets/third-party.txt

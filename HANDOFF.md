@@ -48,34 +48,55 @@ history, private recordings, API keys or installed app databases.
 - **Desktop reader:** the separate v0.4.0 preview has Today, Library, connections,
   reading views, editions and optional email/Kindle delivery. See [DESKTOP.md](DESKTOP.md).
   Changing the development computer does not move its library automatically.
-- **Original Kindle services:** keep running independently on the original laptop.
+- **Original Kindle services:** run independently on the original laptop.
   The reader's historical import was a one-time operation; do not reconnect it to
   those services or start another delivery scheduler while setting up development.
+  If the old laptop is retired, moving those jobs requires their private
+  configuration and delivery history, as described in [SERVICES.md](SERVICES.md).
 
 The owner is testing the Android app on a Samsung S24. Emulator checks establish
 installation, UI and import behavior; real-room microphone quality, long locked
 meetings and Samsung battery handling still need testing on that phone. No new
 model/effort selectors or further features are approved by this handoff.
 
-## Copy these privately before leaving the old laptop
+## Android releases from any computer
 
-For compatible Android release updates, copy **both** files from:
+Use [GitHub Actions → Android APK](https://github.com/arbi11/kindle_service/actions/workflows/android-build.yml)
+to produce signed updates. Select **Run workflow → main**. The existing publisher
+key is held in the private `android-release` GitHub environment, supplied to the
+runner for signing and removed from temporary storage afterward. That environment
+permits only `main`; the workflow is manually started and has read-only repository
+permissions. The key and its password are excluded from source and build artifacts.
 
-```text
-~/.config/quib27/android-signing/quib27-release.jks
-~/.config/quib27/android-signing/signing.json
+After the run succeeds, download its **quib27-android** artifact. It contains the
+APK, SHA-256 checksum and a build record identifying the source commit and signing
+certificate. Existing public downloads remain in the GitHub Releases section.
+
+**No signing-folder transfer or local Android SDK is needed for this release
+route.** Log into GitHub as the owner or an authorized maintainer from the new
+computer. With GitHub CLI, start the same build using:
+
+```sh
+gh workflow run android-build.yml --ref main
+gh run list --workflow android-build.yml --limit 1
+gh run download RUN_ID --name quib27-android --dir dist
 ```
 
-Transfer that folder using a private channel such as your USB drive or LocalSend.
-Restore it under the new computer's home directory **before the first release
-build**. On Windows this is `C:\Users\<you>\.config\quib27\android-signing\`.
-The builder reads this directory on all supported host systems. Do not let a new
-release key replace the existing one: Android requires the same key to update the
-installed app while preserving its data. Debug builds can use a development key.
+Wait for that run to succeed before downloading. GitHub build secrets remain with
+the repository; `git clone` retrieves the source and build instructions.
 
 The existing release certificate's SHA-256 fingerprint is
 `bf04c8a9cd43f06b873245660ea00cc5c2d526008ccc0552b4e616e8f86feeb5`.
-Check a rebuilt release against this before distributing it to existing users.
+The builder checks the keystore and the finished APK against this fingerprint and
+refuses to silently generate a different publisher identity on a fresh computer.
+
+Optional local signed builds still use the original files under
+`~/.config/quib27/android-signing/` (`quib27-release.jks` and `signing.json`), or
+explicit `QUIB27_SIGNING_STORE` and `QUIB27_SIGNING_PASSWORD` environment variables.
+The files stay on this laptop as an additional private backup. Local debug builds
+use a development key and need no publisher credentials.
+
+## Personal data and test fixtures
 
 Your meetings, recordings and saved API key in the S24 app remain on the phone;
 switching development computers does not require moving that app data.
@@ -97,7 +118,7 @@ computer. For a different host OS, use the data locations in [INSTALL.md](INSTAL
 or open the copied library with `--data-dir`. None of these private items belongs
 in GitHub. Build caches and virtual environments can be recreated.
 
-## Build the Android app
+## Build locally for Android development
 
 Install Git, Python 3.11+, JDK 17, Android SDK **platform 36**, **build-tools 35.0.0**
 and platform-tools. Set `JAVA_HOME` and `ANDROID_HOME` to those installations.
@@ -110,16 +131,21 @@ environment variables with `$env:JAVA_HOME` and `$env:ANDROID_HOME` instead.
 export JAVA_HOME=/path/to/jdk-17
 export ANDROID_HOME=/path/to/android-sdk
 python3 build_agent.py
-python3 build_android.py
+python3 build_android.py --debug
 ```
 
 `build_agent.py` installs the pinned Node runtime and npm dependencies for the
 current host. `build_android.py` bundles the agent, runs the offline agent/JVM
-checks and release lint, and builds and verifies the signed APK. No model API key
-is required for these build checks. The Gradle wrapper downloads its pinned distribution on first
-use. Use `python3 build_android.py --debug` for an emulator development build.
+checks and release lint, and builds and verifies the APK. A local signed release
+needs the optional publisher credentials above; the GitHub build supplies them
+automatically. No model API key is required for these build checks. The Gradle
+wrapper downloads its pinned distribution on first
+use. These commands build the emulator development APK. Use the signed GitHub
+build for updating the app on the S24. A debug APK has a different signing identity.
 
-The signed output is `dist/quib27-android-0.2.4.apk` with its `.apk.sha256` file.
+The local debug output is `dist/quib27-android-0.2.4-debug.apk`. A signed build,
+using GitHub or optional local signing credentials without `--debug`, produces
+`quib27-android-0.2.4.apk` with `.apk.sha256` and `.build.json` files.
 Release APKs belong in GitHub Release assets rather than the source tree. See the
 [`android-v0.2.4` milestone](https://github.com/arbi11/kindle_service/releases/tag/android-v0.2.4).
 Install the release over the current phone app; do not uninstall it to upgrade.
