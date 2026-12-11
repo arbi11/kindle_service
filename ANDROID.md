@@ -7,7 +7,7 @@ assistant, not a mobile edition of the desktop reading library.
 
 ## Install on your Samsung S24
 
-1. Transfer `quib27-android-0.2.2.apk` to the phone, for example using LocalSend or
+1. Transfer `quib27-android-0.2.3.apk` to the phone, for example using LocalSend or
    a USB cable. Open the APK in Samsung My Files.
 2. If Android asks, allow that file-opening app to install this APK. Complete the
    installation. Samsung's Auto Blocker may also need to permit this installation.
@@ -19,6 +19,34 @@ Requires Android 14 or later, internet access for transcription/assistance and
 sufficient local storage for recordings. The supplied APK is signed for direct
 installation; it is not a Google Play release. Keep the same signing key for
 future updates, which Android can install over this version without clearing data.
+
+## v0.2.3 — Share directly from ChatGPT
+
+1. In ChatGPT, open the conversation and choose **Share**.
+2. Select **quib27** in Android’s Share sheet.
+3. Tap the destination project, or create a project there.
+
+Quib27 downloads the shared conversation, saves its user/assistant text as project
+context and shows the imported message count. An OpenAI API key is not needed for
+importing. The existing link field uses the same conversation reader.
+
+Retrieval tries ChatGPT’s anonymous conversation JSON, its other share JSON path,
+and the saved-page parser. This fixes shares whose normal page returns an error
+while conversation JSON remains available. These are internal ChatGPT interfaces
+and can change. A private `/c/…` address is not a share link; use ChatGPT’s Share
+command. The selected sharing snapshot determines which messages are available.
+Referenced attachment bytes are separate from the conversation text; PDFs, text
+files and recordings can also be shared directly into Quib27.
+
+Shared imports appear under **Shared imports** until finished. Downloads continue
+when navigating within the app, survive activity/theme changes, and can be retried
+from the saved inbox after a process interruption. Re-sharing identical content
+keeps one context source. Incoming data is copied/stored on the phone; Quib27 does
+not upload it to a hosted Quib27 service. Importing a recording saves it for the
+existing **Analyse recording** action.
+
+The update includes the text-file, batch-import and interface fixes below. Install
+it over the existing app to keep projects, recordings, context and the saved key.
 
 ## v0.2.2 import fixes
 
@@ -120,10 +148,10 @@ Do not uninstall the previous app to update it.
 - PDFs: up to 50 MB / 300 pages. Bundled Latin OCR reads text on the phone, including
   scanned slides. Charts, diagrams, layout and handwritten material are not
   interpreted. Check extracted numbers against the original.
-- Public ChatGPT links can be unavailable, revoked or blocked by ChatGPT. If a
-  direct import fails, attach a `.txt` transcript, saved HTML/JSON or paste the text. Page
-  scripts are parsed as data and never executed. User/assistant messages retain
-  their roles; prior AI answers remain unverified material.
+- Public ChatGPT links use the conversation JSON readers first, with a saved-page
+  reader available afterward. An unavailable shared import remains in the inbox
+  for retry. Page scripts are parsed as data and never executed. User/assistant
+  messages retain their roles; prior AI answers remain unverified material.
 - The model receives a bounded selection of recent speech, relevant project
   passages and existing notes. Attaching a large document does not mean every
   page is sent on every request.
@@ -168,7 +196,7 @@ python3 build_android.py
 ```
 
 The builder runs the agent tests, Android unit tests and release lint, then creates
-`dist/quib27-android-0.2.2.apk` and its SHA-256 file. Use `--debug` for development.
+`dist/quib27-android-0.2.3.apk` and its SHA-256 file. Use `--debug` for development.
 The Gradle wrapper is pinned to Gradle 8.13 with its distribution checksum. Build
 products, generated agent assets, API keys and signing files are excluded from Git.
 
@@ -194,6 +222,22 @@ See [third-party notices](android/THIRD_PARTY_NOTICES.md). This Android preview
 uses the repository's proprietary license.
 
 ## Validation for this preview
+
+For v0.2.3, all 60 agent checks, 52 JVM tests and release lint passed. A disposable
+Android sender exercised the real system Share sheet and its content-URI grants
+on an Android 16 emulator. Quib27 appeared as a target for text and multiple files.
+Both an already-running app and a cold launch imported the live supplied ChatGPT
+link: 534 user/assistant text messages, saved as 698 passages. Every saved passage,
+role and locator matched the independently parsed reference. Re-sharing kept one
+source. Importing used no model API calls and required no API key or ChatGPT login.
+
+An activity/theme recreation during downloading did not interrupt the import. A
+forced process stop left a retryable inbox item; Retry completed without adding a
+duplicate. The final signed APK repeated the live-link import and exact-content
+check. Shared transcript files and fresh-install project creation without an API
+key also passed. A private chat address was rejected rather than saved as an
+imported conversation. Upgrading over v0.2.2 retained the project, context,
+recording and encrypted key. Test data and the test sender were removed afterward.
 
 For v0.2.2, 60 agent checks, 43 JVM tests and release lint passed. The signed APK
 was installed over v0.2.0; projects, context, a recording and the encrypted API key

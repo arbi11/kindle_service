@@ -61,23 +61,11 @@ final class Documents {
         return store.addSource(project,"pdf",input.title,"",input.file.getAbsolutePath(),units,J.obj("pages",pages,"method","On-device OCR","warning","OCR text can contain errors. Charts and diagrams are not interpreted; verify numbers against the PDF."));
     }
     static String shareUrl(String value) throws Exception {
-        URI uri=new URI(value.trim());if(!"https".equals(uri.getScheme())||!"chatgpt.com".equals(uri.getRawAuthority())||uri.getPath()==null||!uri.getPath().matches("/share/[0-9a-fA-F-]{36}/?"))throw new IllegalArgumentException("Use a public https://chatgpt.com/share/… link.");
-        return "https://chatgpt.com"+uri.getPath().replaceFirst("/$","");
+        return ChatShares.sourceUrl(value);
     }
     static String importLink(Store store,String project,String value,Progress progress)throws Exception {
-        String url=shareUrl(value);long deadline=System.nanoTime()+60_000_000000L;
-        for(int attempt=0;attempt<5;attempt++){
-            progress.message("Reading the shared conversation…");HttpsURLConnection c=(HttpsURLConnection)new URL(url).openConnection();
-            c.setConnectTimeout(20000);c.setReadTimeout(20000);c.setInstanceFollowRedirects(false);
-            c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36");
-            c.setRequestProperty("Accept","text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8");c.setRequestProperty("Accept-Language","en-US,en;q=0.9");
-            try{int status=c.getResponseCode();if(status>=300&&status<400){url=shareUrl(new URI(url).resolve(c.getHeaderField("Location")).toString());continue;}
-                if((status==429||status>=500)&&attempt==0)continue;
-                if(status!=200)throw new IOException(ChatInput.linkError(status));
-                String html=OpenAI.read(c.getInputStream(),32*1024*1024);if(System.nanoTime()>deadline)throw new IOException("The shared page took too long to download. Retry or import a saved file.");
-                ChatInput.Parsed chat=ChatInput.parse(html,false,"ChatGPT conversation");return store.addSource(project,"chat",chat.title(),url,"",chat.units(),J.obj("messages",chat.messages(),"import_method","share_link"));
-            }finally{c.disconnect();}
-        }
-        throw new IOException("The link redirected too many times. Import a saved conversation file or paste the text.");
+        ChatShares.Result result=ChatShares.fetch(value,progress::message);ChatInput.Parsed chat=result.chat();
+        progress.message("Saving "+chat.messages()+" messages…");
+        return store.addSource(project,"chat",chat.title(),result.url(),"",chat.units(),J.obj("messages",chat.messages(),"passages",chat.units().length(),"format",result.format(),"import_method","share_link"));
     }
 }

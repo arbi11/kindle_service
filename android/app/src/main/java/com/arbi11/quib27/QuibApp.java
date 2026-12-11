@@ -6,6 +6,7 @@ import java.util.concurrent.*;
 public final class QuibApp extends Application {
     Store store;
     KeyStore keys;
+    SharedImports shares;
     final ExecutorService files=Executors.newSingleThreadExecutor();
-    @Override public void onCreate(){super.onCreate();keys=new KeyStore(this);store=new Store(this);store.recover();}
+    @Override public void onCreate(){super.onCreate();keys=new KeyStore(this);store=new Store(this);store.recover();shares=new SharedImports(this);}
 }

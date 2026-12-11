@@ -21,6 +21,7 @@ public final class MainActivity extends Activity {
     private final ExecutorService queries=Executors.newFixedThreadPool(2);
     private String pickerRequest="",pickerKind="",pickerProject="",startRequest="";private volatile String route="";private JSONObject startValues;
     private boolean visible,importing;
+    private volatile String incomingError="";
     @Override public void onCreate(Bundle saved){super.onCreate(saved);app=(QuibApp)getApplication();store=app.store;
         boolean dark=(getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
         FrameLayout root=new FrameLayout(this);root.setBackgroundColor(dark?Color.rgb(20,26,23):Color.rgb(248,248,243));
@@ -31,11 +32,19 @@ public final class MainActivity extends Activity {
         web.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);web.setWebChromeClient(new WebChromeClient());
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG);web.addJavascriptInterface(new Bridge(),"NativeHost");root.addView(web,new FrameLayout.LayoutParams(-1,-1));setContentView(root);
         if(saved!=null){pickerRequest=saved.getString("picker_request","");pickerKind=saved.getString("picker_kind","");pickerProject=saved.getString("picker_project","");route=saved.getString("route","");startRequest=saved.getString("start_request","");try{String v=saved.getString("start_values","");if(!v.isEmpty())startValues=new JSONObject(v);}catch(JSONException ignored){}}
-        String focus=getIntent().getStringExtra("meeting_id");if(focus!=null&&focus.matches("[0-9a-f]{32}"))route="#meeting/"+focus;
+        if(saved==null)receiveIntent(getIntent(),true);
         web.loadUrl(LocalContent.ORIGIN+"/assets/index.html"+route);
         getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,()->{if(route.isEmpty())finish();else if(web!=null)web.evaluateJavascript("window.goBack?.()",null);});
     }
-    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);String id=intent.getStringExtra("meeting_id");if(id!=null&&id.matches("[0-9a-f]{32}"))web.evaluateJavascript("location.hash="+JSONObject.quote("#meeting/"+id),null);}
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);receiveIntent(intent,false);}
+    private void receiveIntent(Intent intent,boolean initial){
+        try {
+            if(SharedImports.accepts(intent)){
+                String id=app.shares.receive(intent);intent.setAction(Intent.ACTION_MAIN);route="#share/"+id;
+            }else {String id=intent.getStringExtra("meeting_id");if(id==null||!id.matches("[0-9a-f]{32}"))return;route="#meeting/"+id;}
+            if(!initial&&web!=null)web.evaluateJavascript("location.hash="+JSONObject.quote(route),null);
+        }catch(Exception e){incomingError=app.keys.redact(e);if(!initial&&web!=null)web.evaluateJavascript("window.checkIncoming?.()",null);}
+    }
     @Override protected void onResume(){super.onResume();visible=true;}
     @Override protected void onPause(){visible=false;if(web!=null)web.evaluateJavascript("window.pauseEvidence?.()",null);super.onPause();}
     @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putString("picker_request",pickerRequest);out.putString("picker_kind",pickerKind);out.putString("picker_project",pickerProject);out.putString("route",route);out.putString("start_request",startRequest);if(startValues!=null)out.putString("start_values",startValues.toString());}
@@ -123,7 +132,10 @@ public final class MainActivity extends Activity {
                     try {
                         Object result;
                         switch(op){
-                            case "home" -> result=store.home();
+                            case "home" -> {JSONObject h=store.home();J.put(h,"shared",app.shares.pending());if(!incomingError.isEmpty()){J.put(h,"share_error",incomingError);incomingError="";}result=h;}
+                            case "shared_item" -> result=app.shares.view(values.optString("id"));
+                            case "shared_import" -> result=app.shares.start(values.optString("id"),values.optString("project_id"));
+                            case "shared_discard" -> {app.shares.discard(values.optString("id"));result=J.obj();}
                             case "usage" -> result=store.usage();
                             case "project" -> result=store.projectView(values.optString("id"));
                             case "project_save" -> result=J.obj("id",store.saveProject(values));
@@ -140,7 +152,7 @@ public final class MainActivity extends Activity {
                                 runOnUiThread(()->{try{if(!visible)throw new IllegalStateException("Open the app to ask your assistant.");ListeningService.command(MainActivity.this,ListeningService.WAKE,mid);reply(id,J.obj("question_id",qid),null);}catch(Exception e){store.update("questions",J.obj("status","error","error",app.keys.redact(e)),"id=?",qid);reply(id,null,e);}});return;}
                             case "retry_question" -> {JSONObject q=store.one("SELECT * FROM questions WHERE id=?",values.optString("id"));store.update("questions",J.obj("status","queued","error",""),"id=?",q.optString("id"));runOnUiThread(()->{try{if(!visible)throw new IllegalStateException("Open the app to retry.");ListeningService.command(MainActivity.this,ListeningService.WAKE,q.optString("meeting_id"));reply(id,J.obj(),null);}catch(Exception e){store.update("questions",J.obj("status","error","error",app.keys.redact(e)),"id=?",q.optString("id"));reply(id,null,e);}});return;}
                             case "card_action" -> {store.cardAction(values.optString("id"),values.optString("action"));result=J.obj();}
-                            case "chat_link" -> result=J.obj("id",Documents.importLink(store,values.optString("project_id"),J.text(values,"url",2000,true),message->progress(id,message)));
+                            case "chat_link" -> {String source=Documents.importLink(store,values.optString("project_id"),J.text(values,"url",2000,true),message->progress(id,message));JSONObject s=store.one("SELECT title,detail FROM sources WHERE id=?",source);result=J.obj("id",source,"title",s.optString("title"),"messages",new JSONObject(s.optString("detail")).optInt("messages"));}
                             case "chat_paste" -> {ChatInput.Parsed parsed=ChatInput.pasted("Pasted text",J.text(values,"text",1000000,true));result=J.obj("id",store.addSource(values.optString("project_id"),"chat",parsed.title(),"","",parsed.units(),J.obj("format","text","passages",parsed.units().length(),"import_method","paste")));}
                             default -> throw new IllegalArgumentException("Unsupported app action.");
                         }

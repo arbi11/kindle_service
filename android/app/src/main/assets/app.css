@@ -38,3 +38,4 @@ main.meeting-main{padding:0;overflow:hidden;display:flex;flex-direction:column}
 input::placeholder,textarea::placeholder{color:var(--muted);opacity:1}
 #ask-form button{min-width:58px;flex-shrink:0;white-space:nowrap}
 #notice span{white-space:pre-line}
+.share-project-choice{justify-content:flex-start;text-align:left;margin:0 0 10px}.share-project-choice:last-of-type{margin-bottom:0}#shared-progress{margin:0;font-size:15px}
