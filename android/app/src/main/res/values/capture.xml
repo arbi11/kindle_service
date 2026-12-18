@@ -1,0 +1,11 @@
+<resources>
+    <string name="codex_capture_label">Quib27 · Codex capture</string>
+    <string name="codex_capture_summary">Collect conversation text for review</string>
+    <string name="codex_capture_description">Arm capture in Quib27. In the ChatGPT app, open the matching Codex conversation at its latest message and tap Start. Quib27 checks the title, reads exposed conversation text (which can include long messages) and scrolls toward older messages. Stop to review or discard. Capture stays in memory until review. If you save it as project context, relevant text can go to OpenAI during meeting assistance.</string>
+    <string name="capture_ready">Quib27 · Start at latest</string>
+    <string name="capture_stop">Stop</string>
+    <string name="capture_discard">Discard</string>
+    <string name="capture_pages">Quib27 · View %1$d</string>
+    <string name="capture_review">Open Quib27 to review captured text</string>
+    <string name="capture_failed">Capture stopped. Open Quib27 for details.</string>
+</resources>

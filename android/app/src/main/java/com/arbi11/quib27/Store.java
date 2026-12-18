@@ -12,7 +12,7 @@ import java.util.regex.*;
 
 final class Store extends SQLiteOpenHelper {
     final Context app;
-    Store(Context context){super(context,"quib27.sqlite3",null,2);app=context.getApplicationContext();setWriteAheadLoggingEnabled(true);}
+    Store(Context context){super(context,"quib27.sqlite3",null,3);app=context.getApplicationContext();setWriteAheadLoggingEnabled(true);}
     @Override public void onConfigure(SQLiteDatabase db){db.setForeignKeyConstraintsEnabled(true);}
     @Override public void onCreate(SQLiteDatabase db){
         String[] schema={
@@ -31,9 +31,11 @@ final class Store extends SQLiteOpenHelper {
         };
         for(String sql:schema)db.execSQL(sql);
         createUsage(db);
+        CodexMemory.create(db);
     }
     @Override public void onUpgrade(SQLiteDatabase db,int oldVersion,int newVersion){
         if(oldVersion<2)createUsage(db);
+        if(oldVersion<3)CodexMemory.create(db);
     }
     private static void createUsage(SQLiteDatabase db){
         db.execSQL("CREATE TABLE api_usage(id TEXT PRIMARY KEY,created_at INTEGER NOT NULL,kind TEXT NOT NULL,model TEXT NOT NULL,status TEXT NOT NULL,input_tokens INTEGER,output_tokens INTEGER,cached_tokens INTEGER,cache_write_tokens INTEGER,audio_seconds REAL,usd REAL,note TEXT DEFAULT '',pricing_date TEXT)");
@@ -93,7 +95,7 @@ final class Store extends SQLiteOpenHelper {
         return J.obj("tracking_since",Long.parseLong(one("SELECT value FROM settings WHERE name='usage_since'").optString("value")),"month_start",start,"month_end",end,
             "month",usageTotals(start,end),"total",usageTotals(0,Long.MAX_VALUE),"by_kind",J.array(groups),"pricing_date",Usage.PRICING_DATE,"updated_at",System.currentTimeMillis());
     }
-    JSONObject projectView(String id){return J.obj("project",project(id),"contexts",J.array(rows("SELECT id,kind,title,url,detail FROM sources WHERE project_id=? AND kind!='brief' ORDER BY created_at",id)),
+    JSONObject projectView(String id){return J.obj("project",project(id),"contexts",J.array(rows("SELECT s.id,s.kind,s.title,s.url,s.detail,m.enabled FROM sources s LEFT JOIN codex_memory m ON s.id=m.source_id WHERE s.project_id=? AND s.kind!='brief' ORDER BY s.created_at",id)),
         "sessions",J.array(rows("SELECT id,title,mode,status,capture_active,duration,processed,error,created_at FROM sessions WHERE project_id=? ORDER BY created_at DESC LIMIT 100",id)));}
     String saveProject(JSONObject values) {
         String id=values.optString("id","");String title=J.text(values,"title",160,true),brief=J.text(values,"brief",10000,false);
@@ -155,7 +157,7 @@ final class Store extends SQLiteOpenHelper {
         List<JSONObject> recent=rows("SELECT id,ordinal,text,role,locator,meeting_id,start,end FROM evidence WHERE meeting_id=? AND ordinal<=? AND transcribed=1 ORDER BY ordinal DESC LIMIT 6",meetingId,String.valueOf(ordinal));Collections.reverse(recent);
         String speech=recent.isEmpty()?"":recent.get(recent.size()-1).optString("text");
         Set<String> query=tokens(speech+" "+project.optString("brief")+" "+question);
-        List<JSONObject> pool=rows("SELECT e.id,e.text,e.role,e.locator,e.meeting_id,c.title AS source_title,c.kind AS source_kind,c.id AS source_group FROM evidence e JOIN sources c ON c.id=e.context_id WHERE e.project_id=? AND (c.kind!='brief' OR c.id=(SELECT brief_source_id FROM projects WHERE id=?)) ORDER BY c.created_at,e.ordinal",projectId,projectId);
+        List<JSONObject> pool=rows("SELECT e.id,e.text,e.role,e.locator,e.meeting_id,c.title AS source_title,c.kind AS source_kind,c.id AS source_group FROM evidence e JOIN sources c ON c.id=e.context_id WHERE e.project_id=? AND "+CodexMemory.ALLOWED+" AND (c.kind!='brief' OR c.id=(SELECT brief_source_id FROM projects WHERE id=?)) ORDER BY c.created_at,CASE WHEN c.kind='codex' THEN -e.ordinal ELSE e.ordinal END",projectId,projectId);
         pool.addAll(rows("SELECT e.id,e.text,e.role,e.locator,e.meeting_id,s.title AS source_title,'past_meeting' AS source_kind,s.id AS source_group FROM evidence e JOIN sessions s ON s.id=e.meeting_id WHERE e.project_id=? AND s.id!=? AND s.created_at<? AND e.transcribed=1 AND length(e.text)>0 ORDER BY s.created_at DESC,e.ordinal LIMIT 1500",projectId,meetingId,String.valueOf(meeting.optLong("created_at"))));
         if(!question.isEmpty()&&!recent.isEmpty())pool.addAll(rows("SELECT id,text,role,locator,meeting_id,'Earlier in this meeting' AS source_title,'elapsed_meeting' AS source_kind,meeting_id AS source_group FROM evidence WHERE meeting_id=? AND transcribed=1 AND ordinal<? ORDER BY ordinal LIMIT 1500",meetingId,String.valueOf(recent.get(0).optInt("ordinal"))));
         Map<String,Integer> frequency=new HashMap<>();for(JSONObject e:pool)for(String word:tokens(e.optString("text")))frequency.merge(word,1,Integer::sum);

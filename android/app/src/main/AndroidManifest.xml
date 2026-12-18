@@ -8,7 +8,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-feature android:name="android.hardware.microphone" android:required="true" />
-    <application android:name=".QuibApp" android:label="quib27" android:icon="@mipmap/ic_quib" android:roundIcon="@mipmap/ic_quib"
+    <application android:name=".QuibApp" android:label="@string/app_name" android:icon="@mipmap/ic_quib" android:roundIcon="@mipmap/ic_quib"
         android:theme="@style/AppTheme" android:allowBackup="false" android:fullBackupContent="false"
         android:dataExtractionRules="@xml/data_extraction_rules" android:usesCleartextTraffic="false"
         android:supportsRtl="true">
@@ -31,6 +31,22 @@
                 <data android:mimeType="video/*" />
             </intent-filter>
         </activity>
+        <activity android:name=".CaptureSelectionActivity" android:exported="true"
+            android:noHistory="true" android:label="Save to Quib27"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+        <service android:name=".CodexCaptureService" android:label="@string/codex_capture_label"
+            android:exported="true" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/codex_capture" />
+        </service>
         <service android:name=".ListeningService" android:exported="false"
             android:foregroundServiceType="microphone|dataSync" android:stopWithTask="false" />
     </application>

@@ -7,8 +7,8 @@ android {
         applicationId 'com.arbi11.quib27'
         minSdk 34
         targetSdk 36
-        versionCode 6
-        versionName '0.2.4'
+        versionCode 7
+        versionName '0.3.0'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -26,7 +26,14 @@ android {
         }
     }
     buildTypes {
+        debug {
+            debuggable false
+            applicationIdSuffix '.capture'
+            versionNameSuffix '-capture'
+            resValue 'string', 'app_name', 'Quib27 Capture'
+        }
         release {
+            resValue 'string', 'app_name', 'quib27'
             minifyEnabled false
             if (System.getenv('QUIB27_SIGNING_STORE')) signingConfig signingConfigs.release
         }

@@ -17,12 +17,12 @@ import java.util.*;
 import java.util.concurrent.*;
 
 public final class MainActivity extends Activity {
-    private WebView web;private QuibApp app;private Store store;
+    private WebView web;private QuibApp app;private Store store;private CodexBridge codex;
     private final ExecutorService queries=Executors.newFixedThreadPool(2);
     private String pickerRequest="",pickerKind="",pickerProject="",startRequest="";private volatile String route="";private JSONObject startValues;
     private boolean visible,importing;
     private volatile String incomingError="";
-    @Override public void onCreate(Bundle saved){super.onCreate(saved);app=(QuibApp)getApplication();store=app.store;
+    @Override public void onCreate(Bundle saved){super.onCreate(saved);app=(QuibApp)getApplication();store=app.store;codex=new CodexBridge(app);
         boolean dark=(getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
         FrameLayout root=new FrameLayout(this);root.setBackgroundColor(dark?Color.rgb(20,26,23):Color.rgb(248,248,243));
         getWindow().setDecorFitsSystemWindows(false);
@@ -39,10 +39,12 @@ public final class MainActivity extends Activity {
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);receiveIntent(intent,false);}
     private void receiveIntent(Intent intent,boolean initial){
         try {
-            if(SharedImports.accepts(intent)){
+            if("com.arbi11.quib27.REVIEW_SELECTION".equals(intent.getAction())){
+                route="#codex";intent.setAction(Intent.ACTION_MAIN);
+            }else if(SharedImports.accepts(intent)){
                 String id=app.shares.receive(intent);intent.setAction(Intent.ACTION_MAIN);route="#share/"+id;
             }else {String id=intent.getStringExtra("meeting_id");if(id==null||!id.matches("[0-9a-f]{32}"))return;route="#meeting/"+id;}
-            if(!initial&&web!=null)web.evaluateJavascript("location.hash="+JSONObject.quote(route),null);
+            if(!initial&&web!=null)web.evaluateJavascript("if(location.hash==="+JSONObject.quote(route)+"){load()}else{location.hash="+JSONObject.quote(route)+"}",null);
         }catch(Exception e){incomingError=app.keys.redact(e);if(!initial&&web!=null)web.evaluateJavascript("window.checkIncoming?.()",null);}
     }
     @Override protected void onResume(){super.onResume();visible=true;}
@@ -75,7 +77,8 @@ public final class MainActivity extends Activity {
         if(!"recording".equals(kind))intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
         startActivityForResult(intent,29);
     }catch(Exception e){pickerRequest="";pickerKind="";pickerProject="";reply(request,null,e);}}
-    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request!=29)return;
+    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==CodexBridge.PHOTO){codex.receivePhoto(result,data);return;}
+        if(request!=29)return;
         String id=pickerRequest,kind=pickerKind,project=pickerProject;pickerRequest="";pickerKind="";pickerProject="";
         if(id.isEmpty())return;if(result!=RESULT_OK||data==null){reply(id,J.obj("cancelled",true),null);return;}
         LinkedHashSet<Uri> selected=new LinkedHashSet<>();ClipData clips=data.getClipData();
@@ -128,11 +131,20 @@ public final class MainActivity extends Activity {
                     };
                     runOnUiThread(()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));reply(id,J.obj(),null);}catch(ActivityNotFoundException e){reply(id,null,new IllegalStateException("No browser is available to open OpenAI."));}});return;
                 }
+                if(List.of("codex_arm","codex_settings","codex_photo").contains(op)){
+                    runOnUiThread(()->{
+                        try {
+                            if(!visible)throw new IllegalStateException("Open Quib27 to start capture.");
+                            codex.start(MainActivity.this,op,values);reply(id,CodexBridge.state(false),null);
+                        }catch(Exception e){reply(id,null,e);}
+                    });return;
+                }
                 queries.submit(()->{
                     try {
                         Object result;
                         switch(op){
-                            case "home" -> {JSONObject h=store.home();J.put(h,"shared",app.shares.pending());if(!incomingError.isEmpty()){J.put(h,"share_error",incomingError);incomingError="";}result=h;}
+                            case "codex_state","codex_discard","codex_save","codex_view","codex_access","codex_retitle" -> result=codex.request(op,values);
+                            case "home" -> {JSONObject h=store.home();J.put(h,"shared",app.shares.pending());J.put(h,"codex_pending",CodexDraft.get()!=null);if(!incomingError.isEmpty()){J.put(h,"share_error",incomingError);incomingError="";}result=h;}
                             case "shared_item" -> result=app.shares.view(values.optString("id"));
                             case "shared_import" -> result=app.shares.start(values.optString("id"),values.optString("project_id"));
                             case "shared_discard" -> {app.shares.discard(values.optString("id"));result=J.obj();}

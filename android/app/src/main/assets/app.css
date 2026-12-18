@@ -39,3 +39,16 @@ input::placeholder,textarea::placeholder{color:var(--muted);opacity:1}
 #ask-form button{min-width:58px;flex-shrink:0;white-space:nowrap}
 #notice span{white-space:pre-line}
 .share-project-choice{justify-content:flex-start;text-align:left;margin:0 0 10px}.share-project-choice:last-of-type{margin-bottom:0}#shared-progress{margin:0;font-size:15px}
+
+/* The phone capture review uses the same surfaces as project context. */
+#cx select{font:inherit;color:var(--ink);background:var(--paper);width:100%;border:1px solid var(--line);padding:10px;border-radius:6px;text-overflow:ellipsis}
+#cx select:focus{outline:2px solid var(--accent)}
+#cx .panel{margin-top:18px}
+#cx .panel h2{margin:0 0 12px}
+#cx textarea{font-size:16px;min-height:30dvh}
+#cx .cx-check{display:flex;align-items:flex-start;gap:12px;margin:16px 0;min-height:40px}
+#cx .cx-check input{flex:none;width:21px;height:21px;min-height:0;accent-color:var(--accent)}
+#cx .cx-saved{padding:12px;border-radius:8px;background:var(--paper)}
+#cx .cx-excerpts{font-size:14px;white-space:pre-wrap;max-height:42dvh;overflow:auto;border-top:1px solid var(--line);padding:10px 0}
+#cx [readonly]{color:var(--muted)}
+.cx-row{text-decoration:none;color:var(--ink)}

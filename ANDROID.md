@@ -5,6 +5,95 @@ It runs on the phone and uses your OpenAI API account directly. A laptop and a
 Quib27 server are not required. This is a separate Android preview of the meeting
 assistant, not a mobile edition of the desktop reading library.
 
+## Codex memory preview on Android
+
+This branch builds **Quib27 Capture** as a separate app with its own empty
+database. The existing Quib27 installation and its API key stay separate.
+Capture and local review work without an API key. Use a harmless test chat for
+the first trial. Nothing needs to be installed or configured on a work computer.
+
+### Try a short conversation
+
+1. Create a project. Open **Project context → Codex memory**.
+2. Enter the title exactly as it appears above the conversation. Paste the full
+   value from **Copy thread ID**. Quib27 uses the ID to group imports locally.
+   It cannot fetch the chat or verify the ID against the screen.
+3. Choose one of the capture methods below. Review the result on your phone.
+   Remove sensitive text, code and anything you cannot store. Check numbers,
+   names, ordering, repeated lines and both ends of the capture.
+4. Leave **Include this thread in meetings** off for a local test. Confirm the
+   destination, save and tap the saved thread to inspect the passages.
+5. Add a harmless follow-up to your test chat, then repeat capture. The same
+   thread should occupy one context slot. Compare new and matched counts and
+   verify the last follow-up appears once.
+
+### Capture methods
+
+- **Selected text.** Select a reply and choose **Save to Quib27** if the
+  Android app offers that action. Otherwise copy and paste it in Codex memory.
+  This path transfers the selected text only.
+- **Scroll capture.** Optional Android Accessibility access allows a service to
+  read screen content. This service is limited to the ChatGPT package and
+  requires a separate start for each run. Open Accessibility settings from the
+  capture page and enable **Quib27 · Codex capture** only if you want this
+  access. Return, tap **Arm scroll capture**, then open the target chat at the
+  latest reply within 90 seconds. Check the title and tap **Start** on the bar.
+  Keep the chat in the foreground. **Stop** keeps the partial result for review.
+  **Discard** clears it. Reopen Quib27 to review. You can disable the service
+  afterward. If access is unavailable or Android blocks it, use paste or OCR.
+- **Scrolling screenshot.** Choose one cropped, permitted long screenshot. OCR
+  runs on the phone in overlapping sections. The app keeps no extra image
+  copy. The original remains with the provider. Use PNG, JPEG or WebP up to
+  16 MB, 4,096 × 65,535 pixels and 100 megapixels. As with PDF imports,
+  Google ML Kit may send diagnostics. Latin text works best.
+
+The screen reader checks the visible title, foreground package and window,
+skips controls and editable fields, and only requests backward scrolling.
+It never clicks a conversation control or sends a prompt. Two chats can have
+the same title. The screen may omit content, flatten tables, hide labels or
+scroll in a different order. Capture stops if it cannot identify a suitable
+header and list. A view count is not a message count. Android and Codex
+versions can expose different accessibility information. Confirm coverage
+on the target device before relying on it.
+
+### Updates and use during meetings
+
+- One project can hold the same ID independently of another project. A thread
+  takes one slot even after repeated saves. Adjacent screen overlaps are
+  matched in sequence. On later imports, each existing matching passage
+  accounts for one occurrence. Matching ignores whitespace. Edits, differing
+  boundaries or OCR changes can produce separate passages.
+- **Stop at a match** looks for three substantial, distinct, consecutive
+  passages at the end of the previous import. Repeated text can cause an
+  early stop. Turn this off to check older edits. **Replace all active
+  passages** is for an intentional replacement after a full review. Older
+  evidence remains readable through prior citations.
+- Only enabled threads participate in meeting retrieval. With permission,
+  the existing assistant may send selected excerpts, source titles and
+  meeting material to OpenAI. The local grouping ID is excluded from source
+  metadata sent to the model. Review the text itself for identifiers. Pause
+  stops future retrieval of the thread. Earlier answers and cards may still
+  include quoted material. Codex text has unknown speakers and is treated as
+  unverified background. The assistant can compare it with current speech
+  and cite both sources. A newer import alone does not establish a decision.
+- A scan stops at 200 views, three minutes, eight unchanged views, 2,000
+  blocks or 240,000 characters. Drafts stay in memory and expire after 30
+  minutes or process loss. A thread holds up to 3,000 active passages.
+
+### Build the isolated preview
+
+The preview workflow runs on pushes to `feature/android-codex-memory`.
+It needs no publisher secrets. The artifact `quib27-capture-preview` contains
+the test APK, checksum and build record. Each fresh runner uses a disposable
+debug certificate. A later preview with a different certificate may require
+removing **only the preview**, which deletes its local data. Keep the main
+Quib27 app installed. Use synthetic data in preview builds.
+
+For a local build with the Android SDK configured as in [HANDOFF.md](HANDOFF.md),
+run `python build_agent.py`, `node --test tests/capture.test.cjs` and
+`python build_android.py --debug`. The instructions below cover the earlier
+release builds.
+
 ## Install on your Samsung S24
 
 1. Transfer `quib27-android-0.2.4.apk` to the phone, for example using LocalSend or
