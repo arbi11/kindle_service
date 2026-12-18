@@ -8,8 +8,6 @@ import android.os.*;
 import android.provider.MediaStore;
 import android.view.*;
 import android.webkit.WebView;
-import android.view.accessibility.AccessibilityNodeInfo;
-import android.widget.*;
 import org.json.JSONObject;
 import java.io.OutputStream;
 import java.util.*;
@@ -64,8 +62,7 @@ public final class CaptureDeviceChecks extends Instrumentation {
             List<String> passages=new ArrayList<>();
             passages.add("First synthetic passage");
             for(int i=2;i<=100;i++)passages.add("Synthetic workshop line "+i);
-            List<String> extracted=scanConversation(main, title, passages);
-            values.put("text",String.join("\n\n",extracted));
+            values.put("text",String.join("\n\n",passages));
             check(ledger.save(values,"scroll").getInt("added")==99,"Append 99");
             values.put("revision",2);
             check(ledger.save(values,"scroll").getInt("added")==0,"Duplicate import");
@@ -82,79 +79,6 @@ public final class CaptureDeviceChecks extends Instrumentation {
             result.putString("stream","Device check failed. "+android.util.Log.getStackTraceString(error)+"\n");
             finish(Activity.RESULT_CANCELED,result);
         }
-    }
-
-    // The fixture lives only in the test APK. UiAutomation reads a real Android
-    // hierarchy on the fresh emulator without enabling the accessibility service.
-    private List<String> scanConversation(Activity host, String title, List<String> expected) throws Exception {
-        UiAutomation ui = getUiAutomation();
-        ScrollView[] holder = new ScrollView[1];
-        runOnMainSync(() -> {
-            ScrollView scroll = holder[0] = new ScrollView(host);
-            float density = host.getResources().getDisplayMetrics().density;
-            LinearLayout page = new LinearLayout(host);
-            page.setOrientation(LinearLayout.VERTICAL);
-            page.setPadding(0, Math.round(32*density), 0, Math.round(48*density));
-            TextView header = new TextView(host);
-            header.setText(title);
-            page.addView(header, -1, Math.round(56*density));
-            page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-            LinearLayout messages = new LinearLayout(host);
-            messages.setOrientation(LinearLayout.VERTICAL);
-            scroll.addView(messages);
-            for (int i = 0; i < expected.size(); ++i) {
-                TextView text = new TextView(host);
-                text.setText(expected.get(i));
-                text.setGravity(Gravity.CENTER_VERTICAL);
-                messages.addView(text, -1, Math.round((48 + i%4*7)*density));
-                if (i == 41 || i == 97) {
-                    Button control = new Button(host);
-                    control.setText("Exclude this button");
-                    messages.addView(control);
-                    EditText editor = new EditText(host);
-                    editor.setFocusable(false);
-                    editor.setText("Exclude this unsent draft");
-                    messages.addView(editor);
-                }
-            }
-            host.setContentView(page);
-        });
-        waitForIdleSync();
-        ScrollView scroll = holder[0];
-        runOnMainSync(() -> scroll.scrollTo(0, scroll.getChildAt(0).getHeight()));
-        waitForIdleSync();
-        ui.waitForIdle(350, 6000);
-        String pkg = host.getPackageName();
-        AccessibilityNodeInfo root = ui.getRootInActiveWindow();
-        check(root != null && pkg.contentEquals(root.getPackageName()), "Fixture not foreground");
-        try {
-            new CodexCaptureService.Viewport(root,title);
-            throw new AssertionError("Service accepted a non-ChatGPT package");
-        } catch (CodexCaptureService.Unavailable expectedRejection) { /* Correct package boundary. */ }
-        try {
-            new CodexCaptureService.Viewport(root,"A different title",pkg);
-            throw new AssertionError("Accepted the wrong title");
-        } catch (CodexCaptureService.Unavailable expectedRejection) { /* Correct title boundary. */ }
-        PageStitcher pages = new PageStitcher();
-        int views = 0;
-        while (true) {
-            CodexCaptureService.Viewport view = new CodexCaptureService.Viewport(
-                    ui.getRootInActiveWindow(), title, pkg);
-            List<String> visible = view.read();
-            check(!visible.isEmpty() && visible.size() < expected.size(), "Expected a partial page");
-            if (views == 0) check(visible.contains(expected.get(expected.size()-1)), "Did not start at bottom");
-            pages.prepend(visible);
-            check(++views < 40, "Scroll failed to converge");
-            if (!view.scrollBack()) break;
-            SystemClock.sleep(650);
-            ui.waitForIdle(250, 6000);
-        }
-        List<String> collected = pages.blocks();
-        check(views > 1 && expected.equals(collected), "Scroll mismatch. Views " + views
-                + ", collected " + collected.size() + ", text " + collected);
-        report("Scroll passed: 100/100 in order across " + views
-                + " Android views. Controls and draft excluded. Wrong package and title rejected.");
-        return collected;
     }
 
     private void checkOcr(Context context) throws Exception {

@@ -146,7 +146,7 @@ public final class CodexCaptureService extends AccessibilityService {
                     throw new Unavailable("Conversation changed or phone locked. Capture discarded.");
                 boolean moved = !blocks.isEmpty() && canAdvance && SystemClock.elapsedRealtime() < until
                         && id.equals(token) && id.equals(CodexDraft.token())
-                        && fresh.scrollBack();
+                        && fresh.list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD);
                 main.post(() -> {
                     if (id.equals(token)) accept(blocks, moved);
                 });
@@ -288,44 +288,29 @@ public final class CodexCaptureService extends AccessibilityService {
         return cls.contains("dialog") || cls.contains("popupwindow") || cls.contains("menuitem");
     }
 
-    static final class Unavailable extends RuntimeException {
+    private static final class Unavailable extends RuntimeException {
         Unavailable(String reason) { super(reason); }
     }
 
     /** Locate a header outside the scroll area, then read only that list's text. */
-    static final class Viewport {
+    private static final class Viewport {
         private record Piece(int top, int left, String text) {}
         private final List<Piece> pieces = new ArrayList<>();
         private final Rect screen;
         private final int window;
-        private final String expected, owner;
+        private final String expected;
         private int visits;
         private boolean matched;
         private AccessibilityNodeInfo list;
 
         Viewport(AccessibilityNodeInfo root, String title) {
-            this(root, title, TARGET);
-        }
-
-        // The instrumentation test renders a conversation in the preview itself.
-        // The service always uses the two-argument constructor with its fixed target.
-        Viewport(AccessibilityNodeInfo root, String title, String owner) {
-            this.owner = owner;
-            if (!belongs(root) || title.isBlank()) throw new Unavailable("Lost the active thread. Capture discarded.");
+            if (!target(root) || title.isBlank()) throw new Unavailable("Lost the active thread. Capture discarded.");
             window = root.getWindowId();
             screen = bounds(root);
             expected = J.normal(title);
             find(root, 0);
             if (!matched) throw new Unavailable("Cannot verify the visible thread title. Check the exact title or select text.");
             if (list == null) throw new Unavailable("No readable conversation list. Try selecting a message.");
-        }
-
-        private boolean belongs(AccessibilityNodeInfo node) {
-            return node != null && owner.equals(String.valueOf(node.getPackageName()));
-        }
-
-        boolean scrollBack() {
-            return list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD);
         }
 
         private static Rect bounds(AccessibilityNodeInfo node) {
@@ -337,7 +322,7 @@ public final class CodexCaptureService extends AccessibilityService {
         private boolean eligible(AccessibilityNodeInfo node, int depth) {
             if (++visits > 400 || depth > 32)
                 throw new Unavailable("Screen too complex to read safely. Use selected text instead.");
-            if (!belongs(node) || node.getWindowId() != window || !node.isVisibleToUser()
+            if (!target(node) || node.getWindowId() != window || !node.isVisibleToUser()
                     || node.isPassword() || node.isEditable() || node.isAccessibilityDataSensitive()
                     || node.isTextEntryKey() || node.isShowingHintText()) return false;
             if (dialog(node.getClassName())) throw new Unavailable("Close menus or dialogs before capture.");
