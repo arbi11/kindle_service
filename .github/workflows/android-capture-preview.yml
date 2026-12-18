@@ -45,3 +45,6 @@ jobs:
             dist/quib27-android-*-debug.apk
             dist/quib27-android-*-debug.apk.sha256
             dist/quib27-android-*-debug.build.json
+      - name: Verify the preview on a disposable Android emulator
+        timeout-minutes: 15
+        run: bash scripts/check_capture_device.sh

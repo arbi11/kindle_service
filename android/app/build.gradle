@@ -5,6 +5,7 @@ android {
     compileSdk 36
     defaultConfig {
         applicationId 'com.arbi11.quib27'
+        testInstrumentationRunner 'com.arbi11.quib27.CaptureDeviceChecks'
         minSdk 34
         targetSdk 36
         versionCode 7
