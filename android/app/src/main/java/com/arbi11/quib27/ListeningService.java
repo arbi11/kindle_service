@@ -58,7 +58,7 @@ public final class ListeningService extends Service {
         Intent open=new Intent(this,MainActivity.class).putExtra("meeting_id",meetingId).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP|Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent content=PendingIntent.getActivity(this,27,open,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
         PendingIntent stop=PendingIntent.getService(this,28,new Intent(this,ListeningService.class).setAction(STOP),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
-        return new Notification.Builder(this,CHANNEL).setSmallIcon(com.arbi11.quib27.R.drawable.ic_quib).setContentTitle("quib27")
+        return new Notification.Builder(this,CHANNEL).setSmallIcon(com.arbi11.quib27.R.drawable.ic_quib).setContentTitle(getString(R.string.app_name))
             .setContentText(message).setContentIntent(content).setOngoing(true).setOnlyAlertOnce(true)
             .addAction(new Notification.Action.Builder(null,recorder!=null?"Stop listening":"Pause processing",stop).build()).build();
     }
