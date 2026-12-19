@@ -76,7 +76,7 @@ final class Store extends SQLiteOpenHelper {
     JSONObject session(String id){return one("SELECT * FROM sessions WHERE id=?",id);}
     File folder(String id){if(!id.matches("[0-9a-f]{32}"))throw new IllegalArgumentException("Invalid recording.");File file=new File(app.getFilesDir(),"recordings/"+id);if(!file.isDirectory()&&!file.mkdirs())throw new IllegalStateException("Recording storage is unavailable.");return file;}
     JSONObject home(){return J.obj("version",BuildConfig.VERSION_NAME,"model",model(),"key_present",((QuibApp)app).keys.present(),
-        "projects",J.array(rows("SELECT p.*,(SELECT count(*) FROM sessions s WHERE s.project_id=p.id) AS meetings FROM projects p ORDER BY p.created_at DESC")),
+        "projects",J.array(rows("SELECT p.id,p.title,count(s.id) AS meetings,max(s.created_at) AS last_call FROM projects p LEFT JOIN sessions s ON s.project_id=p.id GROUP BY p.id ORDER BY p.created_at DESC")),
         "active",J.array(rows("SELECT id,project_id,title,status,duration,processed,error,capture_active FROM sessions WHERE capture_active=1 OR status IN ('processing','importing','starting')")));}
     String startUsage(String kind,String model){String id=J.id();insert("api_usage",J.obj("id",id,"kind",kind,"model",model,"status","started","created_at",System.currentTimeMillis()));return id;}
     void finishUsage(String id,JSONObject report){update("api_usage",report,"id=?",id);}

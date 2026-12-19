@@ -14,6 +14,7 @@ final class ChatInput {
         text=J.normal(text);JSONArray result=new JSONArray();int part=1;
         while(!text.isEmpty()){
             int end=text.length();if(end>1800){end=text.lastIndexOf(' ',1800);if(end<900)end=1800;}
+            if(end<text.length()&&Character.isHighSurrogate(text.charAt(end-1)))end--;
             result.put(J.obj("text",text.substring(0,end),"role",role,"locator",locator+(part>1?" · passage "+part:"")));text=text.substring(end).trim();part++;
         }return result;
     }
@@ -62,10 +63,14 @@ final class ChatInput {
         if(json){Object value=new JSONTokener(content.replaceFirst("^\\uFEFF","")).nextValue();
             if(value instanceof JSONArray array){if(array.length()!=1)throw new IllegalArgumentException("Import one conversation, rather than an account archive.");value=array.get(0);}
             if(!(value instanceof JSONObject object))throw new IllegalArgumentException("Choose a single conversation JSON object.");
+            JSONObject claude=ClaudeChat.conversation(object);
+            if(claude!=null)return ClaudeChat.parse(claude,fallback,"claude-json");
             title=object.optString("title",fallback);JSONArray list=object.optJSONArray("messages");
             if(list!=null&&list.length()>0&&list.optJSONObject(0)!=null&&list.optJSONObject(0).has("role"))messages=mobileMessages(list);else messages=find(object,identitySet(),0);
         }else {
             Document doc=Jsoup.parse(content);String pageTitle=doc.title().replaceFirst("^ChatGPT\\s*[-–—:]\\s*","").trim();if(!pageTitle.isEmpty()&&!"ChatGPT".equals(pageTitle))title=pageTitle;
+            Parsed claude=ClaudeChat.page(doc,fallback);
+            if(claude!=null)return claude;
             List<Element> scripts=new ArrayList<>(doc.select("script"));scripts.sort(Comparator.comparing(s->!"__WEB_MOBILE_DATA__".equals(s.id())));
             for(Element script:scripts){String raw=script.data();List<String> candidates=new ArrayList<>();
                 if("application/json".equals(script.attr("type"))||"__NEXT_DATA__".equals(script.id())||"__WEB_MOBILE_DATA__".equals(script.id()))candidates.add(raw);

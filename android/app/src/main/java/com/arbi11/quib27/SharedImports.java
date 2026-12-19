@@ -6,7 +6,6 @@ import android.util.AtomicFile;
 import org.json.*;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.util.*;
 
 /** Application-owned share inbox; activity changes never own a download or its result. */
@@ -44,7 +43,7 @@ final class SharedImports {
             else {Uri uri=intent.getParcelableExtra(Intent.EXTRA_STREAM,Uri.class);if(uri!=null)uris.add(uri);}
             ClipData clips=intent.getClipData();if(clips!=null)for(int i=0;i<clips.getItemCount();i++){Uri uri=clips.getItemAt(i).getUri();if(uri!=null)uris.add(uri);}
             if(!url.isEmpty()){
-                J.put(row,"kind","link");J.put(row,"url",url);J.put(row,"title","ChatGPT conversation");
+                J.put(row,"kind","link");J.put(row,"url",url);J.put(row,"title",ChatShares.claude(url)?"Claude conversation":"ChatGPT conversation");
             }else if(!uris.isEmpty()){
                 if(uris.size()>20)throw new IllegalArgumentException("Share up to 20 files at a time.");
                 JSONArray list=new JSONArray();for(Uri uri:uris){if(!"content".equals(uri.getScheme()))throw new IllegalArgumentException("Share files using Android’s file sharing option.");list.put(uri.toString());}
@@ -54,6 +53,21 @@ final class SharedImports {
             }
         }catch(Exception e){J.put(row,"status","error");J.put(row,"error",app.keys.redact(e));J.put(row,"invalid",true);}
         write(row);String id=row.optString("id");if("preparing".equals(row.optString("status")))app.files.submit(()->prepare(id));return id;
+    }
+    private static JSONObject fileItem(Documents.LocalFile file,String kind,JSONArray options) {
+        JSONObject item=J.obj("path",file.file().getAbsolutePath(),"name",file.title(),"mime",file.mimeType(),"kind",kind,"retained",false);
+        if(options!=null){
+            if(options.length()==1)J.put(item,"index",0);
+            else J.put(item,"options",options);
+        }
+        return item;
+    }
+    synchronized String queueArchive(String project,Documents.LocalFile file,JSONArray choices)throws Exception {
+        if(pending().length()>=10)throw new IllegalArgumentException("Finish or remove a pending shared import first.");
+        String id=J.id();
+        write(J.obj("id",id,"title","Claude export","status","ready","kind","files","created_at",System.currentTimeMillis(),
+            "progress","","error","","project_id",project,"items",new JSONArray().put(fileItem(file,"conversation",choices))));
+        return id;
     }
     private void prepare(String id){
         try {
@@ -65,21 +79,40 @@ final class SharedImports {
                     Uri uri=Uri.parse(uris.getString(i));String mime=app.getContentResolver().getType(uri);
                     String kind="application/pdf".equals(mime)?"pdf":mime!=null&&(mime.startsWith("audio/")||mime.startsWith("video/"))?"recording":"conversation";
                     Documents.LocalFile file=Documents.copy(app,uri,kind);
-                    items.put(J.obj("path",file.file().getAbsolutePath(),"name",file.title(),"mime",file.mimeType(),"kind",kind,"retained",false));
+                    try{
+                        JSONArray options="conversation".equals(kind)?ClaudeArchive.choices(file.file(),file.title(),file.mimeType()):null;
+                        items.put(fileItem(file,kind,options));
+                    }catch(Exception e){file.file().delete();throw e;}
                 }catch(Exception e){errors.put(J.obj("name","Shared file "+(i+1),"message",app.keys.redact(e)));}
-                update(id,J.obj("items",items,"errors",errors));
+                synchronized(this){
+                    if("cancelled".equals(read(id).optString("status"))){
+                        deleteUnretained(J.obj("items",items));return;
+                    }
+                    update(id,J.obj("items",items,"errors",errors));
+                }
             }
-            row=read(id);
-            if("cancelled".equals(row.optString("status"))){deleteUnretained(row);return;}
-            update(id,J.obj("status",items.length()>0?"ready":"error","invalid",items.length()==0,"progress","","error",items.length()==0?"The shared files could not be read. Share them again from the original app.":""));
+            synchronized(this){
+                if("cancelled".equals(read(id).optString("status"))){deleteUnretained(J.obj("items",items));return;}
+                String reason=errors.length()>0?errors.getJSONObject(0).optString("message"):"The shared files could not be read. Share them again from the original app.";
+                update(id,J.obj("status",items.length()>0?"ready":"error","invalid",items.length()==0,"progress","","error",items.length()==0?reason:""));
+            }
         }catch(Exception e){fail(id,e);}
     }
-    JSONObject start(String id,String project)throws Exception {
+    JSONObject start(String id,String project,JSONObject choices)throws Exception {
         app.store.project(project);
         synchronized(this){JSONObject row=read(id);String status=row.optString("status");
             if(List.of("importing","done").contains(status))return view(id);
             if(row.optBoolean("invalid")||List.of("cancelled","preparing").contains(status))throw new IllegalArgumentException("This shared item is not ready to import.");
-            update(id,J.obj("project_id",project,"status","importing","error","","progress","Starting import…"));
+            JSONArray items=row.optJSONArray("items");
+            if(items!=null)for(int i=0;i<items.length();i++){
+                JSONObject item=items.getJSONObject(i);
+                JSONArray options=item.optJSONArray("options");
+                if(options==null||item.optBoolean("retained"))continue;
+                int index=choices==null?-1:choices.optInt(String.valueOf(i),-1);
+                if(index<0||index>=options.length())throw new IllegalArgumentException("Choose one Claude conversation from each export.");
+                J.put(item,"index",index);
+            }
+            J.put(row,"project_id",project);J.put(row,"status","importing");J.put(row,"error","");J.put(row,"progress","Starting import…");write(row);
         }
         app.files.submit(()->run(id));return view(id);
     }
@@ -104,15 +137,17 @@ final class SharedImports {
                             source=app.store.newSession(project,item.getString("name"),"import");app.store.update("sessions",J.obj("original_file",file.getAbsolutePath()),"id=?",source);
                             JSONObject result=J.obj("meeting_id",source,"title",item.getString("name"));J.put(item,"retained",true);J.put(item,"result",result);added.put(result);update(id,J.obj("items",items));continue;
                         }else {
-                            ChatInput.Parsed parsed=ChatInput.file(Files.readAllBytes(file.toPath()),item.getString("name"),item.optString("mime"));
-                            source=app.store.addSource(project,"chat",parsed.title(),"",file.getAbsolutePath(),parsed.units(),J.obj("messages",parsed.messages(),"format",parsed.format(),"passages",parsed.units().length(),"import_method","android_share"));
+                            source=Documents.saveChat(app.store,project,new Documents.LocalFile(file,item.getString("name"),item.optString("mime")),
+                                item.optInt("index",-1),"android_share");
+                            item.remove("options");
                         }
                         JSONObject result=sourceResult(source);J.put(item,"retained",true);J.put(item,"result",result);added.put(result);update(id,J.obj("items",items));
                     }catch(Exception e){errors.put(J.obj("name",item.optString("name"),"message",app.keys.redact(e)));}
                 }
             }
             if(added.length()==0)throw new IOException(errors.length()>0?errors.getJSONObject(0).optString("message"):"No content was imported.");
-            update(id,J.obj("status","done","progress","","added",added,"errors",errors,"text","","uris",new JSONArray()));
+            deleteUnretained(row);
+            update(id,J.obj("status","done","progress","","added",added,"errors",errors,"text","","uris",new JSONArray(),"items",new JSONArray()));
         }catch(Exception e){fail(id,e);}
     }
     private JSONObject sourceResult(String id){JSONObject source=app.store.one("SELECT id,title,detail FROM sources WHERE id=?",id);JSONObject detail;try{detail=new JSONObject(source.optString("detail"));}catch(Exception e){detail=J.obj();}return J.obj("source_id",id,"title",source.optString("title"),"messages",detail.optInt("messages"),"passages",detail.optInt("passages"));}
@@ -123,11 +158,12 @@ final class SharedImports {
         JSONArray items=row.optJSONArray("items");if(items!=null)for(JSONObject item:J.list(items))item.remove("path");return row;
     }
     synchronized JSONArray pending(){JSONArray result=new JSONArray();for(File file:records())try{
-        JSONObject row=view(file.getName().replace(".json",""));if(!List.of("done","cancelled").contains(row.optString("status")))result.put(row);
+        JSONObject row=view(file.getName().replace(".json",""));row.remove("items");if(!List.of("done","cancelled").contains(row.optString("status")))result.put(row);
     }catch(Exception ignored){}return result;}
     synchronized void discard(String id)throws Exception {
         JSONObject row=read(id);if("importing".equals(row.optString("status")))throw new IllegalArgumentException("Wait for this import to finish before removing it.");
-        update(id,J.obj("status","cancelled"));if(!"preparing".equals(row.optString("status")))deleteUnretained(row);
+        update(id,J.obj("status","cancelled","items",new JSONArray(),"text","","uris",new JSONArray()));
+        deleteUnretained(row);
     }
     private void deleteUnretained(JSONObject row){for(JSONObject item:J.list(row.optJSONArray("items")))if(!item.optBoolean("retained"))new File(item.optString("path")).delete();}
     private File[] records(){File[] files=folder.listFiles((dir,name)->name.matches("[0-9a-f]{32}\\.json"));return files==null?new File[0]:files;}

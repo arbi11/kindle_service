@@ -10,7 +10,7 @@ import javax.net.ssl.HttpsURLConnection;
 /** Read-only retrieval of one explicitly shared conversation. No account credentials. */
 final class ChatShares {
     private static final String ID="[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}";
-    private static final Pattern SHARED=Pattern.compile("https://chatgpt\\.com/share/"+ID+"(?:/)?(?:\\?[^\\s<>]*)?");
+    private static final Pattern SHARED=Pattern.compile("(?<![\\w./?=@&])https://(?:chatgpt\\.com|claude\\.ai)/share/"+ID+"/?(?=$|[\\s?#<>),.!\\]\"'])");
     private static final int MAX_BYTES=32*1024*1024;
     interface Progress {void message(String value);}
     interface Transport {Response get(String url,boolean json,Progress progress)throws Exception;}
@@ -18,30 +18,46 @@ final class ChatShares {
     record Result(ChatInput.Parsed chat,String url,String format){}
 
     static String sourceUrl(String value)throws Exception {
-        URI uri=new URI(value.trim());
-        if(!"https".equals(uri.getScheme())||!"chatgpt.com".equals(uri.getRawAuthority())||uri.getPath()==null||!uri.getPath().matches("/share/"+ID+"/?"))
-            throw new IllegalArgumentException("Use the conversation’s https://chatgpt.com/share/… link.");
-        return "https://chatgpt.com"+uri.getPath().replaceFirst("/$","");
+        URI uri;
+        try{uri=new URI(value.trim());}
+        catch(URISyntaxException e){throw new IllegalArgumentException("Paste a valid public ChatGPT or Claude share link.");}
+        String host=uri.getRawAuthority();
+        if("claude.ai".equals(host)&&uri.getRawPath().startsWith("/chat/"))
+            throw new IllegalArgumentException("This Claude chat is private. Use an export, paste the text or use a public share link.");
+        if(!"https".equals(uri.getScheme())||!("chatgpt.com".equals(host)||"claude.ai".equals(host))||
+                uri.getRawPath()==null||!uri.getRawPath().matches("/share/"+ID+"/?"))
+            throw new IllegalArgumentException("Use a https://claude.ai/share/… or https://chatgpt.com/share/… conversation link.");
+        return "https://"+host+uri.getRawPath().replaceFirst("/$","");
     }
     static String sharedUrlInText(String text)throws Exception {
         String value=text.trim();
         if(value.length()>600)return "";
         if(value.matches("(?s).*https://chatgpt\\.com/(?:c/|g/[^/]+/c/).*"))
             throw new IllegalArgumentException("This is a private chat address. Use Share in ChatGPT to send the conversation link.");
-        Matcher m=SHARED.matcher(value);if(!m.find())return "";String url=sourceUrl(m.group());
-        if(m.find())throw new IllegalArgumentException("Share one ChatGPT conversation at a time.");
+        if(value.contains("https://claude.ai/chat/"))
+            throw new IllegalArgumentException("This Claude chat is private. Use an export, paste the text or use a public share link.");
+        Matcher m=SHARED.matcher(value);
+        if(!m.find()){
+            if(value.startsWith("https://claude.ai/share/"))throw new IllegalArgumentException("Incomplete Claude share link. Copy the full public link.");
+            return "";
+        }
+        String url=sourceUrl(m.group());
+        if(m.find())throw new IllegalArgumentException("Share one conversation at a time.");
         return url;
     }
     static List<String> endpoints(String source)throws Exception {
         String url=sourceUrl(source),id=url.substring(url.lastIndexOf('/')+1);
+        if(claude(url))return List.of("https://claude.ai/api/chat_snapshots/"+id,url);
         return List.of("https://chatgpt.com/backend-anon/share/"+id,"https://chatgpt.com/backend-api/share/"+id,url);
     }
+    static boolean claude(String url){return url.startsWith("https://claude.ai/");}
     static Result fetch(String source,Progress progress)throws Exception {
         long deadline=System.nanoTime()+180_000_000000L;
         return fetch(source,(url,json,p)->request(url,json,p,deadline),progress);
     }
     static Result fetch(String source,Transport transport,Progress progress)throws Exception {
         String canonical=sourceUrl(source),last="The conversation could not be read.";List<String> urls=endpoints(canonical);
+        if(claude(canonical))return fetchClaude(canonical,urls,transport,progress);
         for(int i=0;i<urls.size();i++){
             boolean json=i<2;progress.message(i==0?"Downloading the conversation…":"Trying another conversation reader…");
             try {
@@ -56,8 +72,41 @@ final class ChatShares {
         }
         throw new IOException(last+" Retry the import to try again.");
     }
+    private static Result fetchClaude(String source,List<String> urls,Transport transport,Progress progress)throws IOException {
+        String problem="Claude did not include a readable snapshot.";
+        for(String url:urls){
+            boolean json=!url.equals(source);
+            progress.message(json?"Reading the Claude snapshot…":"Checking the public Claude page…");
+            try{
+                Response response=transport.get(url,json,progress);
+                int status=response.status();
+                if(status!=200){
+                    problem="Claude returned HTTP "+status+".";
+                    if(status==401||status==403||status==429)break;
+                    continue;
+                }
+                ChatInput.Parsed chat=ClaudeChat.snapshot(response.body(),json);
+                return new Result(chat,source,chat.format());
+            }catch(org.json.JSONException e){problem="Claude returned incomplete data.";}
+            catch(IllegalArgumentException e){problem=J.message(e);}
+            catch(IOException e){problem="Couldn’t download the Claude conversation.";}
+            catch(Exception e){problem="Couldn’t read this Claude share.";}
+        }
+        throw new IOException(problem+" Retry a public link, select a Claude export or paste the text.");
+    }
+    static boolean allowedRedirect(URI original,URI next){
+        if(!"https".equals(next.getScheme())||!Objects.equals(original.getRawAuthority(),next.getRawAuthority()))return false;
+        String path=original.getRawPath().replaceFirst("/$","");
+        String id=path.substring(path.lastIndexOf('/')+1);
+        if(!id.matches(ID)||next.getRawPath()==null)return false;
+        return switch(original.getRawAuthority()){
+            case "claude.ai" -> next.getRawPath().matches("/(?:api/chat_snapshots|share)/"+id+"/?");
+            case "chatgpt.com" -> next.getRawPath().matches("/(?:backend-anon/|backend-api/)?share/"+id+"/?");
+            default -> false;
+        };
+    }
     private static Response request(String address,boolean json,Progress progress,long deadline)throws Exception {
-        URI uri=new URI(address);String originalId=uri.getPath().substring(uri.getPath().lastIndexOf('/')+1);
+        URI original=new URI(address),uri=original;
         for(int redirects=0;redirects<4;redirects++){
             long remaining=(deadline-System.nanoTime())/1_000_000;
             if(remaining<=0)throw new IOException("The conversation download timed out.");
@@ -68,10 +117,9 @@ final class ChatShares {
             try {
                 int status=c.getResponseCode();
                 if(status>=300&&status<400){
-                    String location=c.getHeaderField("Location");if(location==null)throw new IOException("ChatGPT returned an invalid redirect.");
+                    String location=c.getHeaderField("Location");if(location==null)throw new IOException("The share returned an invalid redirect.");
                     URI next=uri.resolve(location);
-                    if(!"https".equals(next.getScheme())||!"chatgpt.com".equals(next.getRawAuthority())||!next.getPath().matches("/(?:backend-anon/|backend-api/)?share/"+originalId+"/?"))
-                        throw new IOException("ChatGPT redirected away from the shared conversation.");
+                    if(!allowedRedirect(original,next))throw new IOException("Redirected away from the shared conversation.");
                     uri=next;continue;
                 }
                 if(status!=200)return new Response(status,"");
@@ -89,6 +137,6 @@ final class ChatShares {
             }catch(SocketTimeoutException e){throw new IOException("The conversation download timed out.",e);}
             finally{c.disconnect();}
         }
-        throw new IOException("ChatGPT redirected too many times.");
+        throw new IOException("The share redirected too many times.");
     }
 }

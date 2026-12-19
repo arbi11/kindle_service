@@ -22,15 +22,13 @@ Add your own API key when you want summaries of articles or YouTube videos.
 
 ## Android meeting assistant
 
-A separate **quib27 Android preview** provides microphone listening for in-person
+**Quib27 for Android** provides microphone listening for in-person
 meetings, saved-recording imports and a personal live assistant on the phone.
-Use your own OpenAI API key and add project briefs, PDFs or ChatGPT conversations.
-It does not require a laptop or sync the desktop reading library. The v0.2.4 preview
-includes a collapsible transcript strip, a separate Assistant workspace, API usage
-estimates, direct ChatGPT sharing and the refined Quib27 identity.
+Use your own OpenAI API key and add project briefs, PDFs, ChatGPT or Claude
+conversations. Version 0.2.5 adds compact project rows and a choice of a split
+transcript or combined timeline. It runs on the phone without a laptop.
 
-See [Android installation, setup and build instructions](ANDROID.md), or download
-the [Android preview APK](https://github.com/arbi11/kindle_service/releases/tag/android-v0.2.4).
+See [Android installation, setup and build instructions](ANDROID.md).
 Android builds are separate from the desktop release below. Signed APKs can also
 be built with [GitHub Actions](https://github.com/arbi11/kindle_service/actions/workflows/android-build.yml),
 using the private publisher key stored there. To continue development on another

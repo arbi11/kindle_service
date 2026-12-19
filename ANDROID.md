@@ -2,16 +2,18 @@
 
 A standalone personal meeting assistant for in-person meetings and saved recordings.
 It runs on the phone and uses your OpenAI API account directly. A laptop and a
-Quib27 server are not required. This is a separate Android preview of the meeting
-assistant, not a mobile edition of the desktop reading library.
+Quib27 server are not required.
 
-## Install on your Samsung S24
+## Update Quib27 on your Samsung S24
 
-1. Transfer `quib27-android-0.2.4.apk` to the phone, for example using LocalSend or
-   a USB cable. Open the APK in Samsung My Files.
-2. If Android asks, allow that file-opening app to install this APK. Complete the
-   installation. Samsung's Auto Blocker may also need to permit this installation.
-3. Open **quib27 → Settings**, paste your OpenAI **API** key, save and tap
+1. Keep your current Quib27 installed. Finish any active meeting and open
+   `quib27-android-0.2.5.apk` from My Files.
+2. Choose **Update**. This build uses the original package ID
+   `com.arbi11.quib27` and publisher certificate. If Android offers a new
+   installation when you already have Quib27 installed, cancel and verify
+   the APK. Do not uninstall the app or clear storage to resolve a conflict.
+3. Your projects, recordings and settings should carry over. For a first
+   installation, open **quib27 → Settings**, paste your OpenAI **API** key, save and tap
    **Test connection**. ChatGPT subscriptions and API billing are separate. The
    default assistant model is `gpt-6.2-sol`; transcription uses `gpt-transcribe`.
 
@@ -20,11 +22,66 @@ sufficient local storage for recordings. The supplied APK is signed for direct
 installation; it is not a Google Play release. Keep the same signing key for
 future updates, which Android can install over this version without clearing data.
 
-## v0.2.4 — Refined identity
+## Compact meeting screens in v0.2.5
 
-The approved Q/27 mark now uses balanced numerals, a curved Q tail and forest
-green. The app header and desktop logo use the same artwork. Android has separate
-foreground/background layers for launcher masks and a monochrome themed-icon
+Projects show a single row with the name, call count and last meeting date.
+Open a project and tap **Brief** for the full description. **Start listening**
+opens the optional title prompt. **Import** selects an existing recording.
+
+The live screen starts with separate scrolling areas for the transcript and
+assistant. Tap the list icon beside **Transcript** for a single timeline with
+**All**, **Transcript** and **Assistant** filters. The split icon returns to
+the two panes. The expand and collapse buttons adjust the transcript. Switching
+views keeps your question draft. On wide landscape screens, the two panes
+sit side by side.
+
+Tap anywhere on a meeting row to open it. This version does not offer
+meeting deletion.
+
+## Claude conversations in v0.2.5
+
+Use **Project context** in the project that should receive the chat. Importing
+does not require a model key. The assistant can later use selected passages in
+OpenAI requests under the same rules as your other project context.
+
+- **Export** — In Claude on the web or desktop, [export your data](https://support.claude.com/en/articles/9450526-export-your-claude-data).
+  In Quib27 choose **Text / chat files** and select the ZIP or its
+  `conversations.json`. For multiple chats, choose one by title, date and
+  position. Larger lists have a search field. Repeat for another chat.
+  The picker reads the index locally. A pending import keeps its temporary
+  copy in private storage until you finish or remove it under **Shared imports**.
+  Only the chosen conversation becomes a project source. The original export
+  in your Downloads folder is unchanged.
+- **Public link** — Share a `https://claude.ai/share/…` link to Quib27 or
+  paste it in **ChatGPT or Claude share link**. Check the destination project
+  and the resulting message count. Public links contact Claude without your
+  account credentials. The snapshot endpoint and saved-page markup are
+  unofficial and can change. If the link is unavailable, private, team-only or
+  incomplete, use the export or paste the relevant text. Avoid making a
+  confidential chat public just to import it.
+- **Saved conversation** — A single Claude conversation JSON object, some
+  saved HTML pages with recognizable message data, and Android-shared files
+  work too. Plain text and Markdown remain notes, without invented roles.
+
+Claude user and assistant turns have distinct roles and message numbers.
+Assistant replies remain unverified context. The reader uses visible text
+blocks and skips reasoning, tool payloads and attachments. It follows an
+explicit selected branch if present and rejects ambiguous branches.
+Identical normalized Claude messages in one project reuse the same source.
+[Claude share links](https://support.claude.com/en/articles/10593882-share-and-unshare-chats)
+are snapshots. Later messages, uploaded files and some content may be absent.
+
+The file and link download limit is 32 MB. The ZIP reader looks only for
+one `conversations.json` (up to 64 MB uncompressed) and never extracts archive
+paths. An export can list up to 10,000 conversations. Each selected chat must
+have both user and assistant text, up to 1,000,000 characters and 1,000
+passages. The existing limit of 20 context sources per project applies.
+
+## Quib27 icon
+
+In v0.2.5 the horizontal crossbar through the 7 forms the angular tail of the Q.
+The app header and desktop logo use the same cream and forest green artwork.
+Android has separate foreground and background layers for launcher masks and a monochrome themed-icon
 layer, following the [Android adaptive-icon guidance](https://developer.android.com/develop/ui/compose/system/icon_design_adaptive).
 The recording notification uses a transparent white mark.
 
@@ -192,7 +249,7 @@ For an S24 audit, also test a real room, screen locking for a long meeting, an
 incoming call, the microphone privacy switch and Samsung battery management.
 If One UI stops background listening, set quib27's battery use to **Unrestricted**.
 Emulator checks cannot establish physical microphone quality or Samsung's behavior.
-Uninstalling/clearing app storage deletes this local data; this preview has no
+Uninstalling/clearing app storage deletes this local data; this version has no
 cross-device sync or backup/export workflow.
 
 ## Build from source
@@ -228,10 +285,10 @@ python3 build_android.py --debug
 ```
 
 The builder runs the signing checks, agent tests, Android unit tests and release
-lint, then creates `dist/quib27-android-0.2.4-debug.apk`, its SHA-256 file and a build
+lint, then creates `dist/quib27-android-0.2.5-debug.apk`, its SHA-256 file and a build
 record. This development APK is intended for an emulator. Use the signed GitHub
 APK to update the existing phone app. A local signed build with the original
-publisher credentials omits `--debug` and produces `quib27-android-0.2.4.apk`.
+publisher credentials omits `--debug` and produces `quib27-android-0.2.5.apk`.
 The Gradle wrapper is pinned to Gradle 8.13 with its distribution checksum. Build
 products, generated agent assets, API keys and signing files are excluded from Git.
 
@@ -255,10 +312,10 @@ the configured OpenAI model endpoint. It has no browser, shell, filesystem,
 credentials, email or task-execution tools. Native code validates source IDs,
 exact quotes, update states and personal-commitment rules before saving output.
 
-See [third-party notices](android/THIRD_PARTY_NOTICES.md). This Android preview
+See [third-party notices](android/THIRD_PARTY_NOTICES.md). This Android app
 uses the repository's proprietary license.
 
-## Validation for this preview
+## Validation history
 
 Portable signing was verified on a fresh GitHub runner in
 [Android APK run 48753153441](https://github.com/arbi11/kindle_service/actions/runs/48753153441).

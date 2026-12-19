@@ -11,6 +11,7 @@ are also preserved in the APK, including jsoup's MIT license.
 
 Native dependencies include:
 
+- [Gson](https://github.com/google/gson): Apache-2.0. Used for streaming Claude export files.
 - [jsoup](https://jsoup.org/): MIT; copyright Jonathan Hedley.
 - [ML Kit Text Recognition](https://developers.google.com/ml-kit/vision/text-recognition/android):
   [ML Kit Terms of Service](https://developers.google.com/ml-kit/terms).

@@ -12,7 +12,6 @@ import android.view.*;
 import android.webkit.*;
 import android.widget.FrameLayout;
 import org.json.*;
-import java.nio.file.Files;
 import java.util.*;
 import java.util.concurrent.*;
 
@@ -24,11 +23,11 @@ public final class MainActivity extends Activity {
     private volatile String incomingError="";
     @Override public void onCreate(Bundle saved){super.onCreate(saved);app=(QuibApp)getApplication();store=app.store;
         boolean dark=(getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
-        FrameLayout root=new FrameLayout(this);root.setBackgroundColor(dark?Color.rgb(20,26,23):Color.rgb(248,248,243));
+        FrameLayout root=new FrameLayout(this);root.setBackgroundColor(dark?Color.rgb(16,25,22):Color.rgb(248,251,249));
         getWindow().setDecorFitsSystemWindows(false);
         root.setOnApplyWindowInsetsListener((v,insets)->{android.graphics.Insets b=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.ime());v.setPadding(b.left,b.top,b.right,b.bottom);
             WindowInsetsController controller=v.getWindowInsetsController();if(controller!=null)controller.setSystemBarsAppearance(dark?0:WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);return insets;});
-        web=new WebView(this);web.setBackgroundColor(dark?Color.rgb(20,26,23):Color.rgb(248,248,243));LocalContent.configure(web);web.setWebViewClient(new LocalContent(this,store,true));
+        web=new WebView(this);web.setBackgroundColor(dark?Color.rgb(16,25,22):Color.rgb(248,251,249));LocalContent.configure(web);web.setWebViewClient(new LocalContent(this,store,true));
         web.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);web.setWebChromeClient(new WebChromeClient());
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG);web.addJavascriptInterface(new Bridge(),"NativeHost");root.addView(web,new FrameLayout.LayoutParams(-1,-1));setContentView(root);
         if(saved!=null){pickerRequest=saved.getString("picker_request","");pickerKind=saved.getString("picker_kind","");pickerProject=saved.getString("picker_project","");route=saved.getString("route","");startRequest=saved.getString("start_request","");try{String v=saved.getString("start_values","");if(!v.isEmpty())startValues=new JSONObject(v);}catch(JSONException ignored){}}
@@ -71,7 +70,7 @@ public final class MainActivity extends Activity {
         store.project(values.optString("project_id"));pickerRequest=request;pickerKind=kind;pickerProject=values.optString("project_id");
         Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("pdf".equals(kind)?"application/pdf":"*/*");
         if("recording".equals(kind))intent.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"audio/*","video/*"});
-        if("conversation".equals(kind))intent.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"application/json","text/html","application/xhtml+xml","text/plain","text/markdown"});
+        if("conversation".equals(kind))intent.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"application/json","application/zip","application/x-zip-compressed","text/html","application/xhtml+xml","text/plain","text/markdown"});
         if(!"recording".equals(kind))intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
         startActivityForResult(intent,29);
     }catch(Exception e){pickerRequest="";pickerKind="";pickerProject="";reply(request,null,e);}}
@@ -84,7 +83,7 @@ public final class MainActivity extends Activity {
         if(selected.isEmpty()){reply(id,J.obj("cancelled",true),null);return;}
         if(selected.size()>20||"recording".equals(kind)&&selected.size()>1){reply(id,null,new IllegalArgumentException("recording".equals(kind)?"Choose one recording at a time.":"Choose up to 20 files at a time."));return;}
         importing=true;app.files.submit(()->{
-            JSONArray added=new JSONArray(),errors=new JSONArray();int index=0;
+            JSONArray added=new JSONArray(),errors=new JSONArray(),archives=new JSONArray();int index=0;
             try {
                 for(Uri uri:selected){
                     Documents.LocalFile file=null;boolean retained=false;String filename="Selected file";
@@ -95,8 +94,12 @@ public final class MainActivity extends Activity {
                             record=Documents.pdf(store,project,file,value->progress(id,prefix+" · "+value));retained=true;
                             added.put(J.obj("name",filename,"source_id",record));
                         }else if("conversation".equals(kind)){
-                            ChatInput.Parsed chat=ChatInput.file(Files.readAllBytes(file.file().toPath()),file.title(),file.mimeType());
-                            record=store.addSource(project,"chat",chat.title(),"",file.file().getAbsolutePath(),chat.units(),J.obj("messages",chat.messages(),"format",chat.format(),"passages",chat.units().length(),"import_method","conversation_file"));retained=true;
+                            JSONArray choices=ClaudeArchive.choices(file.file(),file.title(),file.mimeType());
+                            if(choices!=null&&choices.length()>1){
+                                archives.put(app.shares.queueArchive(project,file,choices));
+                                retained=true;continue;
+                            }
+                            record=Documents.saveChat(store,project,file,choices==null?-1:0,"conversation_file");retained=true;
                             added.put(J.obj("name",filename,"source_id",record));
                         }else {
                             record=store.newSession(project,file.title(),"import");store.update("sessions",J.obj("original_file",file.file().getAbsolutePath()),"id=?",record);retained=true;
@@ -105,7 +108,7 @@ public final class MainActivity extends Activity {
                     }catch(Exception e){errors.put(J.obj("name",filename,"message",app.keys.redact(e)));}
                     finally{if(file!=null&&!retained)file.file().delete();}
                 }
-                JSONObject response=J.obj("added",added,"errors",errors,"selected",selected.size());
+                JSONObject response=J.obj("added",added,"errors",errors,"selected",selected.size(),"archives",archives);
                 if(added.length()==1&&selected.size()==1){JSONObject item=added.optJSONObject(0);for(String key:List.of("source_id","meeting_id"))if(item.has(key))J.put(response,key,item.opt(key));}
                 reply(id,response,null);
             }catch(Exception e){reply(id,null,e);}finally{runOnUiThread(()->importing=false);}
@@ -134,7 +137,7 @@ public final class MainActivity extends Activity {
                         switch(op){
                             case "home" -> {JSONObject h=store.home();J.put(h,"shared",app.shares.pending());if(!incomingError.isEmpty()){J.put(h,"share_error",incomingError);incomingError="";}result=h;}
                             case "shared_item" -> result=app.shares.view(values.optString("id"));
-                            case "shared_import" -> result=app.shares.start(values.optString("id"),values.optString("project_id"));
+                            case "shared_import" -> result=app.shares.start(values.optString("id"),values.optString("project_id"),values.optJSONObject("choices"));
                             case "shared_discard" -> {app.shares.discard(values.optString("id"));result=J.obj();}
                             case "usage" -> result=store.usage();
                             case "project" -> result=store.projectView(values.optString("id"));

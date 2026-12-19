@@ -17,6 +17,7 @@ import java.io.*;
 import java.net.*;
 import javax.net.ssl.HttpsURLConnection;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -62,6 +63,17 @@ final class Documents {
     }
     static String shareUrl(String value) throws Exception {
         return ChatShares.sourceUrl(value);
+    }
+    static String saveChat(Store store,String project,LocalFile file,int index,String method)throws Exception {
+        ChatInput.Parsed chat=index>=0?ClaudeArchive.read(file.file(),index):
+            ChatInput.file(Files.readAllBytes(file.file().toPath()),file.title(),file.mimeType());
+        boolean claude=chat.format().startsWith("claude-");
+        String path=claude?"":file.file().getAbsolutePath();
+        String source=store.addSource(project,"chat",chat.title(),"",path,chat.units(),
+            J.obj("messages",chat.messages(),"format",chat.format(),"passages",chat.units().length(),"import_method",method));
+        // An export may also hold unrelated chats, account details and files.
+        if(claude)file.file().delete();
+        return source;
     }
     static String importLink(Store store,String project,String value,Progress progress)throws Exception {
         ChatShares.Result result=ChatShares.fetch(value,progress::message);ChatInput.Parsed chat=result.chat();
