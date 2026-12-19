@@ -32,12 +32,22 @@ history, private recordings, API keys or installed app databases.
   publisher certificate via the Android APK workflow on main. Do not create
   another app or send a separately installed build unless explicitly requested.
 
-- **Android v0.2.5 (version code 7)** adds Claude public snapshots, saved
-  conversations, ZIP/JSON export selection and Android sharing. See
+- **The Quib for Android v0.2.7 (version code 9)** uses one timeline with
+  permanent **All**, **Transcript** and **Assistant** tabs. All opens first.
+  Keep replies free of bylines, put source counts inline and keep quick
+  prompts behind the lightning button. **Discuss** links a suggestion to
+  a draft. **⋯ → Earlier suggestions** holds older and resolved items.
+  Verify the [packaged meeting screens](ANDROID.md#check-the-packaged-meeting-screens)
+  on the APK intended for delivery.
+
+- **v0.2.6 (version code 8)** changed the Android display name to **The Quib**
+  and kept the v0.2.5 meeting interface.
+
+- **v0.2.5 (version code 7)** added compact project rows, Claude public snapshots,
+  saved conversations, ZIP/JSON export selection and Android sharing. See
   `ClaudeChat.java`, `ClaudeArchive.java` and `ClaudeImportTest.java` alongside
   the existing ChatGPT reader. The Java importer matched the visible messages
   in a live snapshot. Public Claude retrieval remains best effort.
-  Compact project rows and split and combined meeting views are included.
   **Angular** is the chosen logo. The horizontal crossbar through the 7
   extends into a straight, flat-ended Q tail. Curved, Goofy and Halloween
   are future options kept separately from the app in the Quib27 brand archive.
@@ -50,10 +60,8 @@ history, private recordings, API keys or installed app databases.
   after a long press on a saved meeting row. A normal tap opens the meeting.
   Keep the confirmation step so a long press alone never deletes anything.
 
-- **Previous Android milestone:** v0.2.4, version code 6, milestone
-  `android-v0.2.4`. The approved refined Q/27 identity uses balanced numerals, a
-  curved tail, cream and forest green. The launcher has adaptive and themed
-  layers and recording notifications have a transparent mark.
+- **Android v0.2.4 (version code 6)** used a curved Q tail. See
+  `android-v0.2.4` for that milestone.
 - **Full ChatGPT conversation import:** v0.2.3 added Android Share-sheet support,
   a project picker and a durable import inbox. It tries anonymous conversation
   JSON, the other share JSON interface, then saved HTML. A live owner-supplied
@@ -61,9 +69,8 @@ history, private recordings, API keys or installed app databases.
   independent reference exactly. Attachment bytes are separate from chat text.
   These ChatGPT interfaces are internal and can change.
 - **Meeting workflow:** phone microphone listening, saved recordings, project
-  briefs, PDF/text/chat context, a collapsible transcript strip, a separate
-  Assistant workspace, citations and local API-usage estimates. Multiple PDFs
-  and text/chat files can be selected together. See [ANDROID.md](ANDROID.md).
+  briefs, PDF/text/chat context, citations and local API-usage estimates.
+  Multiple PDFs and text/chat files can be selected together. See [ANDROID.md](ANDROID.md).
 - **Pi scope:** the Android agent gets only `propose_meeting_updates` or
   `answer_meeting_question` for its current operation. Native code owns credentials,
   network access, recording and storage. Keep this limited tool surface.
@@ -92,7 +99,7 @@ permissions. The key and its password are excluded from source and build artifac
 
 After the run succeeds, download its **quib27-android** artifact. It contains the
 APK, SHA-256 checksum and a build record identifying the source commit and signing
-certificate. Existing public downloads remain in the GitHub Releases section.
+certificate. The workflow does not publish a GitHub Release.
 
 The first [verified hosted build](https://github.com/arbi11/kindle_service/actions/runs/48753153441)
 ran from a fresh GitHub runner on 11 December 2026. It passed the signing, agent,
@@ -171,12 +178,11 @@ wrapper downloads its pinned distribution on first
 use. These commands build the emulator development APK. Use the signed GitHub
 build for updating the app on the S24. A debug APK has a different signing identity.
 
-The local debug output is `dist/quib27-android-0.2.5-debug.apk`. A signed build,
+The local debug output is `dist/quib27-android-0.2.7-debug.apk`. A signed build,
 using GitHub or optional local signing credentials without `--debug`, produces
-`quib27-android-0.2.5.apk` with `.apk.sha256` and `.build.json` files.
-Release APKs belong in GitHub Release assets rather than the source tree. See the
-[`android-v0.2.4` milestone](https://github.com/arbi11/kindle_service/releases/tag/android-v0.2.4).
-Install the release over the current phone app; do not uninstall it to upgrade.
+`dist/quib27-android-0.2.7.apk` with `.apk.sha256` and `.build.json` files.
+Keep installers out of the source tree. Install the signed update over the
+current phone app without uninstalling.
 
 Do not copy the old laptop's `agent/runtime`, `node_modules`, Python virtual
 environments or SDK as a substitute for setting up a different OS/architecture.
@@ -204,6 +210,7 @@ installed or started to develop the Android app or reader.
 | Android release/version and dependencies | `android/app/build.gradle`, `build_android.py` |
 | Android native app, persistence and import | `android/app/src/main/java/com/arbi11/quib27/` |
 | Android meeting UI | `android/app/src/main/assets/app.js`, `app.css`, `index.html` |
+| Packaged Android meeting UI checks | `tests/android_meeting_ui.py` |
 | Android launcher/notification artwork | `android/app/src/main/res/` |
 | Shared brand artwork | `android/app/src/main/assets/icon.svg`, `desktop/ui/icon.svg` |
 | Android Pi runtime and tests | `agent/android.mjs`, `agent/android.test.mjs` |

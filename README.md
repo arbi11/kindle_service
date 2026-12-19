@@ -22,11 +22,12 @@ Add your own API key when you want summaries of articles or YouTube videos.
 
 ## Android meeting assistant
 
-**Quib27 for Android** provides microphone listening for in-person
+**The Quib for Android** provides microphone listening for in-person
 meetings, saved-recording imports and a personal live assistant on the phone.
 Use your own OpenAI API key and add project briefs, PDFs, ChatGPT or Claude
-conversations. Version 0.2.5 adds compact project rows and a choice of a split
-transcript or combined timeline. It runs on the phone without a laptop.
+conversations. Version 0.2.7 opens meetings on a single timeline with three
+persistent tabs. **All** combines speech, questions and suggestions in time
+order. **Transcript** and **Assistant** filter the same conversation.
 
 See [Android installation, setup and build instructions](ANDROID.md).
 Android builds are separate from the desktop release below. Signed APKs can also
@@ -129,8 +130,8 @@ processing.
 
 Schedules run on your computer. It must be awake, connected and running Quib27;
 missed scheduled slots can catch up when it resumes. Launch at login is currently
-Linux-only. The desktop library has no automatic cross-device sync; the separate
-Android preview is a standalone meeting assistant.
+Linux-only. The desktop library has no automatic cross-device sync. The Quib
+is a standalone Android meeting assistant.
 
 ## Project status and feedback
 

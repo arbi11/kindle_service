@@ -1,0 +1,309 @@
+"""Exercise the actual WebView UI from an APK with a synthetic native bridge.
+
+Requires Python Playwright and Chromium. No Android device or network needed.
+python tests/android_meeting_ui.py --apk path/to/app.apk [--screens path/to/folder]
+"""
+import argparse
+from pathlib import Path
+import shutil
+from zipfile import ZipFile
+
+from playwright.sync_api import expect, sync_playwright
+
+
+BASE = 'https://appassets.androidplatform.net/assets/'
+MIME = {'html': 'text/html', 'js': 'application/javascript', 'css': 'text/css', 'svg': 'image/svg+xml'}
+VIEWS = ['all', 'transcript', 'assistant']
+SIZES = [(390, 690, 'dark'), (320, 650, 'light'), (740, 360, 'dark')]
+
+# NativeHost only supplies data and records operations. All rendering, interaction,
+# state management and routing come from the app in the supplied APK.
+BRIDGE = r"""
+(() => {
+  const now = Date.now(), started = now - 522000, pid = '1'.repeat(32);
+  const project = {id:pid, title:'Portfolio review', brief:'Hidden brief for regression test'};
+  const meetings = ['Pricing exceptions','Weekly review','Data handoff'].map((title,i) => ({
+    id:String(i+2).repeat(32), title, project_id:pid, status:'done', capture_active:0,
+    created_at:started-(i+1)*86400000, duration:522
+  }));
+  const phrases = [
+    'We’re waiting for the last two balances.',
+    'If the file lands by noon, we can still make Friday’s upload.',
+    'Can someone confirm who signs off if those numbers change?'
+  ];
+  const segments = phrases.map((text,i) => ({
+    text, id:'seg_'+i, ordinal:i+1, locator:'Recording', start:480+15*i,
+    end:Math.min(522,495+15*i), captured_at:started+[495000,510000,520000][i], transcribed:1
+  }));
+  const cite = i => ({id:segments[i].id, quote:segments[i].text});
+  const questions = [{
+    id:'7'.repeat(32), created_at:started+511000, elapsed:510, status:'done',
+    question:'What’s blocking Friday’s upload?',
+    answer:'Two balances are still missing. The team needs the file by noon to verify them before Friday.',
+    citations:[cite(0),cite(1)]
+  }];
+  const cards = [
+    {id:'9'.repeat(32), kind:'ask', status:'open', updated_at:started+521000,
+     title:'Who signs off if the balances change after noon?', text:'Confirm the reviewer before the upload.',
+     citations:[cite(2)]},
+    {id:'a'.repeat(32), kind:'ask', status:'resolved', updated_at:started+490000,
+     title:'When is the file due?', text:'By noon.', citations:[cite(1)]}
+  ];
+  window.requests = [];
+  window.addSilence = () => {
+    for (let i=0;i<4;i++) segments.push({
+      id:'silence_'+i, ordinal:i+4, text:'', transcribed:i===3 ? 0 : 1,
+      start:522+i*15, end:537+i*15, captured_at:started+(537+i*15)*1000
+    });
+    meetings[0].duration = 582;
+  };
+  function respond(x) {
+    switch (x.op) {
+      case 'home': return {key_present:true, shared:[], active:[], projects:[
+        {...project, meetings:meetings.length, last_call:meetings[0].created_at},
+        {id:'b'.repeat(32), title:'Operations', meetings:0, last_call:0},
+        {id:'c'.repeat(32), title:'Quarterly planning and cross-team resource allocation',
+         meetings:12, last_call:now-259200000}
+      ]};
+      case 'project': return {project, sessions:meetings, contexts:[
+        {kind:'chat', title:'Planning', detail:'{"format":"claude-json","messages":10}'}
+      ]};
+      case 'start':
+        meetings.unshift({id:'0'.repeat(32), title:x.title, project_id:pid,
+          created_at:started, duration:522, status:'listening', capture_active:1});
+        return {meeting_id:meetings[0].id};
+      case 'meeting': {
+        const shown = cards.filter(c => c.status !== 'dismissed');
+        const waiting = segments.filter(s => !s.transcribed).length;
+        return {meeting:meetings.find(m=>m.id===x.id), questions, cards:shown,
+          card_total:shown.length, segments:[...segments].reverse(),
+          transcribed_through:waiting ? 567 : meetings[0].duration,
+          transcription_pending:waiting, pending:waiting};
+      }
+      case 'source': return {...segments.find(s=>s.id===x.id), meeting_id:meetings[0].id,
+                             role:'meeting', source_title:'Tape review'};
+      case 'ask':
+        questions.push({...questions[0], id:'d'.repeat(32), question:x.question, created_at:Date.now(),
+          answer:'Ask the reviewer to confirm before noon.', citations:[cite(2)],
+          discussion_title:cards.find(c=>c.id===x.discussion_id)?.title});
+        return {question_id:questions.at(-1).id};
+      case 'card_action':
+        if (!['dismiss','undo'].includes(x.action)) throw Error(x.action);
+        cards.find(c=>c.id===x.id).status = x.action==='dismiss' ? 'dismissed' : 'open';
+        return {};
+      case 'stop':
+        Object.assign(meetings[0], {capture_active:0, status:'done'});
+        segments.forEach(s=>{s.transcribed=1});
+        return {};
+      default: throw Error('Unexpected bridge operation '+x.op);
+    }
+  }
+  window.NativeHost = {route(){}, request(id, payload) {
+    const x = JSON.parse(payload);
+    window.requests.push(x);
+    const value = structuredClone(respond(x));
+    queueMicrotask(()=>window.nativeReply(id, {ok:true, value}));
+  }};
+})();
+"""
+
+
+def serve(route, apk):
+    url = route.request.url.split('#')[0].split('?')[0]
+    key = 'assets/' + url.removeprefix(BASE)
+    if not url.startswith(BASE) or key not in apk.namelist():
+        route.abort()
+        return
+    route.fulfill(body=apk.read(key), content_type=MIME.get(key.rsplit('.', 1)[-1], 'application/octet-stream'))
+
+
+def exercise(page, screens, width):
+    errors = []
+    page.on('pageerror', lambda error: errors.append(str(error)))
+    page.add_init_script(BRIDGE)
+    page.goto(BASE + 'index.html')
+    feed = page.locator('#assistant-feed')
+    tools = page.locator('#view-tools')
+    question = page.locator('#question')
+
+    def check(stage):
+        assert not errors, errors
+        expect(page.locator('[data-delete], #delete-dialog')).to_have_count(0)
+        overflow = page.evaluate("""() => [...document.querySelectorAll(
+            'html,body,#app,header,main,#view-tools,#assistant-feed,.note-bar,.title-line,'+
+            '.hint,.chat,.transcript,.project,#composer,#ask-form,dialog[open]')]
+            .filter(e=>e.clientWidth && e.scrollWidth>e.clientWidth+1).map(e=>e.id||e.className||e.tagName)""")
+        assert not overflow, (stage, width, overflow)
+        if screens:
+            page.screenshot(path=str(screens / f'{width}-{stage}.png'))
+
+    def view(name, stage):
+        expect(tools.locator('button')).to_have_count(3)
+        assert tools.locator('[data-layout]').evaluate_all('els=>els.map(e=>e.dataset.layout)') == VIEWS
+        for tab in VIEWS:
+            button = tools.locator(f'[data-layout="{tab}"]')
+            expect(button).to_be_visible()
+            expect(button).to_have_attribute('aria-pressed', str(name == tab).lower())
+        expect(page.locator('[data-toggle-transcript], [data-layout=split], .reply-bar, .chat img')).to_have_count(0)
+        expect(page.locator('[data-ask]:visible')).to_have_count(0)
+        assert page.locator('#ask-form').evaluate('e=>e.offsetHeight<=50'), 'Keep empty composer to one row'
+        text = feed.inner_text().lower()
+        for removed in ('quib27', 'the quib', 'ai suggestion', 'supporting passages',
+                        'earlier notes', 'when is the file due?'):
+            assert removed not in text, (stage, removed)
+        if name == 'transcript':
+            expect(feed.locator('.hint,.chat')).to_have_count(0)
+        else:
+            expect(feed.locator('.hint .note-bar [data-action=dismiss]')).to_be_visible()
+            expect(feed.locator('.hint .note-bar [data-refs]')).to_be_visible()
+            expect(feed.locator('.hint .title-line [data-discuss]')).to_be_visible()
+            assert feed.locator('.hint .note-bar').evaluate('e=>e.offsetHeight<=46'), 'Suggestion actions wrapped'
+            expect(feed.locator('.chat.answer [data-refs]').first).to_be_visible()
+        if name == 'assistant':
+            expect(feed.locator('.transcript')).to_have_count(0)
+        else:
+            expect(feed).to_contain_text('the last two balances')
+        check(stage)
+
+    def close_dialogs():
+        for _ in range(3):
+            if not page.locator('dialog[open]').count():
+                return
+            page.evaluate('window.goBack()')
+        expect(page.locator('dialog[open]')).to_have_count(0)
+
+    projects = page.locator('.project')
+    expect(projects).to_have_count(3)
+    expect(page.locator('.columns')).to_contain_text('Last call')
+    expect(page.locator('main')).not_to_contain_text('Hidden brief')
+    assert projects.evaluate_all("""rows=>rows.every(row=>{
+      const cells = [...row.children];
+      return cells.length===3 && cells.every(c=>c.innerText.trim() &&
+        c.clientHeight <= parseFloat(getComputedStyle(c).lineHeight)+1);
+    })"""), 'Expected a single line for each name, call count and date'
+    expect(projects.first.locator('span').first).to_have_text('3')
+    check('projects')
+    projects.first.click()
+    expect(page.locator('.history-row')).to_have_count(3)
+    expect(page.locator('#back svg')).to_be_visible()
+    check('project')
+    page.click('#context-details summary')
+    expect(page.locator('.source-row')).to_contain_text('Claude')
+    expect(page.locator('#chat-link')).to_be_visible()
+    page.click('#back')
+    projects.first.click()
+    page.click('[data-new-meeting]')
+    page.fill('#meeting-title', 'Tape review')
+    page.click('#listen-form [type=submit]')
+    expect(page.locator('[data-stop]')).to_be_visible()
+    view('all', 'all')
+    order = feed.locator('.transcript,.chat,.hint').evaluate_all("""els=>els.map(e=>
+        ['transcript','chat.user','chat.answer','hint'].find(k=>e.matches('.'+k)))""")
+    assert order == ['transcript','transcript','chat.user','chat.answer','transcript','hint'], order
+
+    for tab in VIEWS[1:]:
+        tools.locator(f'[data-layout={tab}]').click()
+        view(tab, tab)
+    page.click('#meeting-menu')
+    page.click('[data-history]')
+    expect(page.locator('dialog[open]').last).to_contain_text('When is the file due?')
+    check('history')
+    close_dialogs()
+    feed.locator('.chat.answer [data-refs]').click()
+    choices = page.locator('dialog[open] [data-source]')
+    expect(choices).to_have_count(2)
+    check('passages')
+    choices.first.click()
+    expect(page.locator('#source-dialog')).to_contain_text('the last two balances')
+    close_dialogs()
+
+    page.click('#prompts')
+    prompts = page.locator('dialog[open] [data-ask]')
+    expect(prompts).to_have_count(3)
+    check('prompts')
+    prompts.first.click()
+    expect(question).to_have_value('What should I ask next?')
+    question.fill('Which reviewer should we contact? ' * 10)
+    assert question.evaluate('e=>40<e.offsetHeight && e.offsetHeight<=100')
+    question.fill('')
+    assert question.evaluate('e=>e.offsetHeight===40')
+    draft = 'Who should we check with?'
+    question.fill(draft)
+    for tab in VIEWS:
+        tools.locator(f'[data-layout={tab}]').click()
+        expect(question).to_have_value(draft)
+    feed.locator('[data-discuss]').click()
+    expect(page.locator('#topic')).to_contain_text('Who signs off')
+    expect(question).to_have_value(draft)
+    page.click('[data-clear-topic]')
+    expect(page.locator('#topic')).to_be_hidden()
+    expect(question).to_have_value(draft)
+    feed.locator('[data-discuss]').click()
+    assert not page.evaluate("requests.some(x=>x.op==='ask')"), 'Draft sent without a user submit'
+    check('discuss')
+    page.click('#ask-form [type=submit]')
+    expect(feed).to_contain_text(draft)
+    sent = page.evaluate("requests.filter(x=>x.op==='ask')")
+    assert len(sent) == 1 and sent[0]['question'] == draft and sent[0]['discussion_id'] == '9'*32, sent
+    expect(question).to_have_value('')
+    expect(feed.locator('.chat.user .linked')).to_contain_text('Who signs off')
+    feed.locator('[data-action=dismiss]').click()
+    expect(feed.locator('.hint')).to_have_count(0)
+    page.click('#undo')
+    expect(feed.locator('.hint')).to_have_count(1)
+
+    tools.locator('[data-layout=all]').click()
+    page.evaluate('window.addSilence()')
+    page.evaluate('poll()')
+    expect(feed.locator('.transcript.pending')).to_have_count(1)
+    expect(feed.locator('.transcript.silent')).to_have_count(0)
+    tools.locator('[data-layout=transcript]').click()
+    expect(feed.locator('.transcript.silent')).to_have_count(1)
+    expect(feed.locator('.transcript.silent time')).to_have_text('08:42–09:27')
+    expect(feed.locator('.transcript.pending')).to_have_count(1)
+    check('pending')
+    tools.locator('[data-layout=all]').click()
+    page.click('[data-stop]')
+    expect(page.locator('[data-stop]')).to_have_count(0)
+    page.click('#back')
+    history = page.locator('.history-row')
+    expect(history).to_have_count(4)
+    history.first.click()
+    expect(feed).to_contain_text(draft)
+    expect(page.locator('[data-stop]')).to_have_count(0)
+    expect(feed.locator('.transcript.silent,.transcript.pending')).to_have_count(0)
+    view('all', 'saved')
+    page.click('#back')
+    expect(history).to_have_count(4)
+    assert not page.evaluate("requests.some(x=>x.op==='meeting_delete')")
+    assert not errors, errors
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--apk', required=True, type=Path)
+    parser.add_argument('--screens', type=Path)
+    parser.add_argument('--chromium', default=shutil.which('chromium'))
+    args = parser.parse_args()
+    if args.screens:
+        args.screens.mkdir(parents=True, exist_ok=True)
+    with ZipFile(args.apk) as apk, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=args.chromium, headless=True)
+        try:
+            for width, height, scheme in SIZES:
+                page = browser.new_page(viewport={'width':width, 'height':height},
+                                        color_scheme=scheme, is_mobile=True, has_touch=True,
+                                        device_scale_factor=2, service_workers='block', offline=True)
+                try:
+                    page.route('**/*', lambda route: serve(route, apk))
+                    page.set_default_timeout(4000)
+                    exercise(page, args.screens, width)
+                    print(f'{width} x {height} {scheme} OK', flush=True)
+                finally:
+                    page.close()
+        finally:
+            browser.close()
+
+
+if __name__ == '__main__':
+    main()

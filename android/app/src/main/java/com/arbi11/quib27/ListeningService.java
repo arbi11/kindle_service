@@ -118,7 +118,7 @@ public final class ListeningService extends Service {
     private void drain()throws Exception {
         while(!paused&&!destroyed) {
             boolean waitingForAudio=false;
-            List<JSONObject> questions=store.rows("SELECT * FROM questions WHERE status='queued' ORDER BY created_at LIMIT 1");
+            List<JSONObject> questions=store.queuedQuestions();
             if(!questions.isEmpty()){
                 JSONObject q=questions.get(0);long required=q.optLong("audio_until");String qmid=q.optString("meeting_id");
                 long heard=store.one("SELECT coalesce(max(captured_at),0) AS n FROM evidence WHERE meeting_id=? AND transcribed=1",qmid).optLong("n");
@@ -156,7 +156,7 @@ public final class ListeningService extends Service {
     }
     private AgentRuntime engine(){if(agent==null)agent=new AgentRuntime(this,store,api);return agent;}
     private void review(String id,JSONObject segment)throws Exception {
-        JSONObject context=store.context(id,segment,"");String model=store.model();
+        JSONObject context=store.context(id,segment,null);String model=store.model();
         note("Listening · checking what matters to you");
         for(int attempt=0;attempt<2;attempt++){
             JSONObject result=J.obj();
@@ -169,10 +169,9 @@ public final class ListeningService extends Service {
         if(question.optLong("audio_until")>0)anchors=store.rows("SELECT * FROM evidence WHERE meeting_id=? AND transcribed=1 AND captured_at>=? ORDER BY ordinal LIMIT 1",id,String.valueOf(question.optLong("audio_until")));
         else anchors=store.rows("SELECT * FROM evidence WHERE meeting_id=? AND transcribed=1 AND end<=? ORDER BY ordinal DESC LIMIT 1",id,String.valueOf(question.optDouble("elapsed")+.001));
         if(anchors.isEmpty()&&question.optLong("audio_until")>0)anchors=store.rows("SELECT * FROM evidence WHERE meeting_id=? AND transcribed=1 ORDER BY ordinal DESC LIMIT 1",id);
-        JSONObject anchor=anchors.isEmpty()?J.obj("id","","ordinal",0,"end",0):anchors.get(0),context=store.context(id,anchor,question.optString("question"));
+        JSONObject anchor=anchors.isEmpty()?J.obj("id","","ordinal",0,"end",0):anchors.get(0),context=store.context(id,anchor,question);
         JSONArray cards=new JSONArray();for(JSONObject c:J.list(context.optJSONArray("cards"))){List<JSONObject> saved=store.rows("SELECT updated_at FROM cards WHERE id=?",c.optString("id"));if(!saved.isEmpty()&&saved.get(0).optLong("updated_at")<=question.optLong("created_at"))cards.put(c);}
-        List<JSONObject> history=store.rows("SELECT question,answer FROM questions WHERE meeting_id=? AND status='done' AND created_at<? ORDER BY created_at DESC LIMIT 6",id,String.valueOf(question.optLong("created_at")));Collections.reverse(history);
-        J.put(context,"cards",cards);J.put(context,"archived_subject_keys",new JSONArray());J.put(context,"chat_history",J.array(history));
+        J.put(context,"cards",cards);J.put(context,"archived_subject_keys",new JSONArray());
         store.update("questions",J.obj("status","thinking","error","","elapsed",context.optDouble("elapsed_seconds")),"id=?",qid);note("Thinking about your question");
         for(int attempt=0;attempt<2;attempt++){
             JSONObject result=J.obj();

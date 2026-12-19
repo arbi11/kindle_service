@@ -1,58 +1,72 @@
-# quib27 for Android
+# The Quib for Android
 
 A standalone personal meeting assistant for in-person meetings and saved recordings.
-It runs on the phone and uses your OpenAI API account directly. A laptop and a
-Quib27 server are not required.
+It runs on the phone and uses your OpenAI API account directly.
 
-## Update Quib27 on your Samsung S24
+## Update The Quib on your Samsung S24
 
-1. Keep your current Quib27 installed. Finish any active meeting and open
-   `quib27-android-0.2.5.apk` from My Files.
-2. Choose **Update**. This build uses the original package ID
+1. Finish any active meeting. Keep the existing app installed and open
+   the signed v0.2.7 APK from My Files. The Android name changed from
+   **quib27** to **The Quib** in v0.2.6.
+2. Choose **Update**. The signed build uses the original package ID
    `com.arbi11.quib27` and publisher certificate. If Android offers a new
-   installation when you already have Quib27 installed, cancel and verify
-   the APK. Do not uninstall the app or clear storage to resolve a conflict.
+   installation when the app is already installed, cancel and verify the APK.
+   Do not uninstall the app or clear storage to resolve a conflict.
 3. Your projects, recordings and settings should carry over. For a first
-   installation, open **quib27 → Settings**, paste your OpenAI **API** key, save and tap
-   **Test connection**. ChatGPT subscriptions and API billing are separate. The
-   default assistant model is `gpt-6.2-sol`; transcription uses `gpt-transcribe`.
+   installation, open **The Quib → Settings**, paste your OpenAI **API** key,
+   save and tap **Test connection**. ChatGPT subscriptions and API billing are
+   separate. The default assistant model is `gpt-6.2-sol`. Transcription uses
+   `gpt-transcribe`.
 
 Requires Android 14 or later, internet access for transcription/assistance and
-sufficient local storage for recordings. The supplied APK is signed for direct
-installation; it is not a Google Play release. Keep the same signing key for
-future updates, which Android can install over this version without clearing data.
+sufficient local storage for recordings. Use the same signing key for future
+updates so Android can install them without clearing data.
 
-## Compact meeting screens in v0.2.5
+## Meeting screens in v0.2.7
 
 Projects show a single row with the name, call count and last meeting date.
 Open a project and tap **Brief** for the full description. **Start listening**
 opens the optional title prompt. **Import** selects an existing recording.
 
-The live screen starts with separate scrolling areas for the transcript and
-assistant. Tap the list icon beside **Transcript** for a single timeline with
-**All**, **Transcript** and **Assistant** filters. The split icon returns to
-the two panes. The expand and collapse buttons adjust the transcript. Switching
-views keeps your question draft. On wide landscape screens, the two panes
-sit side by side.
+Live and saved meetings use three permanent tabs. Switching tabs keeps your draft.
+
+| Tab | Contents |
+| --- | --- |
+| **All** (default) | Speech, questions, replies and suggestions in time order. Silent clips are skipped. |
+| **Transcript** | Timestamped speech. Consecutive clips without speech share one time range. |
+| **Assistant** | Your questions, replies and suggestions. Answers follow your question directly. |
+
+Tap the source count beside a suggestion or at the end of a reply to see
+supporting quotes. Open a passage to inspect the project text or play a
+recording clip.
+
+Each suggestion puts its category, available sources and **Dismiss** on one
+line. Tap **Discuss** to attach it to your draft. You can remove it before
+sending. Tap the lightning button to insert **Ask next**, **Explain** or
+**Impact**. Review the draft and tap the send arrow when ready.
+
+The feed shows up to five recently updated open suggestions. Find older
+suggestions and resolved questions under **⋯ → Earlier suggestions**.
+Dismissed items stay out of both lists.
 
 Tap anywhere on a meeting row to open it. This version does not offer
 meeting deletion.
 
-## Claude conversations in v0.2.5
+## Claude conversations (introduced in v0.2.5)
 
 Use **Project context** in the project that should receive the chat. Importing
 does not require a model key. The assistant can later use selected passages in
 OpenAI requests under the same rules as your other project context.
 
 - **Export** — In Claude on the web or desktop, [export your data](https://support.claude.com/en/articles/9450526-export-your-claude-data).
-  In Quib27 choose **Text / chat files** and select the ZIP or its
+  In The Quib choose **Text / chat files** and select the ZIP or its
   `conversations.json`. For multiple chats, choose one by title, date and
   position. Larger lists have a search field. Repeat for another chat.
   The picker reads the index locally. A pending import keeps its temporary
   copy in private storage until you finish or remove it under **Shared imports**.
   Only the chosen conversation becomes a project source. The original export
   in your Downloads folder is unchanged.
-- **Public link** — Share a `https://claude.ai/share/…` link to Quib27 or
+- **Public link** — Share a `https://claude.ai/share/…` link to The Quib or
   paste it in **ChatGPT or Claude share link**. Check the destination project
   and the resulting message count. Public links contact Claude without your
   account credentials. The snapshot endpoint and saved-page markup are
@@ -77,28 +91,25 @@ paths. An export can list up to 10,000 conversations. Each selected chat must
 have both user and assistant text, up to 1,000,000 characters and 1,000
 passages. The existing limit of 20 context sources per project applies.
 
-## Quib27 icon
+## Q27 icon
 
-In v0.2.5 the horizontal crossbar through the 7 forms the angular tail of the Q.
+Since v0.2.5 the horizontal crossbar through the 7 forms the angular tail of the Q.
 The app header and desktop logo use the same cream and forest green artwork.
 Android has separate foreground and background layers for launcher masks and a monochrome themed-icon
 layer, following the [Android adaptive-icon guidance](https://developer.android.com/develop/ui/compose/system/icon_design_adaptive).
 The recording notification uses a transparent white mark.
 
-Install over the existing app to keep its data and API key. This visual update
-does not change recording, conversation importing or the database.
+For moving development to another computer, read [HANDOFF.md](HANDOFF.md).
+GitHub Actions can sign updates with the existing private publisher key
+without transferring signing files to the new computer.
 
-For moving development to another computer, read [HANDOFF.md](HANDOFF.md). Signed
-updates can be built in GitHub Actions using the existing private publisher key;
-there is no signing-folder transfer to perform for that workflow.
-
-## v0.2.3 — Share directly from ChatGPT
+## Share directly from ChatGPT (introduced in v0.2.3)
 
 1. In ChatGPT, open the conversation and choose **Share**.
-2. Select **quib27** in Android’s Share sheet.
+2. Select **The Quib** in Android’s Share sheet.
 3. Tap the destination project, or create a project there.
 
-Quib27 downloads the shared conversation, saves its user/assistant text as project
+The app downloads the shared conversation, saves its user/assistant text as project
 context and shows the imported message count. An OpenAI API key is not needed for
 importing. The existing link field uses the same conversation reader.
 
@@ -108,14 +119,13 @@ while conversation JSON remains available. These are internal ChatGPT interfaces
 and can change. A private `/c/…` address is not a share link; use ChatGPT’s Share
 command. The selected sharing snapshot determines which messages are available.
 Referenced attachment bytes are separate from the conversation text; PDFs, text
-files and recordings can also be shared directly into Quib27.
+files and recordings can also be shared directly into The Quib.
 
 Shared imports appear under **Shared imports** until finished. Downloads continue
 when navigating within the app, survive activity/theme changes, and can be retried
 from the saved inbox after a process interruption. Re-sharing identical content
-keeps one context source. Incoming data is copied/stored on the phone; Quib27 does
-not upload it to a hosted Quib27 service. Importing a recording saves it for the
-existing **Analyse recording** action.
+keeps one context source. The app stores incoming data on the phone.
+Open an imported recording and tap **Analyse** to start processing it.
 
 The update includes the text-file, batch-import and interface fixes below. Install
 it over the existing app to keep projects, recordings, context and the saved key.
@@ -157,23 +167,21 @@ key. This update does not change the database format.
 1. Create a project. In its brief, explain your role, what the project is about,
    the names/terms to recognize, and what matters to you in meetings.
 2. Expand **Project context** to attach PDF slides/documents, import a public
-   ChatGPT shared-conversation link, or import/paste conversation text. Context is
+   ChatGPT or Claude share link, or import/paste conversation text. Context is
    kept inside that project. Earlier recordings in the same project can also be
    selected as background evidence by the assistant.
-3. Enter a meeting title and tap **Start listening**. Allow microphone access
-   while using the app and allow notifications. Place the phone where the room's
-   speech is audible. Start this from the open app; recording has a visible
+3. Tap **Start listening**, optionally enter a title and confirm. Allow
+   microphone access while using the app and allow notifications.
+   Place the phone where the room's
+   speech is audible. Start this from the open app. Recording has a visible
    Android notification and microphone indicator.
-4. The shaded **Transcript** strip shows the speech being transcribed and its
-   progress. It scrolls separately and can be collapsed. The larger **Assistant**
-   area below holds suggestions, questions and replies, with the question box at
-   its bottom. Use **Ask next**, **Explain** or **Impact**, or type your own question.
-   Replies show the transcript timestamp they used.
-5. Tap a supporting passage to inspect its source or play the recording clip.
-   Confirm a proposed personal commitment only if it is yours. Dismiss unhelpful
-   notes. Tap **Stop** to end microphone listening; saved audio finishes processing.
+4. Follow **All** or switch to **Transcript** or **Assistant**. Type your
+   question at the bottom or tap **Discuss** beside a suggestion.
+5. Review the supporting passages. Confirm a proposed personal commitment
+   only if it is yours. Tap **Stop** to end microphone listening. Saved audio
+   finishes processing.
 
-The assistant is silent and selective: an empty suggestion feed is valid. It does
+The assistant may stay silent if it has no relevant suggestions. It does
 not speak over the meeting, identify speakers from their voices, send messages or
 execute tasks. This version does not capture phone calls or other apps' audio.
 
@@ -210,12 +218,12 @@ Do not uninstall the previous app to update it.
 
 - Microphone audio is saved in approximately 15-second WAV clips. Proactive reviews
   normally follow about 30 seconds of transcribed speech. Network/model time adds
-  latency; the UI displays transcription progress and pending segments.
+  latency. The UI displays transcription progress and pending segments.
 - Asking a question flushes the current microphone clip and waits for that audio
   to be transcribed. The question stays anchored to that point when retried.
-- **Import a recording** copies the file into private app storage first.
-  Tap **Analyse recording** to begin. Android decodes it into 90-second clips;
-  processing can be paused and resumed. Supported formats depend on Android's
+- **Import** copies the recording into private app storage first.
+  Tap **Analyse** to begin. Android decodes it into 90-second clips.
+  Processing can be paused and resumed. Supported formats depend on Android's
   codecs, including M4A/AAC, MP3 and PCM WAV. Limits: 300 MB and six hours.
 - PDFs: up to 50 MB / 300 pages. Bundled Latin OCR reads text on the phone, including
   scanned slides. Charts, diagrams, layout and handwritten material are not
@@ -237,8 +245,11 @@ data is disabled. There is no Quib27 account, hosted database or desktop sync.
 
 Audio clips go directly to OpenAI for transcription. Selected transcript, project
 context and chat history go directly to OpenAI for assistance, using the saved API
-key. Model requests set `store: false`; the provider's own API data policies still
-apply. PDF OCR itself is local. Google's ML Kit SDK may send device/app diagnostics and usage metrics to Google; it does not send PDF images or extracted text to Google. See [ML Kit privacy](https://developers.google.com/ml-kit/terms). Shared-link import contacts ChatGPT.
+key. Model requests set `store: false`. The provider's own API data policies still
+apply. PDF OCR itself is local. Google's ML Kit SDK may send device/app diagnostics
+and usage metrics to Google. PDF images and extracted text stay out of those reports.
+See [ML Kit privacy](https://developers.google.com/ml-kit/terms). Shared-link
+import contacts ChatGPT or Claude, depending on the link.
 
 If AI/network access fails, microphone capture continues and the backlog remains
 available. If Android silences the microphone, the app reports the gap. If the app
@@ -247,7 +258,7 @@ resume analysis from the saved meeting. It does not restart recording secretly.
 
 For an S24 audit, also test a real room, screen locking for a long meeting, an
 incoming call, the microphone privacy switch and Samsung battery management.
-If One UI stops background listening, set quib27's battery use to **Unrestricted**.
+If One UI stops background listening, set battery use for **The Quib** to **Unrestricted**.
 Emulator checks cannot establish physical microphone quality or Samsung's behavior.
 Uninstalling/clearing app storage deletes this local data; this version has no
 cross-device sync or backup/export workflow.
@@ -285,10 +296,10 @@ python3 build_android.py --debug
 ```
 
 The builder runs the signing checks, agent tests, Android unit tests and release
-lint, then creates `dist/quib27-android-0.2.5-debug.apk`, its SHA-256 file and a build
+lint, then creates `dist/quib27-android-0.2.7-debug.apk`, its SHA-256 file and a build
 record. This development APK is intended for an emulator. Use the signed GitHub
 APK to update the existing phone app. A local signed build with the original
-publisher credentials omits `--debug` and produces `quib27-android-0.2.5.apk`.
+publisher credentials omits `--debug` and produces `dist/quib27-android-0.2.7.apk`.
 The Gradle wrapper is pinned to Gradle 8.13 with its distribution checksum. Build
 products, generated agent assets, API keys and signing files are excluded from Git.
 
@@ -298,6 +309,20 @@ Local release signing can use the original files in
 updates, or `--debug` for local development. The builder checks the public
 certificate fingerprint in `android/release-certificate.sha256` and refuses to
 generate a replacement key. Signing files remain private.
+
+### Check the packaged meeting screens
+
+Install Python Playwright and Chromium. Run the offline UI check against the
+APK you intend to deliver, using its actual path and your Chromium executable.
+
+```sh
+python3 tests/android_meeting_ui.py --apk dist/quib27-android-0.2.7.apk \
+  --chromium /usr/bin/chromium --screens artifacts/android-meeting
+```
+
+This check loads the APK's packaged interface in Chromium with sample meeting
+data and a simulated Android bridge. Verify installation, microphone capture
+and audio playback separately on Android.
 
 ## Implementation
 

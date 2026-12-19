@@ -1,12 +1,14 @@
 'use strict';
 const $=s=>document.querySelector(s),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const marks={
- timeline:'<path d="M8 6h12M8 12h12M8 18h12M3 6h.5M3 12h.5M3 18h.5" stroke-width="2.2"/>',
- split:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 12h18"/>',
+  done:'<circle cx="12" cy="12" r="9"/><path d="m8 12 2.5 2.5L16 9"/>',
+  menu:'<g fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></g>',
+  history:'<path d="M3.5 5.5v5h5M3.5 10.5a8.6 8.6 0 1 1 1.9 7.1M12 7v5l3 2"/>',
+  talk:'<path d="M5 18a8 8 0 0 1-2-5.5V11C3 6.5 6.6 3 11 3h2c4.4 0 8 3.5 8 8v.5a8.5 8.5 0 0 1-8.5 8.5H11a8 8 0 0 1-3.1-.6L3 21Z"/>',
+  bolt:'<path d="M14 2 4 14h7l-1 8 10-12h-7Z" stroke-width="2"/>',
  back:'<path d="m15.5 5-7 7 7 7" stroke-width="2.35"/>',
  next:'<path d="m9 5 7 7-7 7"/>',up:'<path d="m5 14 7-7 7 7"/>',down:'<path d="m5 9 7 7 7-7"/>',
- expand:'<path d="M8 4H4v4m12-4h4v4M4 16v4h4m8 0h4v-4"/>',
- shrink:'<path d="M4 8h4V4m12 4h-4V4M4 16h4v4m12-4h-4v4"/>',
+
  wave:'<path d="M2 10v4m4-8v12m4-15v18m4-13v8m4-10v12m4-8v4" stroke-width="2"/>',
  prompt:'<path d="M13 3a9 9 0 0 0-9 9c0 1.6.4 3 1.1 4.3L3 21l5.1-1.8a9 9 0 1 0 4.9-16.2"/><path d="M10 9a2.3 2.3 0 1 1 3 2.2c-.8.4-1 .8-1 1.4m0 2.7h.02"/>',
  book:'<path d="M12 6c-3-2-6-2-10-1v14c4-1 7-1 10 1 3-2 6-2 10-1V5c-4-1-7-1-10 1Zm0 0v14"/>',
@@ -24,9 +26,9 @@ const marks={
 }
 const icon=(name,size=18)=>'<svg aria-hidden="true" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">'+marks[name]+'</svg>'
 
-const pending=new Map(),drafts=new Map(),transcriptOpen=new Map(),finishedShares=new Set();let seq=0,home=null,usage=null,project=null,session=null,incoming=null,openSharedProject='',route='',loading=false,polling=false,feedSignature='',controlsSignature='',transcriptSignature='',olderCards=[],olderSegments=[];let noticeTimer;
+const pending=new Map(),drafts=new Map(),finishedShares=new Set();let seq=0,home=null,usage=null,project=null,session=null,incoming=null,openSharedProject='',route='',loading=false,polling=false,feedSignature='',controlsSignature='',olderCards=[],olderSegments=[];let noticeTimer;
 const clock=v=>`${Math.floor(Math.max(0,v||0)/60)}:${String(Math.floor(Math.max(0,v||0)%60)).padStart(2,'0')}`;
-const labels={ask:'Ask this',understand:'Understand',relate:'Connection to your work',check:'Possible mismatch',clarify:'Clarify a task',commitment:'Your commitment'};
+const labels={ask:'Ask this',understand:'Understand',relate:'Connection',check:'Check',clarify:'Clarify',commitment:'Commitment'};
 function notice(message,error=false){clearTimeout(noticeTimer);$('#notice').hidden=!message;$('#notice span').textContent=message;$('#notice').classList.toggle('error',error);}
 function toast(message){notice(message);noticeTimer=setTimeout(()=>{if($('#notice span').textContent===message&&!$('#notice').classList.contains('error'))notice('');},3000);}
 window.nativeReply=(id,packet)=>{const p=pending.get(id);if(!p)return;pending.delete(id);packet.ok?p.resolve(packet.value):p.reject(new Error(packet.error));};
@@ -34,21 +36,79 @@ window.nativeProgress=(_id,message)=>notice(message);
 function api(op,values={}){return new Promise((resolve,reject)=>{const id=String(++seq);pending.set(id,{resolve,reject});try{NativeHost.request(id,JSON.stringify({op,...values}));}catch(e){pending.delete(id);reject(e);}});}
 function stateText(m){if(m.capture_active)return 'Listening';return ({ready:'Ready to analyse',processing:'Processing',importing:'Preparing audio',starting:'Starting microphone',paused:'Processing paused',done:'Meeting saved',error:'Needs attention',interrupted:'Interrupted'})[m.status]||m.status;}
 const date=v=>new Date(v).toLocaleDateString(undefined,{month:'short',day:'numeric'});
+// Drafts and follow-up targets belong to one meeting, independently of its view.
+const topics=new Map();
+const shortcuts=[
+ ['prompt','Ask next','What should I ask next?'],
+ ['book','Explain','Explain the last point in plain language.'],
+ ['impact','Impact','How does the last point affect our project?']
+];
 function setComposer(){
  const composer=$('#composer');if(!composer)return;
  if(!home?.key_present){composer.innerHTML='<p class="meta">Add your OpenAI API key in <a href="#settings">Settings</a> to ask questions.</p>';return;}
- if($('#ask-form'))return;
- composer.innerHTML=`<div class="quick-asks"><button data-ask="What should I ask next?" aria-label="What should I ask next?">${icon("prompt",15)}Ask next</button><button data-ask="Explain the last point in plain language." aria-label="Explain the last point in plain language">${icon("book",15)}Explain</button><button data-ask="How does the last point affect our project?" aria-label="How does the last point affect our project?">${icon("impact",15)}Impact</button></div><form id="ask-form"><label class="sr" for="question">Ask your assistant</label><textarea id="question" name="question" rows="1" maxlength="2000" placeholder="Ask about this meeting…">${esc(drafts.get(route)||'')}</textarea><button type="submit" aria-label="Send question">${icon("send",19)}</button></form>`;
+ composer.innerHTML=`<div id="topic" hidden></div>
+  <form id="ask-form">
+   <button type="button" class="tool" id="prompts" aria-label="Quick prompts" aria-haspopup="dialog">${icon('bolt',19)}</button>
+   <label class="sr" for="question">Ask about this meeting</label>
+   <textarea id="question" name="question" rows="1" maxlength="2000">${esc(drafts.get(route)||'')}</textarea>
+   <button type="submit" aria-label="Send question">${icon('send',20)}</button>
+  </form>`;
+ renderTopic();resizeDraft();
 }
+function resizeDraft(){
+ const input=$('#question');if(!input)return;
+ input.style.height='40px';
+ input.style.height=Math.min(100,input.scrollHeight)+'px';
+}
+function renderTopic(){
+ const el=$('#topic');if(!el)return;
+ const topic=topics.get(route);
+ el.hidden=!topic;
+ el.innerHTML=topic?`${icon('talk',16)}<span>${esc(topic.title)}</span>
+  <button class="tool" type="button" data-clear-topic aria-label="Remove discussion context">${icon('close')}</button>`:'';
+ $('#question').placeholder=topic?'Ask a follow-up…':'Ask about this meeting…';
+ document.querySelectorAll('[data-discuss]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.discuss===topic?.id));
+}
+function chooseTopic(card){
+ $('#meeting-sheet').close();
+ if(card)topics.set(route,{id:card.id,title:card.title});else topics.delete(route);
+ renderTopic();$('#question')?.focus();
+}
+function insertPrompt(prompt){
+ $('#meeting-sheet').close();
+ const input=$('#question');
+ const next=input.value.trim()?input.value.trimEnd()+' '+prompt:prompt;
+ if(next.length>input.maxLength){notice('Your draft is too long to add that prompt.',true);return;}
+ input.value=next;drafts.set(route,next);resizeDraft();input.focus();
+ input.setSelectionRange(next.length,next.length);
+}
+async function askQuestion(text){
+ if(!text.trim())return;
+ const key=route,topic=topics.get(key),input=$('#question');
+ const data={meeting_id:session.meeting.id,question:text};
+ if(topic)data.discussion_id=topic.id;
+ await api('ask',data);
+ // Don't erase a new draft if the native reply arrives after another edit.
+ if(drafts.get(key)===text)drafts.delete(key);
+ if(topics.get(key)===topic)topics.delete(key);
+ if(route!==key||!input.isConnected)return;
+ if(input.value===text)input.value='';
+ renderTopic();resizeDraft();
+ if(view==='transcript')setLayout('all');
+ await poll();
+ const feed=$('#assistant-feed');
+ if(route===key&&feed)feed.scrollTop=feed.scrollHeight;
+}
+
 function sharedInbox(){return home.shared?.length?`<section class="panel panel-context"><h2>Shared imports</h2>${home.shared.map(s=>`<a class="meeting-row" href="#share/${s.id}"><strong>${esc(s.title)}</strong><span class="meta">${esc(s.status==='error'?'Needs attention':s.status==='ready'?'Choose a project':s.progress||'Importing…')}</span></a>`).join('')}</section>`:'';}
 function renderBar(){
  const projectOpen=route.startsWith('#project/'),meetingOpen=route.startsWith('#meeting/');
  const title=!route?'Projects':projectOpen?project.project.title:meetingOpen?session.meeting.title:route==='#settings'?'Settings':route==='#new'?'New project':route.startsWith('#edit/')?'Project brief':'Shared imports';
  $('#back').innerHTML=icon('back',25);
- $('#bar-content').innerHTML=`${!route?`<img class="q-mark" src="icon.svg" alt="Quib27">`:''}<h1>${esc(title)}</h1>`+
+ $('#bar-content').innerHTML=`${!route?`<img class="q-mark" src="icon.svg" alt="The Quib">`:''}<h1>${esc(title)}</h1>`+
  (!route?`<a class="plain" href="#new" aria-label="New project">${icon('plus')}New</a><a class="tool" href="#settings" aria-label="Settings">${icon('settings',22)}</a>`:
  projectOpen?`<a class="plain" href="#edit/${project.project.id}" aria-label="Edit project brief">${icon('edit',16)}Brief</a>`:
- meetingOpen?'<div id="live-meta"></div><div id="meeting-controls"></div>':'');
+ meetingOpen?`<div id="live-meta"></div><div id="meeting-controls"></div><button class="tool" id="meeting-menu" aria-label="Meeting menu" aria-haspopup="dialog">${icon('menu',20)}</button>`:'');
 }
 function homePage(){
  return `<div id="shared-inbox">${sharedInbox()}</div>
@@ -106,7 +166,7 @@ document.addEventListener('input',e=>{
 function sharedPage(){
  const s=incoming,busy=['importing','preparing'].includes(s.status),destination=home.projects.find(p=>p.id===s.project_id);
  if(s.status==='done')return `<div class="page-title"><h1>Imported</h1></div><section class="panel panel-context">${(s.added||[]).map(a=>`<p>${esc(a.title)}${a.messages?` · ${a.messages} messages`:''}</p>`).join('')}</section><a class="button wide" href="#project/${s.project_id}">Open project</a>`;
- return `<div class="page-title"><h1>${busy?'Importing…':'Save to Quib27'}</h1></div><p class="lead">${esc(s.title)}</p>${busy?`<section class="panel panel-context"><p id="shared-progress" role="status">${esc(s.progress||'Preparing…')}</p>${destination?`<p class="meta">${esc(destination.title)}</p>`:''}</section><a href="#" class="button secondary wide">Your projects</a>`:s.status==='cancelled'?'<p class="meta">Shared import removed.</p><a href="#" class="button secondary wide">Your projects</a>':`
+ return `<div class="page-title"><h1>${busy?'Importing…':'Save to The Quib'}</h1></div><p class="lead">${esc(s.title)}</p>${busy?`<section class="panel panel-context"><p id="shared-progress" role="status">${esc(s.progress||'Preparing…')}</p>${destination?`<p class="meta">${esc(destination.title)}</p>`:''}</section><a href="#" class="button secondary wide">Your projects</a>`:s.status==='cancelled'?'<p class="meta">Shared import removed.</p><a href="#" class="button secondary wide">Your projects</a>':`
  ${archivePicker(s)}
  ${s.error?`<section class="panel panel-history"><p class="inline-error">${esc(s.error)}</p>${destination&&!s.invalid?`<button class="wide" data-share-project="${destination.id}">Retry import</button>`:''}</section>`:''}
  ${s.invalid||s.status==='error'&&destination?'':destination&&s.status==='ready'?`<button class="wide" data-share-project="${destination.id}">Add to ${esc(destination.title)}</button>`:`<section class="panel panel-record"><h2>Add to a project</h2>${home.projects.map(p=>`<button class="secondary wide share-project-choice" data-share-project="${p.id}">${esc(p.title)}</button>`).join('')}${home.projects.length?'<details><summary>New project</summary>':''}<form id="shared-project-form"><div class="field"><label for="shared-project-title">Project name</label><input id="shared-project-title" name="title" maxlength="160" required placeholder="Name your project"></div><button class="wide" type="submit">Create project &amp; import</button></form>${home.projects.length?'</details>':''}</section>`}
@@ -144,82 +204,259 @@ function projectPage(){
  <section id="meeting-history" aria-label="Meetings">${meetingHistory()}</section>`;
 }
 
-function citations(list){if(!list?.length)return '';return `<details class="citations"><summary>Supporting passages (${list.length})</summary>${list.map(c=>`<blockquote>${esc(c.quote)}<button class="plain" data-source="${esc(c.id)}">${c.id.startsWith('seg_')?'Read or play recording passage':'View project passage'}</button></blockquote>`).join('')}</details>`;}
-function card(c){const status=c.status==='resolved'?'Resolved':c.human_confirmed?'Confirmed by you':c.kind==='commitment'?(c.stage==='agreement'?'Apparent agreement · review':'Request · awaiting agreement'):'AI suggestion';return `<article class="hint ${c.status==='resolved'?'resolved':''}" data-feed-id="${c.id}"><span class="badge">${icon("spark",14)}${labels[c.kind]||esc(c.kind)}</span><span class="meta"> · ${status}</span><h3>${esc(c.title)}</h3><p>${esc(c.text)}</p>${c.owner||c.due?`<p class="meta">${esc([c.owner&&'Owner: '+c.owner,c.due&&'Due: '+c.due].filter(Boolean).join(' · '))}</p>`:''}${citations(c.citations)}<div class="hint-actions">${c.kind==='commitment'&&!c.human_confirmed&&c.status==='open'?`<button class="plain" data-card="${c.id}" data-action="confirm">Confirm my commitment</button>`:''}<button class="plain" data-card="${c.id}" data-action="dismiss">Dismiss</button></div></article>`;}
-function question(q){return `<div class="chat user" data-feed-id="${q.id}"><p>${esc(q.question)}</p></div><article class="chat" data-feed-id="answer-${q.id}"><span class="badge"><img src="icon.svg" alt="" width="20" height="20"> Quib27</span>${q.status==='done'?`<span class="answer-time" aria-label="Through ${clock(q.elapsed)}">${icon("wave",14)}${clock(q.elapsed).padStart(5,"0")}</span><p class="answer-text">${esc(q.answer)}</p>${citations(q.citations)}`:q.status==='error'?`<p class="inline-error">${esc(q.error)}</p><button class="plain" data-retry-question="${q.id}">Retry question</button>`:`<p class="muted">${q.status==='thinking'?'Thinking…':'Your question is queued…'}</p>`}</article>`;}
-function feed(){
- const cards=[...session.cards,...olderCards].filter(c=>c.status!=='dismissed');
- const current=cards.filter(c=>c.status!=='resolved').slice().sort((a,b)=>b.updated_at-a.updated_at).slice(0,5);
- const currentIds=new Set(current.map(c=>c.id));
- const items=[...(mixed()?spoken().map(s=>({time:s.captured_at||session.meeting.created_at+s.end*1000,html:segmentItem(s,true)})):[]),...current.map(c=>({time:c.updated_at,html:card(c)})),...session.questions.map(q=>({time:q.created_at,html:question(q)}))].sort((a,b)=>a.time-b.time);
- const empty=`<div class="empty"><p>${session.meeting.capture_active?'Listening along. Ask a question any time.':session.meeting.status==='ready'?'Your recording is ready to analyse.':'Ask about this meeting.'}</p></div>`;
- const earlier=cards.filter(c=>!currentIds.has(c.id));
- return `${mixed()?earlierButton():""}${items.length?items.map(i=>i.html).join(''):empty}${earlier.length?`<details id="earlier-notes"><summary>Earlier notes and resolved questions (${earlier.length})</summary>${earlier.map(card).join('')}</details>`:''}${session.card_total>cards.length?'<button class="plain" data-more-cards>Load earlier notes</button>':''}`;
-}
-function transcriptParts(){const all=new Map();for(const s of [...olderSegments,...session.segments])all.set(s.id,s);return [...all.values()].sort((a,b)=>a.ordinal-b.ordinal);}
-const layouts=new Map();
-const layout=()=>layouts.get(route)||'split';
-const mixed=()=>layout()==='all';
-function segmentItem(s,combined=false){
- const stamp=clock(s.start).padStart(5,'0');
- return `<div class="transcript" data-segment-id="${esc(s.id)}" ${combined?`data-feed-id="${esc(s.id)}"`:''}><strong aria-label="${esc(s.locator)}">${stamp}</strong><span>${esc(s.text||(s.transcribed?'No speech transcribed.':'Awaiting transcription…'))}</span></div>`;
-}
-function spoken(){
- return transcriptParts().filter(s=>!(s.transcribed&&!s.text&&s.end-s.start<.1));
-}
-function earlierButton(){
- const first=transcriptParts()[0];
- return first?.ordinal>1?`<button class="plain" data-more-transcript="${first.ordinal}">Load earlier transcript</button>`:'';
-}
-function transcript(){
- const visible=spoken();
- return earlierButton()+(visible.length?visible.map(s=>segmentItem(s)).join(''):`<p class="meta">${session.meeting.capture_active?'Waiting for the first words…':session.transcription_pending?'Waiting for transcription…':'No speech transcribed.'}</p>`);
-}
+// A single chronological feed. All three buttons stay mounted during polling.
+let view='all';
+const positions=new Map();
+const views={all:'All',transcript:'Transcript',assistant:'Assistant'};
 function meetingPage(){
- return `<div id="meeting-error"></div><div id="view-tools"></div>
- <section id="transcript-details" aria-label="Transcript"><div id="transcript-body" tabindex="0" aria-label="Meeting transcript"></div></section>
- <section class="assistant-workspace" aria-label="Assistant"><div id="assistant-feed" tabindex="0" aria-label="Assistant conversation"></div><div id="composer"></div></section>`;
+ return `<div id="meeting-error"></div>
+  <nav id="view-tools" aria-label="Meeting view">${Object.entries(views).map(([key,title])=>
+   `<button data-layout="${key}" aria-controls="assistant-feed" aria-pressed="${key===view}">${key==='all'?icon('wave',17):''}${title}</button>`).join('')}</nav>
+  <section id="assistant-feed" tabindex="0"></section>
+  <div id="revert" hidden><span role="status">Suggestion dismissed</span><button id="undo">Undo</button></div>
+  <div id="composer"></div>`;
 }
-function viewTools(){
- const mode=layout(),open=transcriptOpen.get(route)!==false,split=mode==='split';
- const control=(name,label,mark)=>`<button class="tool" data-layout="${name}" aria-label="${label}">${icon(mark,17)}</button>`;
- $('#view-tools').innerHTML=split?
- `<button id="toggle-transcript" data-toggle-transcript aria-expanded="${open}" aria-controls="transcript-body">${icon('wave',17)}Transcript<span id="transcript-meta"></span></button>
- ${control('all','Combined timeline','timeline')}${control('transcript','Expand transcript','expand')}
- <button class="tool" aria-label="${open?'Collapse':'Show'} transcript" data-toggle-transcript>${icon(open?'up':'down')}</button>`:
- `<div class="filters" role="group" aria-label="Meeting view">${['all','transcript','assistant'].map(k=>`<button data-layout="${k}" aria-pressed="${mode===k}">${k==='all'?icon('wave',16):''}${k[0].toUpperCase()+k.slice(1)}</button>`).join('')}</div>${control('split','Split view','split')}`;
- $('#main').dataset.view=mode;
- $('#transcript-details').hidden=mode!=='transcript'&&!(split&&open);
- $('#assistant-feed').hidden=mode==='transcript';
- $('#assistant-feed').setAttribute('aria-label',mixed()?'Transcript and assistant':'Assistant conversation');
+function sourceCount(item,inline=false){
+ const n=item.citations?.length;
+ if(!n)return '';
+ const label=n===1?'source':'sources';
+ return `<button class="${inline?'cite':'passage-link'}" data-refs="${esc(item.id)}" aria-haspopup="dialog"
+   aria-label="Read ${n} supporting ${n===1?'passage':'passages'}">${icon('file',inline?13:14)}${n}${inline?'':' '+label}</button>`;
 }
-function setLayout(mode){
- if(!['all','split','transcript','assistant'].includes(mode))return;
- layouts.set(route,mode);
- if(mode==='split')transcriptOpen.set(route,true);
- viewTools();renderTranscript(true);renderFeed(true);
+function card(c){
+ const id=esc(c.id),resolved=c.status==='resolved',commitment=c.kind==='commitment';
+ const kind=resolved?'resolved':c.kind;
+ const title=resolved?'Resolved':labels[kind]||kind;
+ const status=c.human_confirmed?'Confirmed by you':commitment?(c.stage==='agreement'?'Apparent agreement · review':'Request · awaiting agreement'):'';
+ const details=[status,c.owner&&'Owner: '+c.owner,c.due&&'Due: '+c.due].filter(Boolean);
+ const mark=({resolved:'done',understand:'book',relate:'impact',check:'prompt',commitment:'file'})[kind]||'spark';
+ return `<article class="hint" data-feed-id="note-${id}">
+  <div class="note-bar">
+   <span class="category ${esc(kind)}">${icon(mark,16)}${esc(title)}</span>
+   ${sourceCount(c)}
+   <button class="hide-note" data-card="${id}" data-action="dismiss">Dismiss ${icon('close',15)}</button>
+  </div>
+  <div class="title-line"><h3>${esc(c.title)}</h3>
+   ${home.key_present?`<button class="talk" data-discuss="${id}" aria-pressed="${topics.get(route)?.id===c.id}">${icon('talk',14)}Discuss</button>`:''}
+  </div>
+  ${c.text&&c.text.trim()!==c.title.trim()?`<p>${esc(c.text)}</p>`:''}
+  ${details.length?`<p class="meta">${esc(details.join(' · '))}</p>`:''}
+  ${commitment&&!c.human_confirmed&&c.status==='open'?`<button class="plain" data-card="${id}" data-action="confirm">Confirm my commitment</button>`:''}
+ </article>`;
+}
+function question(q){
+ const id=esc(q.id);
+ const context=q.discussion_title?`<div class="linked">${icon('talk',13)}${esc(q.discussion_title)}</div>`:'';
+ let reply;
+ if(q.status==='done'){
+  const answer=String(q.answer||'').trim();
+  // Emphasize a short opening sentence without parsing model text as HTML.
+  const lead=answer.match(/^.{8,72}?[.!?](?=\s+\S)/u)?.[0]||'';
+  const body=lead?`<strong>${esc(lead)}</strong>${esc(answer.slice(lead.length))}`:esc(answer);
+  reply=`<p>${body}${q.citations?.length?'&nbsp;'+sourceCount(q,true):''}</p>`;
+ }else if(q.status==='error'){
+  reply=`<p class="inline-error">${esc(q.error)}</p><button class="plain" data-retry-question="${id}">Retry question</button>`;
+ }else reply=`<p class="muted">${q.status==='thinking'?'Thinking…':'Your question is queued…'}</p>`;
+ return `<div class="chat user" aria-label="Your question" data-feed-id="${id}">${context}<p>${esc(q.question)}</p></div>
+  <article class="chat answer" data-feed-id="answer-${id}" aria-label="Reply through ${clock(q.elapsed)}">${reply}</article>`;
+}
+function notes(){
+ const cards=[...session.cards,...olderCards].filter(c=>c.status!=='dismissed');
+ const active=cards.filter(c=>c.status!=='resolved').sort((a,b)=>b.updated_at-a.updated_at).slice(0,5);
+ const current=new Set(active.map(c=>c.id));
+ return {active,earlier:cards.filter(c=>!current.has(c.id)),more:Math.max(0,session.card_total-cards.length)||0};
+}
+function transcriptParts(){
+ const all=new Map();
+ for(const s of [...olderSegments,...session.segments])all.set(s.id,s);
+ return [...all.values()].sort((a,b)=>a.ordinal-b.ordinal);
+}
+function speechRows(parts){
+ const rows=[];
+ for(const s of parts){
+  const text=s.text?.trim();
+  const gap=text?'':s.transcribed?'silent':'pending';
+  if(gap==='silent'&&(view==='all'||s.end-s.start<.1))continue;
+  const last=rows.at(-1);
+  if(gap&&last?.gap===gap&&last.ordinal+1===s.ordinal){
+   last.end=s.end;last.ordinal=s.ordinal;
+  }else rows.push({...s,text,gap});
+ }
+ return rows.map(s=>{
+  const start=clock(s.start).padStart(5,'0');
+  const stamp=s.gap?start+'–'+clock(s.end).padStart(5,'0'):start;
+  const text=s.text||(s.gap==='pending'?'Awaiting transcription…':'No speech detected');
+  return {time:s.captured_at||session.meeting.created_at+s.end*1000,
+   html:`<div class="transcript ${s.gap}" data-feed-id="${esc(s.id)}"><time>${stamp}</time><span>${esc(text)}</span></div>`};
+ });
+}
+function feed(){
+ const parts=view==='assistant'?[]:transcriptParts();
+ const before=parts[0]?.ordinal;
+ const loadMore=before>1?`<button class="plain" data-more-transcript="${before}">Load earlier transcript</button>`:'';
+ const items=speechRows(parts);
+ if(view!=='transcript'){
+  for(const c of notes().active)items.push({time:c.updated_at,html:card(c)});
+  for(const q of session.questions)items.push({time:q.created_at,html:question(q)});
+  items.sort((a,b)=>a.time-b.time);
+ }
+ if(items.length)return loadMore+items.map(i=>i.html).join('');
+ const m=session.meeting;
+ const message=m.status==='ready'?'Your recording is ready to analyse.':
+  view==='transcript'?(m.capture_active?'Waiting for the first words…':'No speech transcribed.'):
+  m.capture_active?'Listening along. Ask a question any time.':'Ask about this meeting.';
+ return loadMore+`<p class="empty">${message}</p>`;
 }
 function feedState(){
- return JSON.stringify([session.cards,session.questions,session.meeting.capture_active,session.meeting.status]);
+ return JSON.stringify([session.cards,session.questions,session.meeting.capture_active,session.meeting.status,
+  view==='assistant'?null:session.segments]);
+}
+function position(el){
+ const edge=el.getBoundingClientRect().top;
+ const first=[...el.querySelectorAll('[data-feed-id]')].find(row=>row.getBoundingClientRect().bottom>edge);
+ return {id:first?.dataset.feedId,offset:first?.getBoundingClientRect().top-edge,top:el.scrollTop,
+  follow:el.scrollHeight-el.scrollTop-el.clientHeight<48};
+}
+function renderFeed(saved){
+ const el=$('#assistant-feed');if(!el)return;
+ const target=saved||position(el);
+ el.dataset.view=view;
+ el.setAttribute('aria-label',view==='all'?'Meeting timeline':views[view]);
+ el.innerHTML=feed();
+ feedSignature=feedState();
+ if(target.follow){el.scrollTop=el.scrollHeight;return;}
+ const row=[...el.querySelectorAll('[data-feed-id]')].find(r=>r.dataset.feedId===target.id);
+ if(row)el.scrollTop+=row.getBoundingClientRect().top-el.getBoundingClientRect().top-target.offset;
+ else el.scrollTop=target.top;
+}
+function setLayout(mode){
+ if(!Object.hasOwn(views,mode)||view===mode)return;
+ positions.set(view,position($('#assistant-feed')));
+ view=mode;
+ document.querySelectorAll('#view-tools button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.layout===view));
+ renderFeed(positions.get(view)||{follow:true});
 }
 
-function scrollAnchor(el,selector){const edge=el.getBoundingClientRect().top;const item=[...el.querySelectorAll(selector)].find(n=>n.getBoundingClientRect().bottom>edge);return item?{id:item.dataset.segmentId||item.dataset.feedId,top:item.getBoundingClientRect().top}:null;}
-function restoreAnchor(el,anchor,selector){if(!anchor)return;const item=[...el.querySelectorAll(selector)].find(n=>(n.dataset.segmentId||n.dataset.feedId)===anchor.id);if(item)el.scrollTop+=item.getBoundingClientRect().top-anchor.top;}
-function renderTranscript(initial=false,keepPosition=false){
- const body=$('#transcript-body');if(!body)return;
- const meta=$('#transcript-meta');if(meta)meta.textContent=session.transcription_pending?session.transcription_pending+' pending':transcriptOpen.get(route)===false?clock(session.transcribed_through):'';
- const signature=JSON.stringify(transcriptParts());if(!initial&&signature===transcriptSignature)return;
- const follow=!keepPosition&&(initial||body.scrollHeight-body.scrollTop-body.clientHeight<48),anchor=scrollAnchor(body,'[data-segment-id]');
- transcriptSignature=signature;
- if(mixed()){if(!initial)renderFeed(false,keepPosition);return;}
- body.innerHTML=transcript();
- if(follow)body.scrollTop=body.scrollHeight;else restoreAnchor(body,anchor,'[data-segment-id]');
+function sheet(name,title,html){
+ const d=$('#meeting-sheet');d.dataset.page=name;
+ $('#sheet-title').textContent=title;
+ $('#sheet-content').innerHTML=html;
+ if(!d.open)d.showModal();
+ d.scrollTop=0;
 }
-function renderFeed(initial=false,keepPosition=false){const el=$('#assistant-feed');if(!el)return;const follow=initial||!keepPosition&&el.scrollHeight-el.scrollTop-el.clientHeight<90,anchor=scrollAnchor(el,'[data-feed-id]');
- const open=[...el.querySelectorAll('details[open]')].map(d=>d.closest('[data-feed-id]')?.dataset.feedId||d.id);
- el.innerHTML=feed();for(const d of el.querySelectorAll('details'))if(open.includes(d.closest('[data-feed-id]')?.dataset.feedId||d.id))d.open=true;
- if(follow)el.scrollTop=el.scrollHeight;else restoreAnchor(el,anchor,'[data-feed-id]');
+function showMenu(){
+ const {earlier,more}=notes();
+ sheet('menu',session.meeting.title,`<button class="prompt-choice" data-history>${icon('history')}Earlier suggestions<span>${earlier.length+more}</span></button>`);
 }
+function showHistory(keep=false){
+ const {earlier,more}=notes(),el=$('#meeting-sheet');
+ const top=keep?el.scrollTop:0;
+ sheet('history','Earlier suggestions',
+  (earlier.length?earlier.map(card).join(''):'<p>No earlier suggestions.</p>')+
+  (more?'<button class="plain" data-more-cards>Load earlier suggestions</button>':''));
+ el.scrollTop=top;
+}
+function showPrompts(){
+ sheet('prompts','Quick prompts',shortcuts.map(([mark,label,prompt])=>
+  `<button class="prompt-choice" data-ask="${esc(prompt)}">${icon(mark)}${label}</button>`).join(''));
+}
+function showPassages(id){
+ const item=[...session.questions,...session.cards,...olderCards].find(x=>x.id===id);
+ if(!item?.citations?.length)return;
+ $('#passages .passages').innerHTML=item.citations.map(c=>{
+  const audio=c.id.startsWith('seg_');
+  return `<article><blockquote>${esc(c.quote)}</blockquote>
+   <button class="plain" data-source="${esc(c.id)}">${icon(audio?'wave':'file',15)}
+    ${audio?'Read or play recording passage':'View project passage'}${icon('next',14)}
+   </button></article>`;
+ }).join('');
+ $('#passages').showModal();$('#passages').scrollTop=0;
+}
+async function showSource(id){
+ const key=route,s=await api('source',{id});
+ if(route!==key||!$('#passages').open)return;
+ pauseEvidence();
+ $('#source-content').innerHTML=`<h2 id="source-title">${esc(s.source_title||'Recording passage')}</h2>
+  <p class="meta">${esc(s.locator)} · ${s.role==='assistant'?'Earlier AI response · unverified':s.meeting_id?'Transcript':esc(s.role)}</p>
+  ${s.audio_url?`<audio controls preload="none" src="${esc(s.audio_url)}"></audio>`:''}
+  <div class="evidence-text">${esc(s.text)}</div>`;
+ $('#source-dialog').showModal();
+}
+let undoTimer;
+async function changeCard(id,action){
+ const key=route;
+ await api('card_action',{id,action});
+ if(key!==route)return;
+ const undo=$('#revert');
+ if(action==='dismiss'){
+  if(topics.get(route)?.id===id){topics.delete(route);renderTopic();}
+  $('#meeting-sheet').close();
+  clearTimeout(undoTimer);
+  $('#undo').dataset.undo=id;undo.hidden=false;
+  undoTimer=setTimeout(()=>{undo.hidden=true;},6000);
+ }else if(action==='undo')undo.hidden=true;
+ olderCards=[];
+ await poll();
+}
+async function loadSegments(before){
+ const key=route;
+ const list=await api('older_transcript',{meeting_id:session.meeting.id,before});
+ if(key!==route)return;
+ const anchor=position($('#assistant-feed'));
+ olderSegments.push(...list);
+ renderFeed({...anchor,follow:false});
+}
+async function loadCards(){
+ const key=route,previous=olderCards;
+ const list=await api('older_cards',{meeting_id:session.meeting.id,offset:session.cards.length+olderCards.length});
+ const el=$('#meeting-sheet');
+ if(key!==route||previous!==olderCards||!el.open||el.dataset.page!=='history')return;
+ olderCards.push(...list);
+ showHistory(true);
+}
+function handleMeetingClick(b){
+ if(b.dataset.layout)return setLayout(b.dataset.layout);
+ if(b.id==='meeting-menu')return showMenu();
+ if(b.id==='prompts')return showPrompts();
+ if(b.dataset.ask)return insertPrompt(b.dataset.ask);
+ if(b.dataset.refs)return showPassages(b.dataset.refs);
+ if(b.dataset.source)return showSource(b.dataset.source);
+ if(b.dataset.card)return changeCard(b.dataset.card,b.dataset.action);
+ if(b.dataset.undo)return changeCard(b.dataset.undo,'undo');
+ if(b.dataset.discuss){
+  const item=[...session.cards,...olderCards].find(c=>c.id===b.dataset.discuss);
+  if(item)chooseTopic(item);
+  return;
+ }
+ if(b.hasAttribute('data-clear-topic'))return chooseTopic(null);
+ if(b.hasAttribute('data-history'))return showHistory();
+ if(b.hasAttribute('data-more-cards'))return loadCards();
+ if(b.dataset.moreTranscript)return loadSegments(Number(b.dataset.moreTranscript));
+}
+for(const d of document.querySelectorAll('.sheet')){
+ const close=d.querySelector('[data-close]');
+ close.innerHTML=icon('close',20);close.onclick=()=>d.close();
+ d.addEventListener('click',e=>{
+  if(e.target===d&&e.clientY<d.getBoundingClientRect().top)d.close();
+ });
+}
+function refreshMeeting(next){
+ const prev=session;
+ session=next;meetingStatus();
+ if(prev.card_total!==next.card_total||JSON.stringify(prev.cards)!==JSON.stringify(next.cards)){
+  olderCards=[];
+  const d=$('#meeting-sheet');
+  if(d.open&&d.dataset.page==='menu')showMenu();
+  if(d.open&&d.dataset.page==='history')showHistory(true);
+ }
+ // Retain older transcript pages when a new segment pushes another off the current page.
+ if(olderSegments.length&&next.segments.length){
+  const first=Math.min(...next.segments.map(s=>s.ordinal));
+  olderSegments.push(...prev.segments.filter(s=>s.ordinal<first));
+ }
+ if(feedState()!==feedSignature)renderFeed();
+}
+
 function meetingStatus(){
  if(!session||!$('#live-meta')||!$('#meeting-error'))return;
  const m=session.meeting;
@@ -243,8 +480,10 @@ function usagePanel(){
 async function refreshUsage(){const value=await api('usage');usage=value;if(route==='#settings'&&$('#usage-panel')){const open=$('#usage-info')?.open;$('#usage-panel').innerHTML=usagePanel();if(open)$('#usage-info').open=true;}}
 function settingsPage(){return `<section class="panel panel-record" aria-labelledby="openai-heading"><h2 id="openai-heading">OpenAI</h2><form id="settings-form"><div class="field"><label for="api-key">API key</label><input id="api-key" name="api_key" type="password" autocomplete="off" spellcheck="false" maxlength="6000" placeholder="${home.key_present?'Saved · leave blank to keep':'Paste your OpenAI API key'}"></div><div class="field"><label for="model">Assistant model</label><input id="model" name="model" value="${esc(home.model)}" maxlength="100" required autocapitalize="off" spellcheck="false"></div><button class="wide" type="submit">Save settings</button></form><button class="secondary wide" data-test-connection ${home.key_present?'':'disabled'}>Test connection</button></section>
  <section class="panel panel-context usage-section" aria-labelledby="usage-heading"><h2 id="usage-heading">API usage</h2><div id="usage-panel">${usagePanel()}</div></section>
- <details class="panel panel-history app-info" id="data-info"><summary><h2>Data &amp; app info</h2></summary><div class="data-notes"><p>Projects and recordings stay on this phone. Audio and selected context go directly to OpenAI for transcription and replies. API calls use your OpenAI account.</p><p>Your API key is encrypted using Android Keystore.</p><p>PDFs are read on this phone. Google ML Kit may send diagnostic and usage metrics to Google. OCR can misread text; check important numbers in the original. Charts and diagrams aren’t interpreted.</p><p>Import limits: PDFs 50 MB / 300 pages; recordings 300 MB / 6 hours; conversation files 32 MB.</p>${home.key_present?'<button class="plain" data-clear-key>Remove API key</button>':''}</div></details><p class="meta app-version">quib27 · ${esc(home.version)}</p>`;}
-async function load(){if(loading)return;loading=true;const requestedRoute=location.hash;pauseEvidence();$('#start-dialog').close();olderCards=[];olderSegments=[];feedSignature='';controlsSignature='';transcriptSignature='';
+ <details class="panel panel-history app-info" id="data-info"><summary><h2>Data &amp; app info</h2></summary><div class="data-notes"><p>Projects and recordings stay on this phone. Audio and selected context go directly to OpenAI for transcription and replies. API calls use your OpenAI account.</p><p>Your API key is encrypted using Android Keystore.</p><p>PDFs are read on this phone. Google ML Kit may send diagnostic and usage metrics to Google. OCR can misread text; check important numbers in the original. Charts and diagrams aren’t interpreted.</p><p>Import limits: PDFs 50 MB / 300 pages; recordings 300 MB / 6 hours; conversation files 32 MB.</p>${home.key_present?'<button class="plain" data-clear-key>Remove API key</button>':''}</div></details><p class="meta app-version">The Quib · ${esc(home.version)}</p>`;}
+async function load(){if(loading)return;loading=true;const requestedRoute=location.hash;pauseEvidence();
+ for(const d of document.querySelectorAll('dialog[open]'))d.close();
+ clearTimeout(undoTimer);positions.clear();view='all';olderCards=[];olderSegments=[];feedSignature='';controlsSignature='';
  try{home=await api('home');if(home.share_error)notice(home.share_error,true);route=requestedRoute;NativeHost.route(route);$('#back').hidden=!route;
   let html;
   if(route==='#settings'){try{usage=await api('usage');}catch{usage=null;}html=settingsPage();}else if(route==='#new')html=projectForm();
@@ -252,23 +491,31 @@ async function load(){if(loading)return;loading=true;const requestedRoute=locati
   else if(/^#(project|edit)\/[0-9a-f]{32}$/.test(route)){project=await api('project',{id:route.split('/')[1]});html=route.startsWith('#edit/')?projectForm(project.project):projectPage();}
   else if(/^#meeting\/[0-9a-f]{32}$/.test(route)){session=await api('meeting',{id:route.split('/')[1]});html=meetingPage();}
   else{route='';html=homePage();}
-  renderBar();$('#main').className=route.startsWith('#meeting/')?'meeting-main':route.startsWith('#project/')?'project-main':!route?'home-main':'';$('#main').innerHTML=html;$('#main').scrollTop=0;setComposer();if(route===openSharedProject&&$('#context-details')){$('#context-details').open=true;openSharedProject='';}if(route.startsWith('#share/'))finishShared();if(route.startsWith('#meeting/')){viewTools();meetingStatus();renderTranscript(true);renderFeed(true);feedSignature=feedState();}
+  renderBar();$('#main').className=route.startsWith('#meeting/')?'meeting-main':route.startsWith('#project/')?'project-main':!route?'home-main':'';$('#main').innerHTML=html;$('#main').scrollTop=0;setComposer();if(route===openSharedProject&&$('#context-details')){$('#context-details').open=true;openSharedProject='';}if(route.startsWith('#share/'))finishShared();if(route.startsWith('#meeting/')){meetingStatus();renderFeed({follow:true});}
  }catch(e){notice(e.message,true);$('#main').classList.remove('meeting-main');$('#main').innerHTML='<p>The page could not be loaded. <a href="#">Return to projects</a>.</p>';}
  finally{loading=false;if(location.hash!==requestedRoute)queueMicrotask(load);}}
-async function poll(){if(loading||polling||document.hidden)return;polling=true;
+let pollAgain=false;
+async function poll(){
+ if(loading||document.hidden)return;
+ if(polling){pollAgain=true;return;}
+ polling=true;
  try{if(route.startsWith('#meeting/')){
-   const id=route.split('/')[1],next=await api('meeting',{id});if(route!=='#meeting/'+id)return;session=next;meetingStatus();
-   const signature=feedState();if(signature!==feedSignature){renderFeed();feedSignature=signature;}
-   renderTranscript();
+   const key=route,next=await api('meeting',{id:key.split('/')[1]});
+   if(route===key&&!loading)refreshMeeting(next);
   }else if(route.startsWith('#share/')){const current=route,value=await api('shared_item',{id:route.split('/')[1]});if(route===current){const changed=incoming.status!==value.status;incoming=value;if(changed)renderShared();else if($('#shared-progress'))$('#shared-progress').textContent=value.progress||'Preparing…';finishShared();}}
   else if(route==='#settings'&&(!usage||Date.now()-usage.updated_at>10000)){await refreshUsage();}else if(!route){home=await api('home');if($('#shared-inbox'))$('#shared-inbox').innerHTML=sharedInbox();}
- }catch(e){notice(e.message,true);}finally{polling=false;}}
+ }catch(e){notice(e.message,true);}finally{polling=false;if(pollAgain){pollAgain=false;queueMicrotask(poll);}}}
 window.pauseEvidence=()=>{const audio=$('#source-dialog audio');if(audio){audio.pause();audio.removeAttribute('src');audio.load();}if($('#source-dialog').open)$('#source-dialog').close();};
-window.goBack=()=>{const dialog=$('dialog[open]');if(dialog&&dialog.id!=='source-dialog'){dialog.close();return;}if($('#source-dialog').open){pauseEvidence();return;}if(route.startsWith('#meeting/')&&session)location.hash='#project/'+session.meeting.project_id;else if(route.startsWith('#edit/'))location.hash='#project/'+project.project.id;else if(route==='#settings'&&history.length>1)history.back();else location.hash='';};
+window.goBack=()=>{
+ if($('#source-dialog').open){pauseEvidence();return;}
+ const dialog=$('#passages').open?$('#passages'):$('dialog[open]');
+ if(dialog){dialog.close();return;}
+
+if(route.startsWith('#meeting/')&&session)location.hash='#project/'+session.meeting.project_id;else if(route.startsWith('#edit/'))location.hash='#project/'+project.project.id;else if(route==='#settings'&&history.length>1)history.back();else location.hash='';};
 $('#back').onclick=goBack;$('#clear-notice').onclick=()=>notice('');$('#close-source').onclick=pauseEvidence;$('#source-dialog').addEventListener('close',()=>{$('#source-dialog audio')?.pause();});
 $('#cancel-start').onclick=()=>$('#start-dialog').close();
 $('#start-dialog').addEventListener('close',()=>$('#listen-form').reset());
-document.addEventListener('input',e=>{if(e.target.id==='question')drafts.set(route,e.target.value);});
+document.addEventListener('input',e=>{if(e.target.id==='question'){drafts.set(route,e.target.value);resizeDraft();}});
 document.addEventListener('submit',async e=>{e.preventDefault();const form=e.target,formId=form.getAttribute('id'),button=form.querySelector('button[type="submit"]');if(button?.disabled)return;button&&(button.disabled=true);notice('');
  try{const v=Object.fromEntries(new FormData(form));
   if(formId==='project-form'){const r=await api('project_save',v);location.hash='#project/'+r.id;}
@@ -277,18 +524,24 @@ document.addEventListener('submit',async e=>{e.preventDefault();const form=e.tar
   else if(formId==='settings-form'){home=await api('settings_save',v);$('#api-key').value='';toast('Settings saved.');await load();}
   else if(formId==='link-form'){notice('Reading the shared conversation…');const r=await api('chat_link',{project_id:project.project.id,url:v.url});toast(`${r.title||'Conversation'}${r.messages?' · '+r.messages+' messages':''} added.`);if(form.isConnected)await refreshProjectContext('link');}
   else if(formId==='paste-form'){await api('chat_paste',{project_id:project.project.id,text:v.text});toast('Text added.');if(form.isConnected)await refreshProjectContext('text');}
-  else if(formId==='ask-form'){if(!v.question.trim())return;if(layout()==='transcript')setLayout('split');const askedRoute=route;await api('ask',{meeting_id:session.meeting.id,question:v.question});drafts.delete(askedRoute);if(route===askedRoute){$('#question').value='';await poll();if($('#assistant-feed'))$('#assistant-feed').scrollTop=$('#assistant-feed').scrollHeight;}}
+  else if(formId==='ask-form')await askQuestion(v.question);
  }catch(error){if(formId==='link-form'&&$('#paste-details'))$('#paste-details').open=true;notice(error.message,true);}finally{if(button?.isConnected)button.disabled=false;}});
-document.addEventListener('click',async e=>{const b=e.target.closest('[data-new-meeting],[data-layout],[data-share-project],[data-share-discard],[data-choose],[data-source],[data-card],[data-stop],[data-resume],[data-ask],[data-retry-question],[data-test-connection],[data-clear-key],[data-more-transcript],[data-more-cards],[data-toggle-transcript],[data-open-dashboard],[data-refresh-usage]');if(!b||b.disabled)return;e.preventDefault();b.disabled=true;
+document.addEventListener('click',async e=>{
+ const b=e.target.closest('button');
+ if(!b||b.disabled||b.type==='submit'&&b.form||b.hasAttribute('data-close'))return;
+ const meetingAction=b.matches('#prompts,#meeting-menu,[data-clear-topic],[data-layout],[data-discuss],[data-refs],[data-history],[data-source],[data-card],[data-undo],[data-ask],[data-more-cards],[data-more-transcript]');
+ if(!meetingAction&&!b.matches('[data-new-meeting],[data-share-project],[data-share-discard],[data-choose],[data-stop],[data-resume],[data-retry-question],[data-test-connection],[data-clear-key],[data-open-dashboard],[data-refresh-usage]'))return;
+ e.preventDefault();
+ if(meetingAction&&!b.matches('[data-card],[data-undo],[data-more-transcript],[data-more-cards],[data-source]')){
+  handleMeetingClick(b);return;
+ }
+ b.disabled=true;
  try{
+  if(meetingAction){await handleMeetingClick(b);return;}
   if(b.dataset.shareProject){await beginShared(b.dataset.shareProject);}
   else if(b.hasAttribute('data-share-discard')){await api('shared_discard',{id:incoming.id});location.hash='';}
   else if(b.hasAttribute('data-new-meeting'))startDialog();
-  else if(b.dataset.layout)setLayout(b.dataset.layout);
-  else if(b.hasAttribute('data-toggle-transcript')){
-   transcriptOpen.set(route,transcriptOpen.get(route)===false);
-   viewTools();renderTranscript(true);
-  }
+
   else if(b.dataset.choose){const importRoute=route;notice(b.dataset.choose==='recording'?'Choose a recording…':'Choose files…');const r=await api('choose',{kind:b.dataset.choose,project_id:project.project.id});
    if(r.cancelled)notice('');else {const added=r.added||((r.source_id||r.meeting_id)?[r]:[]),errors=r.errors||[];
     if(r.archives?.length){
@@ -300,18 +553,13 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-new-
     if(route===importRoute){if(r.meeting_id)location.hash='#meeting/'+r.meeting_id;else if(added.length)await refreshProjectContext();}
     if(errors.length)notice(`${added.length?`Added ${added.length} of ${r.selected} files. `:''}${errors.map(e=>`${e.name}: ${e.message}`).join('\n')}`,true);else toast(added.length===1?'Added.':`Added ${added.length} files.`);
    }}
-  else if(b.dataset.source){const s=await api('source',{id:b.dataset.source});pauseEvidence();$('#source-content').innerHTML=`<h2>${esc(s.source_title||'Recording passage')}</h2><p class="meta">${esc(s.locator)} · ${s.role==='assistant'?'Earlier AI response · unverified':s.meeting_id?'Transcript':esc(s.role)}</p>${s.audio_url?`<audio controls preload="none" src="${esc(s.audio_url)}"></audio>`:''}<div class="evidence-text">${esc(s.text)}</div>`;$('#source-dialog').showModal();}
   else if(b.hasAttribute('data-stop')){await api('stop');notice('Finishing up…');await poll();}
   else if(b.hasAttribute('data-resume')){await api('resume',{id:session.meeting.id});notice('Analysing recording…');await poll();}
-  else if(b.dataset.card){await api('card_action',{id:b.dataset.card,action:b.dataset.action});await poll();}
-  else if(b.dataset.ask){$('#question').value=b.dataset.ask;drafts.set(route,b.dataset.ask);$('#ask-form').requestSubmit();}
   else if(b.dataset.retryQuestion){await api('retry_question',{id:b.dataset.retryQuestion});await poll();}
   else if(b.hasAttribute('data-test-connection')){notice('Checking your API connection…');try{const r=await api('test_connection');toast(r.message);}finally{await refreshUsage();}}
   else if(b.dataset.openDashboard){await api('open_dashboard',{target:b.dataset.openDashboard});}
   else if(b.hasAttribute('data-refresh-usage')){await refreshUsage();}
   else if(b.hasAttribute('data-clear-key')){if(confirm('Remove the OpenAI API key from this phone?')){await api('settings_save',{model:home.model,clear_key:true});await load();toast('API key removed.');}}
-  else if(b.hasAttribute('data-more-transcript')){const list=await api('older_transcript',{meeting_id:session.meeting.id,before:Number(b.dataset.moreTranscript)});olderSegments.push(...list);renderTranscript(false,true);}
-  else if(b.hasAttribute('data-more-cards')){const list=await api('older_cards',{meeting_id:session.meeting.id,offset:session.cards.length+olderCards.length});olderCards.push(...list);renderFeed();}
- }catch(error){notice(error.message,true);}finally{if(b.isConnected)b.disabled=false;}});
+ }catch(error){if(meetingAction)document.querySelectorAll('.sheet[open]').forEach(d=>d.close());notice(error.message,true);}finally{if(b.isConnected)b.disabled=false;}});
 window.addEventListener('hashchange',load);document.addEventListener('visibilitychange',()=>{if(document.hidden)pauseEvidence();else poll();});
 setInterval(poll,2200);setInterval(()=>{if(route.startsWith('#meeting/')&&session&&!loading)meetingStatus();},1000);load();
