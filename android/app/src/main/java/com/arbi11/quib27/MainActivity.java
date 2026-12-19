@@ -146,14 +146,60 @@ public final class MainActivity extends Activity {
                             case "source" -> result=store.source(values.optString("id"));
                             case "older_transcript" -> result=J.array(store.transcriptPage(values.optString("meeting_id"),values.optInt("before")));
                             case "older_cards" -> result=J.array(store.visibleCards(values.optString("meeting_id"),values.optInt("offset")));
-                            case "settings_save" -> {String model=J.text(values,"model",100,true);store.model(model);String key=values.optString("api_key","").trim();if(!key.isEmpty())app.keys.set(key);if(values.optBoolean("clear_key"))app.keys.set("");result=store.home();}
-                            case "test_connection" -> {new OpenAI(app.keys,store).test(store.model());result=J.obj("message","Connected. "+store.model()+" is ready.");}
+                            case "settings_save" -> {
+                                if(values.optBoolean("clear_key"))app.keys.set("");
+                                else {
+                                    AssistantSettings settings=store.assistant().change(values);
+                                    String key=values.optString("api_key","").trim();
+                                    if(!key.isEmpty())app.keys.set(key);
+                                    store.saveAssistant(settings);
+                                }
+                                result=store.home();
+                            }
+                            case "test_connection" -> {
+                                new OpenAI(app.keys,store).test(store.assistant());
+                                result=J.obj("message","Connected. Both assistant settings are ready.");
+                            }
                             case "resume" -> {String mid=values.optString("id");if(ListeningService.busy()&&store.session(mid).optInt("capture_active")!=1)throw new IllegalArgumentException("Finish or pause the current meeting first.");
                                 runOnUiThread(()->{try{if(!visible)throw new IllegalStateException("Open the app to resume processing.");ListeningService.command(MainActivity.this,ListeningService.RESUME,mid);reply(id,J.obj(),null);}catch(Exception e){reply(id,null,e);}});return;}
                             case "stop" -> {ListeningService running=ListeningService.instance;if(running!=null)startService(new Intent(MainActivity.this,ListeningService.class).setAction(ListeningService.STOP));result=J.obj();}
-                            case "ask" -> {String mid=values.optString("meeting_id"),qid=store.ask(mid,J.text(values,"question",2000,true),values.optString("discussion_id",""));
-                                runOnUiThread(()->{try{if(!visible)throw new IllegalStateException("Open the app to ask your assistant.");ListeningService.command(MainActivity.this,ListeningService.WAKE,mid);reply(id,J.obj("question_id",qid),null);}catch(Exception e){store.update("questions",J.obj("status","error","error",app.keys.redact(e)),"id=?",qid);reply(id,null,e);}});return;}
-                            case "retry_question" -> {JSONObject q=store.one("SELECT * FROM questions WHERE id=?",values.optString("id"));store.update("questions",J.obj("status","queued","error",""),"id=?",q.optString("id"));runOnUiThread(()->{try{if(!visible)throw new IllegalStateException("Open the app to retry.");ListeningService.command(MainActivity.this,ListeningService.WAKE,q.optString("meeting_id"));reply(id,J.obj(),null);}catch(Exception e){store.update("questions",J.obj("status","error","error",app.keys.redact(e)),"id=?",q.optString("id"));reply(id,null,e);}});return;}
+                            case "ask","search_web","retry_question" -> {
+                                String qid,mid;boolean research;
+                                if("retry_question".equals(op)){
+                                    qid=values.optString("id");
+                                    JSONObject q=store.one("SELECT * FROM questions WHERE id=?",qid);
+                                    mid=q.optString("meeting_id");
+                                    research=store.retryQuestion(q);
+                                }else{
+                                    mid=values.optString("meeting_id");
+                                    research="search_web".equals(op);
+                                    qid=store.ask(mid,J.text(values,"question",2000,true),values.optString("discussion_id",""),research);
+                                }
+                                runOnUiThread(()->{
+                                    try{
+                                        if(!visible)throw new IllegalStateException("Open the app to ask your assistant.");
+                                        ListeningService.command(MainActivity.this,research?ListeningService.SEARCH:ListeningService.WAKE,mid);
+                                        reply(id,J.obj("question_id",qid),null);
+                                    }catch(Exception e){
+                                        store.update("questions",J.obj("status","error","error",app.keys.redact(e)),"id=? AND status='queued'",qid);
+                                        reply(id,null,e);
+                                    }
+                                });
+                                return;
+                            }
+                            case "open_web_source" -> {
+                                String mid=values.optString("meeting_id");
+                                String url=store.webLink(mid,values.optString("question_id"),values.optInt("index",-1));
+                                runOnUiThread(()->{
+                                    try{
+                                        if(!visible||!route.equals("#meeting/"+mid))throw new IllegalStateException("Reopen this meeting to view the source.");
+                                        startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE));
+                                        reply(id,J.obj(),null);
+                                    }catch(ActivityNotFoundException e){reply(id,null,new IllegalStateException("No browser is available."));}
+                                    catch(Exception e){reply(id,null,e);}
+                                });
+                                return;
+                            }
                             case "card_action" -> {store.cardAction(values.optString("id"),values.optString("action"));result=J.obj();}
                             case "chat_link" -> {String source=Documents.importLink(store,values.optString("project_id"),J.text(values,"url",2000,true),message->progress(id,message));JSONObject s=store.one("SELECT title,detail FROM sources WHERE id=?",source);result=J.obj("id",source,"title",s.optString("title"),"messages",new JSONObject(s.optString("detail")).optInt("messages"));}
                             case "chat_paste" -> {ChatInput.Parsed parsed=ChatInput.pasted("Pasted text",J.text(values,"text",1000000,true));result=J.obj("id",store.addSource(values.optString("project_id"),"chat",parsed.title(),"","",parsed.units(),J.obj("format","text","passages",parsed.units().length(),"import_method","paste")));}

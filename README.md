@@ -25,9 +25,15 @@ Add your own API key when you want summaries of articles or YouTube videos.
 **The Quib for Android** provides microphone listening for in-person
 meetings, saved-recording imports and a personal live assistant on the phone.
 Use your own OpenAI API key and add project briefs, PDFs, ChatGPT or Claude
-conversations. Version 0.2.7 opens meetings on a single timeline with three
+conversations. Meetings open on a single timeline with three
 persistent tabs. **All** combines speech, questions and suggestions in time
 order. **Transcript** and **Assistant** filter the same conversation.
+
+Android v0.2.8 lets you [choose a model and effort](ANDROID.md#models-and-effort)
+separately for live suggestions and discussion. Transcription can continue
+while the assistant answers. Each project offers [web search](ANDROID.md#web-search)
+on request or an **Off** setting. Review the public query before searching
+and tap a cited source to open it in your browser.
 
 See [Android installation, setup and build instructions](ANDROID.md).
 Android builds are separate from the desktop release below. Signed APKs can also

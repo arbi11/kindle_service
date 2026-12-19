@@ -16,7 +16,8 @@ final class AgentRuntime {
     private final ExecutorService network=Executors.newSingleThreadExecutor();
     private final Map<String,HttpsURLConnection> requests=new ConcurrentHashMap<>();
     private final CountDownLatch ready=new CountDownLatch(1);
-    private volatile CompletableFuture<JSONObject> active;private volatile String activeId="",model="",tool="",startupError="";
+    private volatile CompletableFuture<JSONObject> active;private volatile String activeId="",tool="",startupError="";
+    private volatile AssistantSettings.Choice selection;
     private WebView web;
     AgentRuntime(Context context,Store store,OpenAI api) {
         this.app=context;this.store=store;this.api=api;
@@ -28,10 +29,10 @@ final class AgentRuntime {
             }catch(Exception e){startupError=J.message(e);ready.countDown();}
         });
     }
-    synchronized JSONObject invoke(String phase,JSONObject context,String question,String selectedModel)throws Exception {
+    synchronized JSONObject invoke(String phase,JSONObject context,String question,AssistantSettings.Choice choice)throws Exception {
         if(!ready.await(20,TimeUnit.SECONDS)||web==null||!startupError.isEmpty())throw new IOException("The assistant engine could not start: "+startupError);
-        String id=J.id();model=selectedModel;tool="meeting_question".equals(phase)?"answer_meeting_question":"propose_meeting_updates";
-        JSONObject input=J.obj("phase",phase,"provider","openai","model",model,"api_key","sk-native-host-managed","context",context);
+        String id=J.id();selection=choice;tool="meeting_question".equals(phase)?"answer_meeting_question":"propose_meeting_updates";
+        JSONObject input=J.obj("phase",phase,"provider","openai","model",choice.model(),"effort",choice.effort(),"api_key","sk-native-host-managed","context",context);
         if(!question.isEmpty())J.put(input,"question",question);
         activeId=id;CompletableFuture<JSONObject> future=new CompletableFuture<>();active=future;
         main.post(()->web.evaluateJavascript("QuibAgent.run("+JSONObject.quote(id)+","+input.toString()+")",null));
@@ -53,18 +54,22 @@ final class AgentRuntime {
         @JavascriptInterface public void cancel(String id){HttpsURLConnection c=requests.remove(id);if(c!=null)c.disconnect();}
         @JavascriptInterface public void request(String id,String url,String body){
             if(active==null){result(id,J.obj("error","The review is no longer active."));return;}
-            final String run=activeId,expectedTool=tool,expectedModel=model;
+            final AssistantSettings.Choice expected=selection;
+            final String run=activeId,expectedTool=tool,expectedModel=expected.model();
             network.submit(()->{
                 HttpsURLConnection connection=null;File response=null;String usageId="";
                 try {
                     if(!run.equals(activeId))throw new IOException("The review was cancelled.");
                     if(!url.equals("https://api.openai.com/v1/responses")||body.length()>200000)throw new IllegalArgumentException("The model request is outside the allowed transport.");
                     JSONObject payload=new JSONObject(body);JSONArray tools=payload.optJSONArray("tools");
+                    JSONObject reasoning=payload.optJSONObject("reasoning");
+                    if(reasoning==null||!expected.effort().equals(reasoning.optString("effort")))
+                        throw new IllegalArgumentException("The assistant did not use your selected reasoning effort.");
                     if(!expectedModel.equals(payload.optString("model"))||tools==null||tools.length()!=1||!expectedTool.equals(tools.getJSONObject(0).optString("name"))||
                         !"required".equals(payload.optString("tool_choice"))||payload.optInt("max_output_tokens",4001)>4000)throw new IllegalArgumentException("The model requested unsupported capabilities.");
                     payload.put("store",false);payload.remove("previous_response_id");
                     connection=api.connection("responses","application/json");requests.put(id,connection);
-                    usageId=store.startUsage("assistant",expectedModel);
+                    usageId=store.startUsage("answer_meeting_question".equals(expectedTool)?"discussion":"suggestions",expectedModel);
                     byte[] data=payload.toString().getBytes(StandardCharsets.UTF_8);connection.setFixedLengthStreamingMode(data.length);
                     try(OutputStream out=connection.getOutputStream()){out.write(data);}
                     int status=connection.getResponseCode();File folder=new File(app.getCacheDir(),"responses");if(!folder.isDirectory()&&!folder.mkdirs())throw new IOException("Response storage is unavailable.");

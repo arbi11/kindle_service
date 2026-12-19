@@ -35,8 +35,24 @@ final class OpenAI {
         return "OpenAI HTTP "+status+": "+value.substring(0,Math.min(650,value.length()));}
     static String read(InputStream stream,int maximum)throws IOException {if(stream==null)return "";try(InputStream in=stream;ByteArrayOutputStream out=new ByteArrayOutputStream()){
         byte[] buffer=new byte[65536];int n;while((n=in.read(buffer))!=-1){if(out.size()+n>maximum)throw new IOException("The response exceeded its size limit.");out.write(buffer,0,n);}return out.toString(StandardCharsets.UTF_8);}}
-    void test(String model)throws Exception {HttpsURLConnection c=connection("chat/completions","application/json");String request=store.startUsage("connection_test",model);try{
-        byte[] data=J.obj("model",model,"messages",new JSONArray().put(J.obj("role","user","content","Reply with Ready.")),"max_completion_tokens",1000,"reasoning_effort","low","store",false).toString().getBytes(StandardCharsets.UTF_8);c.setFixedLengthStreamingMode(data.length);try(OutputStream out=c.getOutputStream()){out.write(data);}
-        int status=c.getResponseCode();String body=read(status<300?c.getInputStream():c.getErrorStream(),100000);if(status>=300)throw new IOException(safeError(body,status));JSONObject response=new JSONObject(body);store.finishUsage(request,Usage.text(response,model));response.getJSONArray("choices");
-    }finally{store.unreportedUsage(request);c.disconnect();}}
+    void test(AssistantSettings settings)throws Exception {
+        test("Live suggestions",settings.suggestions());
+        if(!settings.discussion().equals(settings.suggestions()))test("Discussion",settings.discussion());
+    }
+    private void test(String role,AssistantSettings.Choice choice)throws Exception {
+        HttpsURLConnection c=connection("responses","application/json");
+        String request=store.startUsage("connection_test",choice.model());
+        try{
+            byte[] data=choice.testRequest().toString().getBytes(StandardCharsets.UTF_8);
+            c.setFixedLengthStreamingMode(data.length);
+            try(OutputStream out=c.getOutputStream()){out.write(data);}
+            int status=c.getResponseCode();
+            String body=read(status<300?c.getInputStream():c.getErrorStream(),100000);
+            if(status>=300)throw new IOException(safeError(body,status));
+            JSONObject response=new JSONObject(body);
+            store.finishUsage(request,Usage.text(response,choice.model()));
+            if(!"completed".equals(response.optString("status")))throw new IOException("The test response was incomplete.");
+        }catch(IOException e){throw new IOException(role+" ("+choice.model()+", "+choice.preset()+") — "+e.getMessage(),e);}
+        finally{store.unreportedUsage(request);c.disconnect();}
+    }
 }

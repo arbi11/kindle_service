@@ -6,8 +6,20 @@ import java.nio.charset.StandardCharsets;
 
 /** Billing counters only. Never stores prompts, responses, audio, or credentials. */
 final class Usage {
-    static final String PRICING_DATE="2026-12-10";
+    static final String PRICING_DATE="2026-12-19";
     static JSONObject unavailable(String model,String note){return J.obj("status","unreported","model",model,"usd",null,"note",note,"pricing_date",PRICING_DATE);}
+
+    // Standard USD per million text tokens. Match only the named model or a dated snapshot.
+    private record Rates(double input,double cached,double write30m,double write12h,double output) {}
+    private static Rates rates(String model) {
+        return switch(model.replaceFirst("-\\d{4}-\\d{2}-\\d{2}\\z","")) {
+            case "gpt-6.2-sol" -> new Rates(2,.10,2.50,5.0,10);
+            case "gpt-6.3-astra" -> new Rates(8,.40,10,20.0,40);
+            case "gpt-6.1-terra" -> new Rates(1,.05,1.25,2.50,5);
+            case "gpt-6-luna" -> new Rates(.10,.01,.125,.25,.50);
+            default -> throw new IllegalArgumentException("This model has no local price estimate.");
+        };
+    }
 
     private static long count(JSONObject o,String key,long fallback) {
         if(o==null||!o.has(key))return fallback;
@@ -38,12 +50,13 @@ final class Usage {
             String tier=response.optString("service_tier","");
             if(!tier.isEmpty()&&!tier.equals("default")&&!tier.equals("standard"))
                 throw new IllegalArgumentException("This service tier has no local price estimate.");
-            if(!model.matches("gpt-6\\.2-sol(?:-\\d{4}-\\d{2}-\\d{2})?"))
-                throw new IllegalArgumentException("This model has no local price estimate.");
+            Rates rates=rates(model);
             // Standard text pricing. Reasoning tokens are already part of output_tokens.
             // Cached reads and the two cache-write lifetimes are disjoint input counts.
             double inputFactor=input>272000?2:1,outputFactor=input>272000?1.5:1;
-            double cost=((input-cached-writes)*2+cached*.10+shortWrites*2.50+longWrites*5)*inputFactor+output*10*outputFactor;
+            double inputCost=(input-cached-writes)*rates.input+cached*rates.cached
+                +shortWrites*rates.write30m+longWrites*rates.write12h;
+            double cost=inputCost*inputFactor+output*rates.output*outputFactor;
             J.put(row,"usd",cost/1000000);
         }catch(IllegalArgumentException e){J.put(row,"note",e.getMessage());}
         return row;
@@ -56,6 +69,25 @@ final class Usage {
         else seconds=submittedSeconds;
         if(!Double.isFinite(seconds)||seconds<=0)return unavailable("gpt-transcribe","Audio billing duration was unavailable.");
         return J.obj("status","reported","model","gpt-transcribe","audio_seconds",seconds,"usd",seconds/60*.0045,"note",basis,"pricing_date",PRICING_DATE);
+    }
+
+    static JSONObject webSearch(JSONObject response,String model) {
+        JSONObject row=text(response,model);
+        JSONObject tools=response.optJSONObject("tool_usage");
+        // Responses reports billable searches separately. Counting output items would
+        // overcharge page reads, find-in-page calls and discounted searches.
+        long searches;
+        try{
+            searches=count(tools==null?null:tools.optJSONObject("web_search"),"num_requests",-1);
+        }catch(IllegalArgumentException e){searches=-1;}
+        if(searches<0){
+            J.put(row,"usd",null);
+            J.put(row,"note","Web search billing counters were unavailable. Check OpenAI for the final cost.");
+        }else{
+            if(!row.isNull("usd"))J.put(row,"usd",row.optDouble("usd")+searches*.01);
+            J.put(row,"note",("Billable web searches: "+searches+" "+row.optString("note")).trim());
+        }
+        return row;
     }
 
     /** Read a complete Responses stream, including billed incomplete/failed responses. */

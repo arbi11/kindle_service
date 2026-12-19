@@ -1,6 +1,8 @@
 'use strict';
 const $=s=>document.querySelector(s),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const marks={
+ external:'<path d="M6 18 18 6M7 6h11v11" stroke-width="2.25"/>',
+ globe:'<circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4" ry="9.5"/><path d="M3 12h18"/>',
   done:'<circle cx="12" cy="12" r="9"/><path d="m8 12 2.5 2.5L16 9"/>',
   menu:'<g fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></g>',
   history:'<path d="M3.5 5.5v5h5M3.5 10.5a8.6 8.6 0 1 1 1.9 7.1M12 7v5l3 2"/>',
@@ -82,17 +84,68 @@ function insertPrompt(prompt){
  input.value=next;drafts.set(route,next);resizeDraft();input.focus();
  input.setSelectionRange(next.length,next.length);
 }
-async function askQuestion(text){
- if(!text.trim())return;
+// Only a user action can open this form. The assistant and meeting context
+// are never used to build the outgoing search request.
+function webIntent(text){
+ const match=text.trim().match(/^(?:please\s+)?(?:check (?:it |this |that )?(?:online|on (?:the )?(?:web|internet))|look (?:it |this |that )?up online|search (?:online|(?:the )?(?:web|internet))|web search|google (?:it|this|that|for))(?:[\s,:?!.-]+|$)/i);
+ if(!match)return null;
+ const tail=text.trim().slice(match[0].length).replace(/^(?:for|about)\s+/i,'').trim();
+ return /^(?:buddy|please|this|that|it)?[.?!]*$/i.test(tail)?'':tail;
+}
+function showWeb(){
+ if(session.meeting.web_mode!=='ask'){
+  notice('Web search is off. Change it under Project settings.',true);return;
+ }
+ const draft=$('#question').value.trim();
+ const explicit=webIntent(draft);
+ const previous=session.questions.at(-1)?.question||'';
+ const query=(explicit??draft)||previous;
+ sheet('web','Search the web',`<form id="web-form">
+  <label for="web-query">Review the public query</label>
+  <textarea rows="3" id="web-query" name="query" required maxlength="2000"></textarea>
+  <p class="meta">Only this query goes to OpenAI web search. Remove any private details before sending.</p>
+  <div class="actions"><button type="button" class="secondary" data-cancel-web>Cancel</button>
+   <button type="submit">${icon('globe',16)}Search</button></div>
+ </form>`);
+ $('#web-query').value=query;
+ if(!query)$('#web-query').focus();
+}
+function webAnswer(q){
+ // The server attaches source ranges. Never turn a URL in generated prose
+ // into an active link or pass an arbitrary URL to the Android bridge.
+ const text=String(q.answer||'');
+ const links=(q.citations||[]).map((c,index)=>({...c,index})).sort((a,b)=>a.end_index-b.end_index);
+ let at=0,result='';
+ for(const c of links){
+  let host;
+  try{const u=new URL(c.url);if(u.protocol!=='https:')continue;host=u.hostname.replace(/^www\./,'');}catch{continue;}
+  let end=c.end_index,start=c.start_index;
+  if(!Number.isInteger(start)||!Number.isInteger(end)||start<0||end<start||end>text.length)end=start=text.length;
+  const range=text.slice(start,end);
+  // Replace standalone citation markers and Markdown links, preserving any cited prose.
+  if(start>=at&&/^(?:\[\d{1,3}\]|\[[^\]\n]*\]\(https:\/\/[^\n]+\))$/.test(range)){
+   result+=esc(text.slice(at,start));
+  }else if(end>at)result+=esc(text.slice(at,end));
+  at=Math.max(at,end);
+  result+=` <button type="button" class="web-source" data-web-source="${c.index}" data-question-id="${esc(q.id)}"
+    aria-label="Open ${esc(c.title||host)} on ${esc(host)}">${esc(host)} ${icon('external',13)}</button>`;
+ }
+ return '<p>'+result+esc(text.slice(at))+'</p>';
+}
+async function askQuestion(text,web=false){
+ if(!text.trim()){if(web)$('#web-query').focus();return;}
+ if(!web&&webIntent(text)!==null){showWeb();return;}
  const key=route,topic=topics.get(key),input=$('#question');
+ const original=input.value;
  const data={meeting_id:session.meeting.id,question:text};
- if(topic)data.discussion_id=topic.id;
- await api('ask',data);
+ if(topic&&!web)data.discussion_id=topic.id;
+ await api(web?'search_web':'ask',data);
+ if(web&&route===key&&$('#meeting-sheet').dataset.page==='web')$('#meeting-sheet').close();
  // Don't erase a new draft if the native reply arrives after another edit.
- if(drafts.get(key)===text)drafts.delete(key);
- if(topics.get(key)===topic)topics.delete(key);
+ if(drafts.get(key)===original)drafts.delete(key);
+ if(!web&&topics.get(key)===topic)topics.delete(key);
  if(route!==key||!input.isConnected)return;
- if(input.value===text)input.value='';
+ if(input.value===original)input.value='';
  renderTopic();resizeDraft();
  if(view==='transcript')setLayout('all');
  await poll();
@@ -103,11 +156,11 @@ async function askQuestion(text){
 function sharedInbox(){return home.shared?.length?`<section class="panel panel-context"><h2>Shared imports</h2>${home.shared.map(s=>`<a class="meeting-row" href="#share/${s.id}"><strong>${esc(s.title)}</strong><span class="meta">${esc(s.status==='error'?'Needs attention':s.status==='ready'?'Choose a project':s.progress||'Importing…')}</span></a>`).join('')}</section>`:'';}
 function renderBar(){
  const projectOpen=route.startsWith('#project/'),meetingOpen=route.startsWith('#meeting/');
- const title=!route?'Projects':projectOpen?project.project.title:meetingOpen?session.meeting.title:route==='#settings'?'Settings':route==='#new'?'New project':route.startsWith('#edit/')?'Project brief':'Shared imports';
+ const title=!route?'Projects':projectOpen?project.project.title:meetingOpen?session.meeting.title:route==='#settings'?'Settings':route==='#new'?'New project':route.startsWith('#edit/')?'Project settings':'Shared imports';
  $('#back').innerHTML=icon('back',25);
  $('#bar-content').innerHTML=`${!route?`<img class="q-mark" src="icon.svg" alt="The Quib">`:''}<h1>${esc(title)}</h1>`+
  (!route?`<a class="plain" href="#new" aria-label="New project">${icon('plus')}New</a><a class="tool" href="#settings" aria-label="Settings">${icon('settings',22)}</a>`:
- projectOpen?`<a class="plain" href="#edit/${project.project.id}" aria-label="Edit project brief">${icon('edit',16)}Brief</a>`:
+ projectOpen?`<a class="plain" href="#edit/${project.project.id}" aria-label="Project settings and brief">${icon('edit',16)}Edit</a>`:
  meetingOpen?`<div id="live-meta"></div><div id="meeting-controls"></div><button class="tool" id="meeting-menu" aria-label="Meeting menu" aria-haspopup="dialog">${icon('menu',20)}</button>`:'');
 }
 function homePage(){
@@ -182,7 +235,13 @@ function finishShared(){
 function renderShared(){if(!route.startsWith('#share/'))return;$('#main').innerHTML=sharedPage();finishShared();}
 async function beginShared(projectId,id=incoming.id,current=route){const value=await api('shared_import',{id,project_id:projectId,choices:selectedChats()});if(route===current&&incoming?.id===id){incoming=value;renderShared();}}
 window.checkIncoming=async()=>{const value=await api('home');if(value.share_error)notice(value.share_error,true);};
-function projectForm(p={}){return `<form id="project-form"><input type="hidden" name="id" value="${esc(p.id||'')}"><div class="field"><label for="project-title">Project name</label><input id="project-title" name="title" maxlength="160" required value="${esc(p.title||'')}" placeholder="For example, TVS"></div><div class="field"><label for="project-brief">Your role and goals</label><textarea id="project-brief" name="brief" maxlength="10000" rows="8" placeholder="My name is… I’m working on… During meetings I want help understanding…">${esc(p.brief||'')}</textarea></div><button class="wide" type="submit">Save project</button></form>`;}
+function projectForm(p={}){return `<form id="project-form"><input type="hidden" name="id" value="${esc(p.id||'')}"><div class="field"><label for="project-title">Project name</label><input id="project-title" name="title" maxlength="160" required value="${esc(p.title||'')}" placeholder="For example, TVS"></div><div class="field"><label for="project-brief">Your role and goals</label><textarea id="project-brief" name="brief" maxlength="10000" rows="5" placeholder="My name is… I’m working on… During meetings I want help understanding…">${esc(p.brief||'')}</textarea></div><div class="field web-pref">
+ <label for="web-mode">${icon('globe',16)} Web search</label>
+ <div class="picker"><select name="web_mode" id="web-mode" aria-describedby="web-help">
+  ${option('ask','On request',p.web_mode||'ask')}${option('off','Off',p.web_mode)}
+ </select>${icon('down',17)}</div>
+ <p id="web-help" class="meta">When enabled, review each query before it leaves this project. No automatic searches.</p></div>
+ <button class="wide" type="submit">Save project</button></form>`;}
 const routineOcrNote='OCR text can contain errors. Charts and diagrams are not interpreted; verify numbers against the PDF.';
 function contextFile(c){
  let d={};try{d=JSON.parse(c.detail);}catch{}
@@ -223,6 +282,19 @@ function sourceCount(item,inline=false){
  return `<button class="${inline?'cite':'passage-link'}" data-refs="${esc(item.id)}" aria-haspopup="dialog"
    aria-label="Read ${n} supporting ${n===1?'passage':'passages'}">${icon('file',inline?13:14)}${n}${inline?'':' '+label}</button>`;
 }
+function briefNote(c){
+ const detail=c.text?.trim();
+ if(!detail||detail===c.title.trim())return '';
+ if(c.status!=='resolved'){
+  if(['ask','relate'].includes(c.kind))return '';
+  if(c.kind==='understand'){
+   const first=detail.match(/^.{1,150}?[.!?。！？](?=\s|$)/u)?.[0];
+   if(first&&first!==c.title.trim())return '<p>'+esc(first)+'</p>';
+   if(detail.length>150||first)return '';
+  }
+ }
+ return '<p>'+esc(detail)+'</p>';
+}
 function card(c){
  const id=esc(c.id),resolved=c.status==='resolved',commitment=c.kind==='commitment';
  const kind=resolved?'resolved':c.kind;
@@ -239,24 +311,25 @@ function card(c){
   <div class="title-line"><h3>${esc(c.title)}</h3>
    ${home.key_present?`<button class="talk" data-discuss="${id}" aria-pressed="${topics.get(route)?.id===c.id}">${icon('talk',14)}Discuss</button>`:''}
   </div>
-  ${c.text&&c.text.trim()!==c.title.trim()?`<p>${esc(c.text)}</p>`:''}
+  ${briefNote(c)}
   ${details.length?`<p class="meta">${esc(details.join(' · '))}</p>`:''}
   ${commitment&&!c.human_confirmed&&c.status==='open'?`<button class="plain" data-card="${id}" data-action="confirm">Confirm my commitment</button>`:''}
  </article>`;
 }
 function question(q){
  const id=esc(q.id);
- const context=q.discussion_title?`<div class="linked">${icon('talk',13)}${esc(q.discussion_title)}</div>`:'';
+ const context=q.web_search?`<div class="linked">${icon('globe',13)}Web search</div>`:q.discussion_title?`<div class="linked">${icon('talk',13)}${esc(q.discussion_title)}</div>`:'';
  let reply;
- if(q.status==='done'){
+ if(q.status==='done'&&q.web_search)reply=webAnswer(q);
+ else if(q.status==='done'){
   const answer=String(q.answer||'').trim();
   // Emphasize a short opening sentence without parsing model text as HTML.
   const lead=answer.match(/^.{8,72}?[.!?](?=\s+\S)/u)?.[0]||'';
   const body=lead?`<strong>${esc(lead)}</strong>${esc(answer.slice(lead.length))}`:esc(answer);
   reply=`<p>${body}${q.citations?.length?'&nbsp;'+sourceCount(q,true):''}</p>`;
  }else if(q.status==='error'){
-  reply=`<p class="inline-error">${esc(q.error)}</p><button class="plain" data-retry-question="${id}">Retry question</button>`;
- }else reply=`<p class="muted">${q.status==='thinking'?'Thinking…':'Your question is queued…'}</p>`;
+  reply=`<p class="inline-error">${esc(q.error)}</p><button class="plain" data-retry-question="${id}">${q.web_search?'Retry web search':'Retry question'}</button>`;
+ }else reply=`<p class="muted">${q.web_search?(q.status==='thinking'?'Searching the web…':'Web search queued…'):q.status==='thinking'?'Thinking…':'Your question is queued…'}</p>`;
  return `<div class="chat user" aria-label="Your question" data-feed-id="${id}">${context}<p>${esc(q.question)}</p></div>
   <article class="chat answer" data-feed-id="answer-${id}" aria-label="Reply through ${clock(q.elapsed)}">${reply}</article>`;
 }
@@ -357,7 +430,8 @@ function showHistory(keep=false){
  el.scrollTop=top;
 }
 function showPrompts(){
- sheet('prompts','Quick prompts',shortcuts.map(([mark,label,prompt])=>
+ const web=session.meeting.web_mode==='ask'?`<button class="prompt-choice" data-web>${icon('globe')}Search the web</button>`:'';
+ sheet('prompts','Quick prompts',web+shortcuts.map(([mark,label,prompt])=>
   `<button class="prompt-choice" data-ask="${esc(prompt)}">${icon(mark)}${label}</button>`).join(''));
 }
 function showPassages(id){
@@ -418,6 +492,9 @@ function handleMeetingClick(b){
  if(b.dataset.layout)return setLayout(b.dataset.layout);
  if(b.id==='meeting-menu')return showMenu();
  if(b.id==='prompts')return showPrompts();
+ if(b.hasAttribute('data-web'))return showWeb();
+ if(b.hasAttribute('data-cancel-web'))return $('#meeting-sheet').close();
+ if(b.hasAttribute('data-web-source'))return api('open_web_source',{meeting_id:session.meeting.id,question_id:b.dataset.questionId,index:Number(b.dataset.webSource)});
  if(b.dataset.ask)return insertPrompt(b.dataset.ask);
  if(b.dataset.refs)return showPassages(b.dataset.refs);
  if(b.dataset.source)return showSource(b.dataset.source);
@@ -471,16 +548,90 @@ function meetingStatus(){
 const money=n=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',minimumFractionDigits:2,maximumFractionDigits:4}).format(n||0);
 const number=n=>new Intl.NumberFormat().format(n||0);
 function usageAmount(row){return row.requests>0&&!row.priced_requests?'—':money(row.estimated_usd);}
+function usageRows(){
+ const groups=[
+  ['transcription','Transcription'],['suggestions','Live suggestions'],['discussion','Discussion'],
+  ['web_search','Web research'],['connection_test','Connection tests'],['assistant','Earlier assistant']
+ ];
+ return groups.map(([kind,label])=>{
+  const row=usage.by_kind.find(g=>g.kind===kind);
+  if(!row&&['assistant','connection_test'].includes(kind))return '';
+  const count=row?.requests||0;
+  const requests=number(count)+(count===1?' request':' requests');
+  const info=kind==='transcription'?((row?.audio_seconds||0)/60).toLocaleString(undefined,{maximumFractionDigits:1})+' min':
+    number(row?.input_tokens)+' in · '+number(row?.output_tokens)+' out';
+  const partial=row&&row.priced_requests>0&&row.priced_requests<count;
+  return `<div><dt>${label}<span>${requests}${count?' · '+info:''}${partial?' · Partial':''}</span></dt>
+   <dd>${row?usageAmount(row):money(0)}</dd></div>`;
+ }).join('');
+}
 function usagePanel(){
  if(!usage)return '<p class="meta">Usage unavailable. <button class="plain" data-refresh-usage>Try again</button></p>';
- const m=usage.month,total=usage.total,group=kind=>usage.by_kind.find(g=>g.kind===kind)||{requests:0,priced_requests:0,estimated_usd:0,input_tokens:0,output_tokens:0,audio_seconds:0};
- const assistant=group('assistant'),test=group('connection_test'),audio=group('transcription'),unknown=total.unpriced+total.unreported;
- return `<p class="meta usage-period">${esc(new Date(usage.month_start).toLocaleDateString(undefined,{month:'long',year:'numeric'}))} · this phone</p><div class="usage-amount">${usageAmount(m)}<span>${m.unpriced+m.unreported?'Partial estimate':'Estimated spend'} · USD</span></div><dl class="usage-breakdown"><div><dt>Assistant<span>${number(m.input_tokens)} input · ${number(m.output_tokens)} output tokens</span></dt><dd>${usageAmount({requests:assistant.requests+test.requests,priced_requests:assistant.priced_requests+test.priced_requests,estimated_usd:assistant.estimated_usd+test.estimated_usd})}</dd></div><div><dt>Transcription<span>${(audio.audio_seconds/60).toLocaleString(undefined,{maximumFractionDigits:1})} min · ${number(audio.requests)} requests</span></dt><dd>${usageAmount(audio)}</dd></div></dl><p class="meta">${usageAmount(total)} tracked since ${esc(new Date(usage.tracking_since).toLocaleDateString())}. Earlier usage and other devices aren’t included.</p>${unknown?`<p class="meta">${number(unknown)} request${unknown===1?' has':'s have'} no price estimate. Check OpenAI for final charges.</p>`:''}${total.pending?`<p class="meta">${number(total.pending)} request${total.pending===1?'':'s'} pending.</p>`:''}<div class="usage-actions"><button class="plain" data-refresh-usage>Refresh</button><button class="plain" data-open-dashboard="pricing">OpenAI pricing ↗</button></div><details id="usage-info" class="usage-info"><summary>How usage is counted</summary><p class="meta">Estimates use standard prices checked ${esc(usage.pricing_date)}. Connection tests are included. Unrecognised models, service tiers and missing billing data stay unpriced.</p></details><div class="account-usage"><h3>Your OpenAI account</h3><div class="actions"><button class="secondary" data-open-dashboard="usage">Account usage ↗</button><button class="secondary" data-open-dashboard="credits">Credit balance ↗</button></div></div>`;
+ const m=usage.month,total=usage.total,unknown=total.unpriced+total.unreported;
+ return `<p class="meta usage-period">${esc(new Date(usage.month_start).toLocaleDateString(undefined,{month:'long',year:'numeric'}))} · this phone</p><div class="usage-amount">${usageAmount(m)}<span>${m.unpriced+m.unreported?'Partial estimate':'Estimated spend'} · USD</span></div><dl class="usage-breakdown">${usageRows()}</dl><p class="meta">${usageAmount(total)} tracked since ${esc(new Date(usage.tracking_since).toLocaleDateString())}. Earlier usage and other devices aren’t included.</p>${unknown?`<p class="meta">${number(unknown)} request${unknown===1?' has':'s have'} no price estimate. Check OpenAI for final charges.</p>`:''}${total.pending?`<p class="meta">${number(total.pending)} request${total.pending===1?'':'s'} pending.</p>`:''}<div class="usage-actions"><button class="plain" data-refresh-usage>Refresh</button><button class="plain" data-open-dashboard="pricing">OpenAI pricing ${icon('external',13)}</button></div><details id="usage-info" class="usage-info"><summary>How usage is counted</summary><p class="meta">Estimates use standard prices checked ${esc(usage.pricing_date)}. Input and output counts are in tokens. Earlier assistant totals combine older reviews and answers. Web research includes known search fees. Unrecognised models, service tiers and missing billing data stay unpriced.</p></details><div class="account-usage"><h3>Your OpenAI account</h3><div class="actions"><button class="secondary" data-open-dashboard="usage">Account usage ${icon('external',13)}</button><button class="secondary" data-open-dashboard="credits">Credit balance ${icon('external',13)}</button></div></div>`;
 }
 async function refreshUsage(){const value=await api('usage');usage=value;if(route==='#settings'&&$('#usage-panel')){const open=$('#usage-info')?.open;$('#usage-panel').innerHTML=usagePanel();if(open)$('#usage-info').open=true;}}
-function settingsPage(){return `<section class="panel panel-record" aria-labelledby="openai-heading"><h2 id="openai-heading">OpenAI</h2><form id="settings-form"><div class="field"><label for="api-key">API key</label><input id="api-key" name="api_key" type="password" autocomplete="off" spellcheck="false" maxlength="6000" placeholder="${home.key_present?'Saved · leave blank to keep':'Paste your OpenAI API key'}"></div><div class="field"><label for="model">Assistant model</label><input id="model" name="model" value="${esc(home.model)}" maxlength="100" required autocapitalize="off" spellcheck="false"></div><button class="wide" type="submit">Save settings</button></form><button class="secondary wide" data-test-connection ${home.key_present?'':'disabled'}>Test connection</button></section>
+const effortLabels={instant:'Instant',high:'High',max:'Max',low:'Low'};
+function option(value,label,current){
+ return `<option value="${esc(value)}"${value===current?' selected':''}>${esc(label)}</option>`;
+}
+function effortOptions(role,id,preferred){
+ const saved=home.assistant;
+ const known=saved.models.some(m=>m.id===id);
+ const choices=known?['instant','high','max']:[];
+ if(id===saved[role+'_model']&&saved[role+'_effort']==='low')choices.unshift('low');
+ const selected=choices.includes(preferred)?preferred:choices[0];
+ return choices.map(value=>option(value,effortLabels[value],selected)).join('');
+}
+function modelFields(role,title,mark){
+ const saved=home.assistant,id=saved[role+'_model'];
+ const models=saved.models.map(m=>option(m.id,m.label,id));
+ if(!saved.models.some(m=>m.id===id))models.unshift(option(id,id+' (saved)',id));
+ return `<div class="model-row">
+  <label for="${role}-model">${icon(mark,16)}${title}<span class="sr"> model</span></label>
+  <label for="${role}-effort"><span class="sr">${title} </span>Effort</label>
+  <div class="picker"><select id="${role}-model" name="${role}_model" data-model-role="${role}">${models.join('')}</select>${icon('down',17)}</div>
+  <div class="picker"><select id="${role}-effort" name="${role}_effort">${effortOptions(role,id,saved[role+'_effort'])}</select>${icon('down',17)}</div>
+ </div>`;
+}
+function syncSettings(form){
+ const dirty=[...form.querySelectorAll('select')].some(s=>s.value!==home.assistant[s.name])||
+  !!form.elements.api_key.value.trim();
+ const test=form.querySelector('[data-test-connection]');
+ test.disabled=!home.key_present||dirty||test.getAttribute('aria-busy')==='true';
+ const choices=[form.elements.suggestions_effort.value,form.elements.discussion_effort.value];
+ const hint=choices.some(v=>v==='high'||v==='max')?'Higher effort can take longer and cost more.':
+  choices.every(v=>v==='low')?'Low keeps your previous setting.':'Instant uses each model’s lowest supported effort.';
+ form.querySelector('.effort-hint').textContent=hint;
+}
+document.addEventListener('change',e=>{
+ const field=e.target,form=field.form;
+ if(form?.id!=='settings-form')return;
+ const role=field.dataset.modelRole;
+ if(role){
+  const effort=form.elements[role+'_effort'];
+  effort.innerHTML=effortOptions(role,field.value,effort.value);
+ }
+ syncSettings(form);
+});
+function settingsPage(){return `<section class="model-settings" aria-labelledby="openai-heading">
+ <div class="row"><h2 id="openai-heading">OpenAI</h2>
+ ${home.key_present?'<span class="key-saved">'+icon('done',15)+' Key saved</span>':''}</div>
+ <form id="settings-form">
+  <label class="sr" for="api-key">OpenAI API key</label>
+  <input id="api-key" name="api_key" type="password" autocomplete="off" spellcheck="false" maxlength="6000" placeholder="${home.key_present?'API key · Leave blank to keep':'Paste your OpenAI API key'}">
+  ${modelFields('suggestions','Live suggestions','spark')}
+  ${modelFields('discussion','Discussion','talk')}
+  <p class="effort-hint" aria-live="polite"></p>
+  <div class="audio-model">${icon('wave',16)}Transcription<span>gpt-transcribe</span></div>
+  <div class="actions">
+   <button type="submit">Save settings</button>
+   <button type="button" class="secondary" data-test-connection>Test connection</button>
+  </div>
+ </form>
+ </section>
  <section class="panel panel-context usage-section" aria-labelledby="usage-heading"><h2 id="usage-heading">API usage</h2><div id="usage-panel">${usagePanel()}</div></section>
- <details class="panel panel-history app-info" id="data-info"><summary><h2>Data &amp; app info</h2></summary><div class="data-notes"><p>Projects and recordings stay on this phone. Audio and selected context go directly to OpenAI for transcription and replies. API calls use your OpenAI account.</p><p>Your API key is encrypted using Android Keystore.</p><p>PDFs are read on this phone. Google ML Kit may send diagnostic and usage metrics to Google. OCR can misread text; check important numbers in the original. Charts and diagrams aren’t interpreted.</p><p>Import limits: PDFs 50 MB / 300 pages; recordings 300 MB / 6 hours; conversation files 32 MB.</p>${home.key_present?'<button class="plain" data-clear-key>Remove API key</button>':''}</div></details><p class="meta app-version">The Quib · ${esc(home.version)}</p>`;}
+ <details class="panel panel-history app-info" id="data-info"><summary><h2>Data &amp; app info</h2></summary><div class="data-notes"><p>Projects and recordings stay on this phone. Audio and selected context go directly to OpenAI for transcription and replies. Web search sends only the query you review. Sources open in your browser. API calls use your OpenAI account.</p><p>Your API key is encrypted using Android Keystore.</p><p>PDFs are read on this phone. Google ML Kit may send diagnostic and usage metrics to Google. OCR can misread text; check important numbers in the original. Charts and diagrams aren’t interpreted.</p><p>Import limits: PDFs 50 MB / 300 pages; recordings 300 MB / 6 hours; conversation files 32 MB.</p>${home.key_present?'<button class="plain" data-clear-key>Remove API key</button>':''}</div></details><p class="meta app-version">The Quib · ${esc(home.version)}</p>`;}
 async function load(){if(loading)return;loading=true;const requestedRoute=location.hash;pauseEvidence();
  for(const d of document.querySelectorAll('dialog[open]'))d.close();
  clearTimeout(undoTimer);positions.clear();view='all';olderCards=[];olderSegments=[];feedSignature='';controlsSignature='';
@@ -491,7 +642,7 @@ async function load(){if(loading)return;loading=true;const requestedRoute=locati
   else if(/^#(project|edit)\/[0-9a-f]{32}$/.test(route)){project=await api('project',{id:route.split('/')[1]});html=route.startsWith('#edit/')?projectForm(project.project):projectPage();}
   else if(/^#meeting\/[0-9a-f]{32}$/.test(route)){session=await api('meeting',{id:route.split('/')[1]});html=meetingPage();}
   else{route='';html=homePage();}
-  renderBar();$('#main').className=route.startsWith('#meeting/')?'meeting-main':route.startsWith('#project/')?'project-main':!route?'home-main':'';$('#main').innerHTML=html;$('#main').scrollTop=0;setComposer();if(route===openSharedProject&&$('#context-details')){$('#context-details').open=true;openSharedProject='';}if(route.startsWith('#share/'))finishShared();if(route.startsWith('#meeting/')){meetingStatus();renderFeed({follow:true});}
+  renderBar();$('#main').className=route.startsWith('#meeting/')?'meeting-main':route.startsWith('#project/')?'project-main':!route?'home-main':'';$('#main').innerHTML=html;$('#main').scrollTop=0;if(route==='#settings')syncSettings($('#settings-form'));setComposer();if(route===openSharedProject&&$('#context-details')){$('#context-details').open=true;openSharedProject='';}if(route.startsWith('#share/'))finishShared();if(route.startsWith('#meeting/')){meetingStatus();renderFeed({follow:true});}
  }catch(e){notice(e.message,true);$('#main').classList.remove('meeting-main');$('#main').innerHTML='<p>The page could not be loaded. <a href="#">Return to projects</a>.</p>';}
  finally{loading=false;if(location.hash!==requestedRoute)queueMicrotask(load);}}
 let pollAgain=false;
@@ -515,7 +666,7 @@ if(route.startsWith('#meeting/')&&session)location.hash='#project/'+session.meet
 $('#back').onclick=goBack;$('#clear-notice').onclick=()=>notice('');$('#close-source').onclick=pauseEvidence;$('#source-dialog').addEventListener('close',()=>{$('#source-dialog audio')?.pause();});
 $('#cancel-start').onclick=()=>$('#start-dialog').close();
 $('#start-dialog').addEventListener('close',()=>$('#listen-form').reset());
-document.addEventListener('input',e=>{if(e.target.id==='question'){drafts.set(route,e.target.value);resizeDraft();}});
+document.addEventListener('input',e=>{if(e.target.id==='api-key')syncSettings(e.target.form);if(e.target.id==='question'){drafts.set(route,e.target.value);resizeDraft();}});
 document.addEventListener('submit',async e=>{e.preventDefault();const form=e.target,formId=form.getAttribute('id'),button=form.querySelector('button[type="submit"]');if(button?.disabled)return;button&&(button.disabled=true);notice('');
  try{const v=Object.fromEntries(new FormData(form));
   if(formId==='project-form'){const r=await api('project_save',v);location.hash='#project/'+r.id;}
@@ -525,14 +676,15 @@ document.addEventListener('submit',async e=>{e.preventDefault();const form=e.tar
   else if(formId==='link-form'){notice('Reading the shared conversation…');const r=await api('chat_link',{project_id:project.project.id,url:v.url});toast(`${r.title||'Conversation'}${r.messages?' · '+r.messages+' messages':''} added.`);if(form.isConnected)await refreshProjectContext('link');}
   else if(formId==='paste-form'){await api('chat_paste',{project_id:project.project.id,text:v.text});toast('Text added.');if(form.isConnected)await refreshProjectContext('text');}
   else if(formId==='ask-form')await askQuestion(v.question);
- }catch(error){if(formId==='link-form'&&$('#paste-details'))$('#paste-details').open=true;notice(error.message,true);}finally{if(button?.isConnected)button.disabled=false;}});
+  else if(formId==='web-form')await askQuestion(v.query,true);
+ }catch(error){if(formId==='web-form')$('#meeting-sheet').close();if(formId==='link-form'&&$('#paste-details'))$('#paste-details').open=true;notice(error.message,true);}finally{if(button?.isConnected)button.disabled=false;}});
 document.addEventListener('click',async e=>{
  const b=e.target.closest('button');
  if(!b||b.disabled||b.type==='submit'&&b.form||b.hasAttribute('data-close'))return;
- const meetingAction=b.matches('#prompts,#meeting-menu,[data-clear-topic],[data-layout],[data-discuss],[data-refs],[data-history],[data-source],[data-card],[data-undo],[data-ask],[data-more-cards],[data-more-transcript]');
+ const meetingAction=b.matches('#prompts,#meeting-menu,[data-web],[data-web-source],[data-cancel-web],[data-clear-topic],[data-layout],[data-discuss],[data-refs],[data-history],[data-source],[data-card],[data-undo],[data-ask],[data-more-cards],[data-more-transcript]');
  if(!meetingAction&&!b.matches('[data-new-meeting],[data-share-project],[data-share-discard],[data-choose],[data-stop],[data-resume],[data-retry-question],[data-test-connection],[data-clear-key],[data-open-dashboard],[data-refresh-usage]'))return;
  e.preventDefault();
- if(meetingAction&&!b.matches('[data-card],[data-undo],[data-more-transcript],[data-more-cards],[data-source]')){
+ if(meetingAction&&!b.matches('[data-web-source],[data-card],[data-undo],[data-more-transcript],[data-more-cards],[data-source]')){
   handleMeetingClick(b);return;
  }
  b.disabled=true;
@@ -556,10 +708,10 @@ document.addEventListener('click',async e=>{
   else if(b.hasAttribute('data-stop')){await api('stop');notice('Finishing up…');await poll();}
   else if(b.hasAttribute('data-resume')){await api('resume',{id:session.meeting.id});notice('Analysing recording…');await poll();}
   else if(b.dataset.retryQuestion){await api('retry_question',{id:b.dataset.retryQuestion});await poll();}
-  else if(b.hasAttribute('data-test-connection')){notice('Checking your API connection…');try{const r=await api('test_connection');toast(r.message);}finally{await refreshUsage();}}
+  else if(b.hasAttribute('data-test-connection')){b.setAttribute('aria-busy','true');notice('Checking your API connection…');try{const r=await api('test_connection');toast(r.message);}finally{await refreshUsage();}}
   else if(b.dataset.openDashboard){await api('open_dashboard',{target:b.dataset.openDashboard});}
   else if(b.hasAttribute('data-refresh-usage')){await refreshUsage();}
-  else if(b.hasAttribute('data-clear-key')){if(confirm('Remove the OpenAI API key from this phone?')){await api('settings_save',{model:home.model,clear_key:true});await load();toast('API key removed.');}}
- }catch(error){if(meetingAction)document.querySelectorAll('.sheet[open]').forEach(d=>d.close());notice(error.message,true);}finally{if(b.isConnected)b.disabled=false;}});
+  else if(b.hasAttribute('data-clear-key')){if(confirm('Remove the OpenAI API key from this phone?')){await api('settings_save',{clear_key:true});await load();toast('API key removed.');}}
+ }catch(error){if(meetingAction)document.querySelectorAll('.sheet[open]').forEach(d=>d.close());notice(error.message,true);}finally{if(b.isConnected){if(b.hasAttribute('data-test-connection')){b.removeAttribute('aria-busy');syncSettings(b.form);}else b.disabled=false;}}});
 window.addEventListener('hashchange',load);document.addEventListener('visibilitychange',()=>{if(document.hidden)pauseEvidence();else poll();});
 setInterval(poll,2200);setInterval(()=>{if(route.startsWith('#meeting/')&&session&&!loading)meetingStatus();},1000);load();

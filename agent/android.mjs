@@ -34,17 +34,30 @@ export function networkResult(id,result) {
   pending.delete(id);request.resolve(result);
 }
 
+function androidProvider(input,maxTokens,override) {
+  const {effort='low'}=input;
+  if(!['none','low','high','max'].includes(effort))throw new Error('Invalid assistant effort.');
+  const thinkingLevel=effort==='none'?'off':effort;
+  const {model,streamFn}=publicationProvider(input,maxTokens);
+  // Pi sends "off" as "none" and silently clamps "max" to "high" without a map.
+  // Apply the native choice on both paths, including the shared review agent.
+  return {model,thinkingLevel,streamFn:(m,c,o)=>(override||streamFn)(
+    {...m,thinkingLevelMap:{...m.thinkingLevelMap,max:'max'}},c,
+    {...o,reasoning:thinkingLevel,toolChoice:'required',transport:'sse'}
+  )};
+}
+
 export async function answerMeetingQuestion(input,overrides={}) {
   if(input?.phase!=='meeting_question'||!input.context||typeof input.question!=='string'||!input.question.trim()||input.question.length>2000||
       !Array.isArray(input.context.evidence)||input.context.evidence.length>30||JSON.stringify(input.context).length>100000)throw new Error('Invalid meeting question.');
-  const ids=input.context.evidence.map(e=>e.id),{model,streamFn}=publicationProvider(input,3000);
+  const ids=input.context.evidence.map(e=>e.id),{model,thinkingLevel,streamFn}=androidProvider(input,3000,overrides.streamFn);
   let answer=null,called=false,calls=0,violation='',usage={input:0,output:0,totalTokens:0};
   const tool={name:'answer_meeting_question',label:'Answer your question',description:'Return a concise answer supported by the supplied evidence. State what is missing when the evidence cannot answer.',
     parameters:{type:'object',additionalProperties:false,required:['text','citations'],properties:{
       text:{type:'string',minLength:1,maxLength:3000},citations:{type:'array',maxItems:6,items:{type:'object',additionalProperties:false,
         properties:{id:{type:'string',enum:ids},quote:{type:'string',minLength:8,maxLength:500}},required:['id','quote']}}}},
     execute:async(_id,args)=>{called=true;answer=args;return {content:[{type:'text',text:'Answer proposed for host validation.'}],terminate:true};}};
-  const agent=new Agent({initialState:{model,thinkingLevel:'low',tools:[tool],systemPrompt:
+  const agent=new Agent({initialState:{model,thinkingLevel,tools:[tool],systemPrompt:
     'You are the user’s personal live meeting assistant. Answer their question, then call answer_meeting_question exactly once. '+
     'Use their role, goals and project brief. Be direct and useful: normally two to five short sentences, or up to three specific questions when asked what to ask next. '+
     'Only the supplied transcript through elapsed_seconds is available. Do not claim to hear untranscribed audio or know future discussion. '+
@@ -54,7 +67,7 @@ export async function answerMeetingQuestion(input,overrides={}) {
     'If the question cannot be answered from the evidence, explain the gap; label suggestions and inferences. Use no citation for a plainly stated evidence gap. '+
     'Keep numeric definitions, periods and denominators distinct. Do not infer speaker identity from unlabelled speech or invent the user’s commitments. '+
     'Respond silently in the app. No tasks, messages or external actions can be executed.'},
-    streamFn:(m,c,o)=>(overrides.streamFn||streamFn)(m,c,{...o,toolChoice:'required',transport:'sse'}),
+    streamFn,
     beforeToolCall:async({toolCall})=>{if(toolCall.name!==tool.name||called){violation='Only the answer tool may be called once.';return {block:true,reason:violation,terminate:true};}}});
   agent.finishTurn=async({toolResults})=>{if(toolResults.some(r=>r.isError))violation='Invalid answer tool arguments.';return {action:'end'};};
   agent.subscribe(e=>{if(e.type==='message_end'&&e.message.role==='assistant'){
@@ -72,14 +85,22 @@ export async function answerMeetingQuestion(input,overrides={}) {
   } finally {clearTimeout(timer);}
 }
 
+// Android requires both fields and shows identical title and text only once.
+const phoneReviewPrompt=`
+On the phone, normally make zero or one update, at most two. Prioritize what this person needs right now.
+Write in the meeting language unless the user requested another. Keep citations verbatim in the original language.
+For open cards, lead with the point in title. If title stands alone, copy it exactly into text. Never paraphrase the title in text.
+- ask: Put one actionable question in title, ready to say aloud. Copy the question exactly into text. Omit background and follow-up questions.
+- understand: Use at most two short sentences total. Put the first in title. Use text for a second sentence only if it adds an essential detail.
+- relate: Put one concise observation linking the discussion to the project in title. Copy it exactly into text and cite both sources.
+Preserve uncertainty, commitment terms and supporting evidence. Never turn routine handoffs into tasks.
+When an existing question is answered, mark it resolved and put the supported answer in text. Keep a new question separate and only raise it if important.
+Distinguish current speech from earlier recordings marked past_meeting. Native capture observations identify gaps, not speech.`;
+
 export async function run(id,input) {
   try {
-    const {streamFn}=publicationProvider(input,4000);
-    const result=input.phase==='meeting_question'?await answerMeetingQuestion(input):await reviewMeeting(input,{streamFn:(m,c,o)=>streamFn(m,c,{...o,transport:'sse'}),systemPromptAppend:
-      ' On the phone, be especially selective: normally make zero or one update, at most two. Keep each new hint to about 60 words. '+
-      'Prioritize an actionable question, essential explanation or material mismatch for this person right now. Do not turn routine meeting handoffs into to-dos. '+
-      'Treat a completed explanation as a note; close an existing question when the actual question is answered, and create a separate focused question only if still important. '+
-      'Do not enlarge an existing card into an unrelated collection of questions. Prefer one clear question per card. Distinguish current speech from earlier recordings marked past_meeting; native capture observations identify gaps, not speech.'});
+    const result=input.phase==='meeting_question'?await answerMeetingQuestion(input):await reviewMeeting(input,{
+      streamFn:androidProvider(input,4000).streamFn,systemPromptAppend:phoneReviewPrompt});
     NativeNetwork.finished(id,JSON.stringify(result));
   } catch(error) {NativeNetwork.finished(id,JSON.stringify({error:String(error.message||error).slice(0,800)}));}
 }

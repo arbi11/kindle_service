@@ -6,7 +6,7 @@ It runs on the phone and uses your OpenAI API account directly.
 ## Update The Quib on your Samsung S24
 
 1. Finish any active meeting. Keep the existing app installed and open
-   the signed v0.2.7 APK from My Files. The Android name changed from
+   the signed v0.2.8 APK from My Files. The Android name changed from
    **quib27** to **The Quib** in v0.2.6.
 2. Choose **Update**. The signed build uses the original package ID
    `com.arbi11.quib27` and publisher certificate. If Android offers a new
@@ -15,18 +15,19 @@ It runs on the phone and uses your OpenAI API account directly.
 3. Your projects, recordings and settings should carry over. For a first
    installation, open **The Quib → Settings**, paste your OpenAI **API** key,
    save and tap **Test connection**. ChatGPT subscriptions and API billing are
-   separate. The default assistant model is `gpt-6.2-sol`. Transcription uses
-   `gpt-transcribe`.
+   separate. New installations use **GPT-6.2 Sol** with **Instant** effort
+   for both text roles. [Choose models and effort](#models-and-effort) in Settings.
 
 Requires Android 14 or later, internet access for transcription/assistance and
 sufficient local storage for recordings. Use the same signing key for future
 updates so Android can install them without clearing data.
 
-## Meeting screens in v0.2.7
+## Meeting screens in v0.2.8
 
 Projects show a single row with the name, call count and last meeting date.
-Open a project and tap **Brief** for the full description. **Start listening**
-opens the optional title prompt. **Import** selects an existing recording.
+Open a project and tap **Edit** to change its brief or [web search setting](#web-search).
+**Start listening** opens the optional title prompt. **Import** selects an
+existing recording.
 
 Live and saved meetings use three permanent tabs. Switching tabs keeps your draft.
 
@@ -40,9 +41,12 @@ Tap the source count beside a suggestion or at the end of a reply to see
 supporting quotes. Open a passage to inspect the project text or play a
 recording clip.
 
-Each suggestion puts its category, available sources and **Dismiss** on one
-line. Tap **Discuss** to attach it to your draft. You can remove it before
-sending. Tap the lightning button to insert **Ask next**, **Explain** or
+**Ask this** shows one question you can ask aloud. **Understand** aims for
+at most two short sentences. **Connection** gives one observation about how
+the discussion relates to your project. The category, available sources
+and **Dismiss** share one line. Tap **Discuss** to attach a suggestion to
+your draft for a deeper answer. You can remove it before sending.
+Tap the lightning button to insert **Ask next**, **Explain** or
 **Impact**. Review the draft and tap the send arrow when ready.
 
 The feed shows up to five recently updated open suggestions. Find older
@@ -51,6 +55,34 @@ Dismissed items stay out of both lists.
 
 Tap anywhere on a meeting row to open it. This version does not offer
 meeting deletion.
+
+## Web search
+
+Each project has its own **Web search** setting. New and existing projects
+default to **On request**. To disable searches and retries, open the project,
+choose **Edit → Web search → Off**, then tap **Save project**. Changing the
+setting keeps existing answers and citations.
+
+1. In a live or saved meeting, tap the lightning button and choose
+   **Search the web**. You can also type an English request starting with
+   “check online” or “search the web” and tap send. The assistant never
+   searches automatically.
+2. Review the public query. The app can prefill it from your draft or, for
+   a follow-up like “Check online”, your last question. Remove names,
+   internal figures and other private details. **Cancel** keeps your draft.
+3. Tap **Search** to submit the reviewed text (up to 2,000 characters) to
+   OpenAI web search using your **Discussion** model and effort. The app
+   leaves out the recording, transcript, project files, chat history and
+   attached suggestion. Use a self-contained question suitable for a
+   public search provider.
+4. Tap an inline source domain to open it in your browser. Only HTTPS
+   citations supplied by the search service can open. If the search fails
+   or has no usable citations, the app shows an error. **Retry web search**
+   sends the same query again and can incur another charge.
+
+The app saves the query, answer and citations in that meeting. Recent search
+answers can inform regular follow-up questions. Opening a source contacts
+that site. Your OpenAI project and selected model must support web search.
 
 ## Claude conversations (introduced in v0.2.5)
 
@@ -185,24 +217,60 @@ The assistant may stay silent if it has no relevant suggestions. It does
 not speak over the meeting, identify speakers from their voices, send messages or
 execute tasks. This version does not capture phone calls or other apps' audio.
 
+## Models and effort
+
+In **Settings**, choose a model and effort independently for **Live suggestions**
+(automatic reviews of live and imported audio) and **Discussion** (questions,
+follow-ups and web research). **Transcription** shows the fixed `gpt-transcribe`
+model for both the microphone and saved audio.
+
+The last two columns show the app's base estimates in USD per million tokens.
+
+| Model | API ID | Instant effort | Uncached input | Output |
+| --- | --- | --- | ---: | ---: |
+| [GPT-6.2 Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol) | `gpt-6.2-sol` | `low` | $2 | $10 |
+| [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) | `gpt-6.3-astra` | `low` | $8 | $40 |
+| [GPT-6.1 Terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra) | `gpt-6.1-terra` | `none` | $1 | $5 |
+| [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna) | `gpt-6-luna` | `none` | $0.10 | $0.50 |
+
+**Instant** favors speed. **High** and **Max** request `high` and `max` reasoning
+effort and can increase latency and token use. The existing meeting timeouts and
+output limits still apply, so a high-effort request can time out or finish
+without an answer. Model and effort availability depend on your OpenAI project.
+
+Upgrading from a single model keeps that model and its low effort for both
+roles. If low differs from Instant, the saved choice appears as **Low**.
+Each role can keep a custom ID saved in an older version until you replace
+it. The dropdowns accept only the listed models for new selections. Leave
+the API key field blank to retain a saved key.
+
+Tap **Save settings** to apply the choices to subsequent requests. **Test connection**
+then sends one small Responses API request per distinct saved combination, using
+only a test prompt. These requests can incur charges. The test checks text
+generation only. Transcription and web search require their own requests.
+
 ## OpenAI usage in Settings
 
-**Settings → API usage** shows this month's estimated spending on this phone,
-with separate Assistant/token and transcription/audio-minute totals. It also shows
-the total tracked since this update was first opened. Counters persist across
-restarts and include connection tests and repeated requests, even if an AI result
-is subsequently rejected by the app's evidence checks.
+**Settings → API usage** shows estimated spending on this phone for the current
+month and since tracking began. Monthly rows separate **Transcription**,
+**Live suggestions**, **Discussion**, **Web research** and **Connection tests**.
+**Earlier assistant** combines reviews and answers recorded before the app
+tracked those roles separately. Counts persist across restarts. Repeat requests
+and answers rejected by evidence checks can still incur charges.
 
-This is a local estimate, not an account-wide billing report or your remaining
-$100 credit. Earlier v0.1 usage and other devices are excluded. Requests without
-billing counters are marked unknown; models or service tiers without a known
-price stay unpriced. The local price table currently covers standard
-[`gpt-6.2-sol`](https://developers.openai.com/api/docs/models/gpt-6.2-sol)
-(including dated snapshots, cached reads and cache writes) and
-[`gpt-transcribe`](https://developers.openai.com/api/docs/models/gpt-transcribe),
-checked on 10 December 2026. Transcription uses OpenAI's returned duration when
-available and the submitted clip's duration otherwise. Provider rounding, discounts
-and pricing changes can affect the final charge.
+The local price table uses [standard pricing](https://developers.openai.com/api/docs/pricing)
+for the four text models above, including dated snapshots, cached reads and
+cache writes (19 December 2026). **Web research** adds $0.01 per billable
+search reported by OpenAI to the model's token cost. One request may involve
+several searches. [Transcription](https://developers.openai.com/api/docs/models/gpt-transcribe)
+uses $0.0045 per minute of returned audio duration or, when unavailable,
+submitted clip duration.
+
+Missing billing counters, unknown prices and unsupported service tiers leave
+requests unpriced. A dash means the row has requests but no available price.
+Partial totals include only priced requests. Earlier v0.1 usage and other
+devices are excluded. Rounding, discounts and price changes can affect your
+actual bill.
 
 Use **Account usage** and **Credit balance** to open the official OpenAI pages in
 your phone's browser. OpenAI's [organization Costs API](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs)
@@ -216,11 +284,21 @@ Do not uninstall the previous app to update it.
 
 ## Timing, recordings and context
 
-- Microphone audio is saved in approximately 15-second WAV clips. Proactive reviews
-  normally follow about 30 seconds of transcribed speech. Network/model time adds
-  latency. The UI displays transcription progress and pending segments.
-- Asking a question flushes the current microphone clip and waits for that audio
-  to be transcribed. The question stays anchored to that point when retried.
+- Microphone audio is saved in roughly 15-second WAV clips. The timer shows
+  elapsed recording time. Text arrives in batches after transcription. Network
+  and model time add latency.
+- Transcription, automatic reviews and discussion run independently. A regular
+  question closes the current clip early and waits for that audio to be
+  transcribed. The question stays anchored to that point when retried. A web
+  search uses the public query and skips that wait.
+- Reviews normally run after 28 seconds of consecutive transcribed clips with
+  speech. A question mark at a clip boundary can trigger a review after 15
+  seconds. A pause, six short clips or stopping can also trigger an earlier
+  review. Short clips from asking questions count toward the next review.
+- A local audio filter skips near-silence and isolated clicks in standard
+  microphone and import clips. It measures signal energy. Quiet speech may
+  be missed and background noise can still reach transcription. The original
+  clips remain on the phone. Blank transcripts skip automatic review.
 - **Import** copies the recording into private app storage first.
   Tap **Analyse** to begin. Android decodes it into 90-second clips.
   Processing can be paused and resumed. Supported formats depend on Android's
@@ -296,10 +374,10 @@ python3 build_android.py --debug
 ```
 
 The builder runs the signing checks, agent tests, Android unit tests and release
-lint, then creates `dist/quib27-android-0.2.7-debug.apk`, its SHA-256 file and a build
+lint, then creates `dist/quib27-android-0.2.8-debug.apk`, its SHA-256 file and a build
 record. This development APK is intended for an emulator. Use the signed GitHub
 APK to update the existing phone app. A local signed build with the original
-publisher credentials omits `--debug` and produces `dist/quib27-android-0.2.7.apk`.
+publisher credentials omits `--debug` and produces `dist/quib27-android-0.2.8.apk`.
 The Gradle wrapper is pinned to Gradle 8.13 with its distribution checksum. Build
 products, generated agent assets, API keys and signing files are excluded from Git.
 
@@ -312,30 +390,36 @@ generate a replacement key. Signing files remain private.
 
 ### Check the packaged meeting screens
 
-Install Python Playwright and Chromium. Run the offline UI check against the
+Install Python Playwright and Chromium. Run the offline UI checks against the
 APK you intend to deliver, using its actual path and your Chromium executable.
 
 ```sh
-python3 tests/android_meeting_ui.py --apk dist/quib27-android-0.2.7.apk \
-  --chromium /usr/bin/chromium --screens artifacts/android-meeting
+for screen in meeting settings web; do
+  python3 "tests/android_${screen}_ui.py" --apk dist/quib27-android-0.2.8.apk \
+    --chromium /usr/bin/chromium --screens "artifacts/android-${screen}" || exit 1
+done
 ```
 
-This check loads the APK's packaged interface in Chromium with sample meeting
-data and a simulated Android bridge. Verify installation, microphone capture
-and audio playback separately on Android.
+These checks load the packaged interface in Chromium with sample data and
+a simulated Android bridge. They cover the meeting tabs, model and effort
+controls, search confirmation, source buttons and project settings. Check
+upgrade retention, microphone capture, playback, live API access and opening
+sources in an Android browser separately on a device.
 
 ## Implementation
 
 Native Java handles microphone capture, foreground services, codecs, SQLite,
-Android Keystore, HTTP and document selection/OCR. The functional HTML UI and a
-separate, service-owned Pi runtime are packaged in the APK. There is no Python,
+Android Keystore, HTTP and document selection/OCR. The APK includes the HTML UI
+and separate Pi runtimes for suggestions and discussion. There is no Python,
 Node executable, web server or remote UI in the phone app.
 
-Pi gets one tool per operation: `propose_meeting_updates` for proactive notes, or
-`answer_meeting_question` for a direct question. Its native broker permits only
-the configured OpenAI model endpoint. It has no browser, shell, filesystem,
-credentials, email or task-execution tools. Native code validates source IDs,
-exact quotes, update states and personal-commitment rules before saving output.
+Pi uses `propose_meeting_updates` for proactive notes and
+`answer_meeting_question` for a direct question. Its native broker enforces
+the OpenAI endpoint, selected model, effort and single tool for each request.
+It has no browser, shell, filesystem, credentials, email or task-execution tools.
+Native code validates source IDs, exact quotes, update states and commitment
+rules. A separate native request handles user-initiated web research. It
+requires a completed search and at least one valid HTTPS citation.
 
 See [third-party notices](android/THIRD_PARTY_NOTICES.md). This Android app
 uses the repository's proprietary license.

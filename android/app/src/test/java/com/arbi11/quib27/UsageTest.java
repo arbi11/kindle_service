@@ -20,6 +20,25 @@ public class UsageTest {
             "cache_write_tokens_details",J.obj("ttl_30m_tokens",3000,"ttl_12h_tokens",4000)));
         assertEquals(.0309,Usage.text(response(u),"gpt-6.2-sol").optDouble("usd"),1e-10);
     }
+    @Test public void standardModelRatesCoverReadsWritesAndDatedSnapshots(){
+        JSONObject u=tokens(12000,100);
+        J.put(u,"input_tokens_details",J.obj("cached_tokens",4000,"cache_write_tokens",7000,
+            "cache_write_tokens_details",J.obj("ttl_30m_tokens",3000,"ttl_12h_tokens",4000)));
+        JSONObject r=J.obj("service_tier","standard","usage",u);
+        assertEquals(.1236,Usage.text(r,"gpt-6.3-astra").optDouble("usd"),1e-10);
+        assertEquals(.01545,Usage.text(r,"gpt-6.1-terra").optDouble("usd"),1e-10);
+        assertEquals(.001565,Usage.text(r,"gpt-6-luna").optDouble("usd"),1e-10);
+        J.put(r,"model","gpt-6-luna-2026-12-01");
+        J.put(u,"input_tokens",273000);
+        assertEquals(.055305,Usage.text(r,"gpt-6.2-sol").optDouble("usd"),1e-10);
+    }
+    @Test public void similarNamesAndOtherTiersAreUnpriced(){
+        JSONObject r=J.obj("usage",tokens(1000,100));
+        assertTrue(Usage.text(r,"gpt-6-luna-preview").isNull("usd"));
+        assertTrue(Usage.text(r,"gpt-6.2-astra").isNull("usd"));
+        J.put(r,"service_tier","flex");
+        assertTrue(Usage.text(r,"gpt-6.1-terra").isNull("usd"));
+    }
     @Test public void incompleteWriteDetailsAreUnpriced(){
         JSONObject u=tokens(12000,100);J.put(u,"input_tokens_details",J.obj("cached_tokens",4000,"cache_write_tokens",7000));
         JSONObject row=Usage.text(response(u),"gpt-6.2-sol");assertTrue(row.isNull("usd"));assertEquals("reported",row.optString("status"));assertEquals(12000,row.optLong("input_tokens"));
@@ -52,6 +71,26 @@ public class UsageTest {
     @Test public void transcriptionUsesReportedDurationWhenAvailable(){
         JSONObject row=Usage.transcription(J.obj("usage",J.obj("type","duration","seconds",60)),15);
         assertEquals(60,row.optDouble("audio_seconds"),0);assertEquals(.0045,row.optDouble("usd"),1e-10);
+    }
+    @Test public void webFeesUseOnlyReportedBillableSearches() {
+        JSONObject r=response(tokens(1000,200)),counts=J.obj("num_requests",2);
+        J.put(r,"tool_usage",J.obj("web_search",counts));
+        J.put(r,"output",new JSONArray().put(J.obj("type","web_search_call","action",J.obj("type","open_page"))));
+        assertEquals(.024,Usage.webSearch(r,"gpt-6.2-sol").optDouble("usd"),1e-10);
+        J.put(counts,"num_requests",0);
+        assertEquals(.004,Usage.webSearch(r,"gpt-6.2-sol").optDouble("usd"),1e-10);
+        J.put(r,"model","unknown");
+        assertTrue(Usage.webSearch(r,"gpt-6.2-sol").isNull("usd"));
+    }
+    @Test public void missingOrInvalidSearchCountersLeaveTheCostUnpriced() {
+        JSONObject r=response(tokens(1000,200));
+        assertTrue(Usage.webSearch(r,"gpt-6.2-sol").isNull("usd"));
+        JSONObject counts=J.obj("num_requests",-1);
+        J.put(r,"tool_usage",J.obj("web_search",counts));
+        assertTrue(Usage.webSearch(r,"gpt-6.2-sol").isNull("usd"));
+        J.put(counts,"num_requests",.5);
+        JSONObject row=Usage.webSearch(r,"gpt-6.2-sol");
+        assertTrue(row.isNull("usd"));assertEquals(1000,row.optLong("input_tokens"));
     }
     @Test public void transcriptionFallbackIsExplicitlyEstimatedFromSubmittedAudio(){
         JSONObject row=Usage.transcription(J.obj(),90);assertEquals(.00675,row.optDouble("usd"),1e-10);assertEquals("Submitted audio duration",row.optString("note"));

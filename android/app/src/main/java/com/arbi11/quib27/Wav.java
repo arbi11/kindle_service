@@ -33,7 +33,7 @@ final class Wav {
             if((file.equals(complete)||file.renameTo(complete))&&store.rows("SELECT id FROM evidence WHERE meeting_id=? AND file=?",meetingId,complete.getAbsolutePath()).isEmpty())store.addSegment(meetingId,complete,rate,1,bytes);
         }
     }
-    static boolean hasSignal(File file)throws IOException {try(InputStream in=new FileInputStream(file)){in.skipNBytes(44);byte[] b=new byte[32768];int n;while((n=in.read(b))!=-1)for(int i=0;i<n;i++)if(b[i]!=0)return true;return false;}}
+    static boolean hasSignal(File file)throws IOException {return PcmActivity.hasSignal(file);}
     static void decode(Store store,String meetingId,File source,Progress progress)throws Exception {
         MediaExtractor extractor=new MediaExtractor();MediaCodec codec=null;Writer writer=null;
         try {

@@ -32,13 +32,29 @@ history, private recordings, API keys or installed app databases.
   publisher certificate via the Android APK workflow on main. Do not create
   another app or send a separately installed build unless explicitly requested.
 
-- **The Quib for Android v0.2.7 (version code 9)** uses one timeline with
+- **The Quib for Android v0.2.8 (version code 10)** separates the model and
+  reasoning effort for **Live suggestions** and **Discussion**. Preserve the
+  previous model and low effort on upgrade. See [models and effort](ANDROID.md#models-and-effort)
+  for Instant mappings and the local price estimates. Keep the native choices,
+  bundled agent, connection tests and usage rates in sync.
+- **Web search** defaults to **On request** for each project. Users can set
+  it to **Off** under **Edit**. The native search request uses the Discussion
+  settings and the reviewed public query alone. Keep project material out of
+  searches and allow only validated provider citations to open externally.
+  SQLite schema 3 adds `projects.web_mode` and `questions.web_search`. Earlier
+  combined assistant usage stays in its original category.
+- **Meeting processing** runs transcription, reviews and discussion independently.
+  Reviews use elapsed audio and speech boundaries, including clips shortened
+  by a question. Preserve the six-clip context limit and near-silence filter.
+  Keep open questions and connections concise, with deeper detail via **Discuss**.
+  Run the [packaged UI checks](ANDROID.md#check-the-packaged-meeting-screens)
+  for meeting, settings and web flows on the APK intended for delivery.
+
+- **v0.2.7 (version code 9)** introduced one timeline with
   permanent **All**, **Transcript** and **Assistant** tabs. All opens first.
   Keep replies free of bylines, put source counts inline and keep quick
   prompts behind the lightning button. **Discuss** links a suggestion to
   a draft. **⋯ → Earlier suggestions** holds older and resolved items.
-  Verify the [packaged meeting screens](ANDROID.md#check-the-packaged-meeting-screens)
-  on the APK intended for delivery.
 
 - **v0.2.6 (version code 8)** changed the Android display name to **The Quib**
   and kept the v0.2.5 meeting interface.
@@ -83,10 +99,9 @@ history, private recordings, API keys or installed app databases.
   If the old laptop is retired, moving those jobs requires their private
   configuration and delivery history, as described in [SERVICES.md](SERVICES.md).
 
-The owner is testing the Android app on a Samsung S24. Emulator checks establish
-installation, UI and import behavior; real-room microphone quality, long locked
-meetings and Samsung battery handling still need testing on that phone. No new
-model/effort selectors or further features are approved by this handoff.
+The owner uses a Samsung S24. Check upgrade retention, room audio, long locked
+meetings and Samsung battery handling on that phone. Offline tests use simulated
+API responses. Check live model access, search and opening citations separately.
 
 ## Android releases from any computer
 
@@ -178,9 +193,9 @@ wrapper downloads its pinned distribution on first
 use. These commands build the emulator development APK. Use the signed GitHub
 build for updating the app on the S24. A debug APK has a different signing identity.
 
-The local debug output is `dist/quib27-android-0.2.7-debug.apk`. A signed build,
+The local debug output is `dist/quib27-android-0.2.8-debug.apk`. A signed build,
 using GitHub or optional local signing credentials without `--debug`, produces
-`dist/quib27-android-0.2.7.apk` with `.apk.sha256` and `.build.json` files.
+`dist/quib27-android-0.2.8.apk` with `.apk.sha256` and `.build.json` files.
 Keep installers out of the source tree. Install the signed update over the
 current phone app without uninstalling.
 
@@ -210,7 +225,9 @@ installed or started to develop the Android app or reader.
 | Android release/version and dependencies | `android/app/build.gradle`, `build_android.py` |
 | Android native app, persistence and import | `android/app/src/main/java/com/arbi11/quib27/` |
 | Android meeting UI | `android/app/src/main/assets/app.js`, `app.css`, `index.html` |
-| Packaged Android meeting UI checks | `tests/android_meeting_ui.py` |
+| Packaged Android UI checks | `tests/android_meeting_ui.py`, `tests/android_settings_ui.py`, `tests/android_web_ui.py` |
+| Android model settings, web search and estimates | `AssistantSettings.java`, `WebResearch.java`, `Usage.java` |
+| Android recording and review timing | `ListeningService.java`, `MeetingLanes.java`, `ReviewWindow.java`, `PcmActivity.java` |
 | Android launcher/notification artwork | `android/app/src/main/res/` |
 | Shared brand artwork | `android/app/src/main/assets/icon.svg`, `desktop/ui/icon.svg` |
 | Android Pi runtime and tests | `agent/android.mjs`, `agent/android.test.mjs` |
