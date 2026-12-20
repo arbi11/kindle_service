@@ -1,7 +1,7 @@
 # Continue Quib27 on another computer
 
-Development handoff for **19 December 2026**. Start with this file and [AGENTS.md](AGENTS.md).
-The repository is public and proprietary; personal data and credentials stay private.
+Development handoff for **20 December 2026**. Start with this file and [AGENTS.md](AGENTS.md).
+The repository is public and proprietary. Keep personal data and credentials private.
 
 ## Get the current work
 
@@ -15,31 +15,50 @@ For an existing checkout, use `git pull --ff-only`. **Work on `main` only.** Do 
 create branches unless the owner explicitly asks. Preserve agreed milestones with
 tags on `main`. Authenticate GitHub as the owner before pushing.
 
-Open this folder in Codex and start with:
+Open this folder in Codex and use this prompt.
 
 > Read AGENTS.md and HANDOFF.md, inspect git status and the recent commits, and
 > continue Quib27 from the latest milestone on main. Discuss new features and
 > design changes with me before implementing them.
 
 This file supplies the working context for a new chat. The Git checkout contains
-the implementation and documentation; it does not contain the original chat
-history, private recordings, API keys or installed app databases.
+the implementation and documentation. Original chat history, private
+recordings, API keys and installed app databases stay outside the repository.
 
 ## Current state
+
+**The Quib for Android 0.2.12 (version code 14)** closes the 0.2.x series.
+The [milestone record](docs/android-v0.2.12.md) identifies the signed build,
+its checks and the remaining device tests. Keep `android-v0.2.12` on the
+shipped source. The next Android release starts at **0.3.0 (version code 15)**.
+Update `android/app/build.gradle` when preparing that release. The desktop
+reader has its own version history.
 
 - **Android updates** must install over the existing phone app. Keep
   `com.arbi11.quib27`, increment the version code and use the original
   publisher certificate via the Android APK workflow on main. Do not create
   another app or send a separately installed build unless explicitly requested.
 
-- **The Quib for Android v0.2.11 (version code 13)** lists Astra, Sol, Terra
+- **SQLite schema 6** adds a separate enhanced transcript per meeting.
+  [Scribe v3](ANDROID.md#enhance-a-saved-transcript) runs only on request
+  for a saved recording. Preserve the original transcript as the evidence
+  for All, suggestions, answers and citations. A failed enhancement must
+  leave the previous copy and speaker names intact.
+- **Selective export** works at meeting, project and library level. Count
+  output files after deduplication. Save or share one or two separately
+  and package three or more as a ZIP. Only a [library backup](ANDROID.md#back-up-and-restore-the-library)
+  can restore a library. Preserve support for backup format v1.
+
+## Android behavior to preserve
+
+- **v0.2.11 (version code 13)** lists Astra, Sol, Terra
   and Luna in that order for both roles. Keep Sol and Instant as defaults.
   **Medium** maps to `medium` throughout the Android client and agent.
   The three ⚡ shortcuts show an inline description and still insert drafts.
 - **v0.2.10 (version code 12)** adds
   **Start listening → Add files first** for drafts and a [Files tab](ANDROID.md#meeting-files).
   Attachments also appear in **Project context** with their meeting names.
-- **SQLite schema 5** links sources through `meeting_files`. Each session
+- **SQLite schema 5** introduced source links through `meeting_files`. Each session
   saves `meeting_context` (on) and `project_context` (off) independently.
   Meeting membership takes priority over project access. Other project
   imports include files from past meetings. Apply the switches to suggestions
@@ -80,8 +99,9 @@ history, private recordings, API keys or installed app databases.
   by a question. Preserve the six-clip review limit and near-silence filter.
   Keep open questions and connections concise, with deeper detail via **Discuss**.
   Run the [packaged UI checks](ANDROID.md#check-the-packaged-meeting-screens)
-  for meeting, settings, web and files on local and release APKs. Test the
-  Android picker, OCR and upgrade from v0.2.10 on a device separately.
+  for meeting, settings, web, files, export and library on local and signed
+  APKs. On a device, test an in-place upgrade from 0.2.12, the Android
+  picker, OCR, audio encoding and sharing. Test restore on an empty install.
 
 - **v0.2.7 (version code 9)** introduced one timeline with
   permanent **All**, **Transcript** and **Assistant** tabs. All opens first.
@@ -102,8 +122,7 @@ history, private recordings, API keys or installed app databases.
   are future options kept separately from the app in the Quib27 brand archive.
   Keep the two copies of `icon.svg` and
   both Android vector drawables in sync when changing the mark.
-  Physical phone verification of the update, sharing, export and microphone
-  capture is still pending. The database schema is unchanged.
+  The v0.2.5 update kept the previous database schema.
 
 - **Meeting deletion is deferred.** If added later, show **Delete** only
   after a long press on a saved meeting row. A normal tap opens the meeting.
@@ -123,6 +142,9 @@ history, private recordings, API keys or installed app databases.
 - **Pi scope:** the Android agent gets only `propose_meeting_updates` or
   `answer_meeting_question` for its current operation. Native code owns credentials,
   network access, recording and storage. Keep this limited tool surface.
+
+## Other products in this repository
+
 - **Desktop reader:** the separate v0.4.0 preview has Today, Library, connections,
   reading views, editions and optional email/Kindle delivery. See [DESKTOP.md](DESKTOP.md).
   Changing the development computer does not move its library automatically.
@@ -132,11 +154,11 @@ history, private recordings, API keys or installed app databases.
   If the old laptop is retired, moving those jobs requires their private
   configuration and delivery history, as described in [SERVICES.md](SERVICES.md).
 
+## Android releases from any computer
+
 The owner uses a Samsung S24. Check upgrade retention, room audio, long locked
 meetings and Samsung battery handling on that phone. Offline tests use simulated
 API responses. Check live model access, search and opening citations separately.
-
-## Android releases from any computer
 
 Use [GitHub Actions → Android APK](https://github.com/arbi11/kindle_service/actions/workflows/android-build.yml)
 to produce signed updates. Select **Run workflow → main**. The existing publisher
@@ -147,7 +169,10 @@ permissions. The key and its password are excluded from source and build artifac
 
 After the run succeeds, download its **quib27-android** artifact. It contains the
 APK, SHA-256 checksum and a build record identifying the source commit and signing
-certificate. The workflow does not publish a GitHub Release.
+certificate. The workflow keeps artifacts for 30 days and does not publish
+a GitHub Release. Keep a private copy of the signed files. Check the
+[`0.2.12` verification steps](docs/android-v0.2.12.md#verify-the-signed-apk)
+with the new release's metadata before delivery.
 
 The first [verified hosted build](https://github.com/arbi11/kindle_service/actions/runs/48753153441)
 ran from a fresh GitHub runner on 11 December 2026. It passed the signing, agent,
@@ -176,13 +201,16 @@ refuses to silently generate a different publisher identity on a fresh computer.
 Optional local signed builds still use the original files under
 `~/.config/quib27/android-signing/` (`quib27-release.jks` and `signing.json`), or
 explicit `QUIB27_SIGNING_STORE` and `QUIB27_SIGNING_PASSWORD` environment variables.
-The files stay on this laptop as an additional private backup. Local debug builds
-use a development key and need no publisher credentials.
+Keep any local signing backup private and outside the checkout. Local debug
+builds use a development key and need no publisher credentials.
 
 ## Personal data and test fixtures
 
-Your meetings, recordings and saved API key in the S24 app remain on the phone;
-switching development computers does not require moving that app data.
+Changing development computers requires no transfer of the phone library.
+To change phones, use **Settings → Data → Back up library** and restore
+into an empty project library. The backup is unencrypted. Keep it private.
+Re-enter provider keys and set preferences on the new phone. Usage counters
+and pending shared imports stay on the old phone.
 
 Other private material is optional, depending on what you need to run:
 
@@ -226,8 +254,8 @@ wrapper downloads its pinned distribution on first
 use. These commands build the emulator development APK. Use the signed GitHub
 build for updating the app on the S24. A debug APK has a different signing identity.
 
-The local debug output is `dist/quib27-android-0.2.11-debug.apk`. A signed build
-of this version produces `dist/quib27-android-0.2.11.apk` with
+The 0.2.12 local debug output is `dist/quib27-android-0.2.12-debug.apk`.
+A signed build of this version produces `dist/quib27-android-0.2.12.apk` with
 `.apk.sha256` and `.build.json` files.
 Keep installers out of the source tree. Install the signed update over the
 current phone app without uninstalling.
@@ -257,8 +285,12 @@ installed or started to develop the Android app or reader.
 | --- | --- |
 | Android release/version and dependencies | `android/app/build.gradle`, `build_android.py` |
 | Android native app, persistence and import | `android/app/src/main/java/com/arbi11/quib27/` |
-| Android meeting UI | `android/app/src/main/assets/app.js`, `app.css`, `index.html` |
-| Packaged Android UI checks | `tests/android_meeting_ui.py`, `tests/android_settings_ui.py`, `tests/android_web_ui.py`, `tests/android_files_ui.py` |
+| Android UI in `android/app/src/main/assets/` | `index.html`, `app.js`, `app.css`, `exports.js`, `exports.css`, `library.js`, `library.css` |
+| Packaged Android UI checks | `tests/android_meeting_ui.py`, `tests/android_settings_ui.py`, `tests/android_web_ui.py`, `tests/android_files_ui.py`, `tests/android_export_ui.py`, `tests/android_library_ui.py` |
+| Optional transcript enhancement | `Enhancement.java`, `Scribe.java`, `ScribeResponse.java`, `KeyStore.java` |
+| Recording assembly and encoding | `MeetingAudio.java`, `MeetingAac.java` |
+| Selective exports and sharing | `ExportPlan.java`, `ExportText.java`, `ExportFiles.java`, `Transfers.java` |
+| Library backup and restore | `Backup.java`, `BackupArchive.java`, `Store.java` |
 | Android attachments and evidence | `MeetingFile.java`, `OfficeFiles.java`, `Documents.java`, `FileAccess.java`, `AttachmentRanking.java`, `Store.java` |
 | Android model settings, web search and estimates | `AssistantSettings.java`, `QuestionWeb.java`, `WebResearch.java`, `Usage.java` |
 | Android discussion focus and suggestion timing | `Store.java`, `MeetingNotes.java`, `SuggestionTiming.java` |

@@ -8,6 +8,10 @@ original transcript and assistant.
 [selective exports](#export-selected-data) and [library migration](#back-up-and-restore-the-library).
 You can export and back up saved data without either provider's API key.
 
+This is the final **0.2.x** release. The [milestone record](docs/android-v0.2.12.md)
+includes the signed APK checksum, tagged source, verification results and
+upgrade checks for the planned **0.3.0** release.
+
 ## Update The Quib on your Samsung S24
 
 1. Finish any active meeting. Keep the existing app installed and open
@@ -626,6 +630,11 @@ uses the repository's proprietary license.
 
 ## Validation history
 
+The [v0.2.12 signed build](https://github.com/arbi11/kindle_service/actions/runs/50639046774)
+matches the `android-v0.2.12` source commit and the original publisher
+certificate. All six [packaged screen checks](#check-the-packaged-meeting-screens)
+passed against that APK in Chromium with a simulated Android bridge.
+
 For v0.2.12, host tests exercised backup and restore with SQLite, including
 the schema upgrade, rebased audio paths, discussions, shared documents and
 enhanced transcripts. Tests also covered refusal to restore over existing
@@ -633,7 +642,7 @@ projects and rollback after checksum damage. These checks ran with a simulated
 Android environment. They do not establish physical phone behavior, Android
 picker compatibility, live provider accuracy or billing.
 
-Portable signing was verified on a fresh GitHub runner in
+The first portable signing check ran on a fresh GitHub runner in
 [Android APK run 48753153441](https://github.com/arbi11/kindle_service/actions/runs/48753153441).
 Nine signing checks, 60 agent checks, 52 JVM tests and release lint passed. The
 keystore and finished APK matched the original publisher certificate, the artifact

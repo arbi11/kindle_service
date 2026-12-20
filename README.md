@@ -22,6 +22,9 @@ Add your own API key when you want summaries of articles or YouTube videos.
 
 ## Android meeting assistant
 
+**[Android 0.2.12 milestone](docs/android-v0.2.12.md)** closes the 0.2.x series.
+The next Android release is planned for **0.3.0**.
+
 **The Quib for Android** provides microphone listening for in-person
 meetings, saved-recording imports and a personal live assistant on the phone.
 Use your own OpenAI API key and add project briefs, PDFs, ChatGPT or Claude
@@ -35,10 +38,16 @@ the assistant answers. For any question, you can let the assistant propose
 a [web search](ANDROID.md#web-search). Review and confirm the public query
 before any lookup, or turn off web search for the whole project.
 
-The [Files tab](ANDROID.md#meeting-files) in **v0.2.10**
-lets you attach documents before, during or after a meeting. Suggestions
+The [Files tab](ANDROID.md#meeting-files) lets you attach documents
+before, during or after a meeting. Suggestions
 and chat use that meeting’s files by default. Other project imports require
 separate opt-in for each meeting.
+
+For important recordings, [run ElevenLabs Scribe v3 on demand](ANDROID.md#enhance-a-saved-transcript)
+to get a second transcript with optional speaker labels. The original stays
+available. [Export selected files](ANDROID.md#export-selected-data) from one
+meeting, a project or the whole library. To move to another phone, make a
+[private library backup](ANDROID.md#back-up-and-restore-the-library).
 
 See [Android installation, setup and build instructions](ANDROID.md).
 Android builds are separate from the desktop release below. Signed APKs can also
