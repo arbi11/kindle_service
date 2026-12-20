@@ -14,7 +14,7 @@ public class WebResearchTest {
     @Test public void onlyPublicQueryAndSearchToolAreSentWithDiscussionSettings() {
         String query="Can I test on my iPhone? \"quoted\"\nSecond line.";
         for(String model:List.of("gpt-6.3-astra","gpt-6.2-sol","gpt-6.1-terra","gpt-6-luna")){
-            for(String preset:List.of("instant","high","max")){
+            for(String preset:List.of("instant","medium","high","max")){
                 JSONObject r=WebResearch.request(new AssistantSettings.Choice(model,preset),query);
                 assertEquals(Set.of("model","input","store","reasoning","instructions","tools",
                     "tool_choice","max_tool_calls","max_output_tokens"),J.keys(r));

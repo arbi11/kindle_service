@@ -3,13 +3,13 @@
 A standalone personal meeting assistant for in-person meetings and saved recordings.
 It runs on the phone and uses your OpenAI API account directly.
 
-**v0.2.10 (version code 12)** adds [Meeting files](#meeting-files) and two
-file access switches in **⚡ Quick prompts**.
+**v0.2.11 (version code 13)** adds **Medium** effort to both text roles and
+one-line descriptions to the three shortcuts in **⚡ Quick prompts**.
 
 ## Update The Quib on your Samsung S24
 
 1. Finish any active meeting. Keep the existing app installed and open
-   the signed v0.2.10 APK (version code 12) from My Files. The Android name
+   the signed v0.2.11 APK (version code 13) from My Files. The Android name
    changed from **quib27** to **The Quib** in v0.2.6.
 2. Choose **Update**. The signed build uses the original package ID
    `com.arbi11.quib27` and publisher certificate. If Android offers a new
@@ -54,8 +54,11 @@ and **Dismiss** share one line.
 Tap **Discuss** to keep a suggestion in focus for this meeting. The selection
 survives sending a question and reopening the meeting. Tap **×** to clear it,
 **Dismiss** to hide the suggestion, or **Discuss** on another item to switch.
-The lightning button inserts **Ask next**, **Explain** or **Impact** into
-your draft for the selected topic. Review the draft and tap the send arrow.
+In **⚡ Quick prompts**, tap anywhere on a shortcut row to insert its
+question into your draft. **Ask next** suggests a follow-up, **Explain**
+uses plain language and **Impact** asks what the point means for your
+project. With **Discuss** active, all three use the selected topic.
+Review the draft and tap the send arrow.
 
 For a follow-up like “Why?”, the assistant can use the selected suggestion,
 its cited passages, nearby earlier speech and sources from relevant prior
@@ -288,17 +291,20 @@ In **Settings**, choose a model and effort independently for **Live suggestions*
 follow-ups and web research). **Transcription** shows the fixed `gpt-transcribe`
 model for both the microphone and saved audio.
 
-The last two columns show the app's base estimates in USD per million tokens.
+Both menus show Astra, Sol, Terra and Luna in that order. Your saved
+selection stays in place. The last two columns show the app's base
+estimates in USD per million tokens.
 
 | Model | API ID | Instant effort | Uncached input | Output |
 | --- | --- | --- | ---: | ---: |
-| [GPT-6.2 Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol) | `gpt-6.2-sol` | `low` | $2 | $10 |
 | [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) | `gpt-6.3-astra` | `low` | $8 | $40 |
+| [GPT-6.2 Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol) | `gpt-6.2-sol` | `low` | $2 | $10 |
 | [GPT-6.1 Terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra) | `gpt-6.1-terra` | `none` | $1 | $5 |
 | [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna) | `gpt-6-luna` | `none` | $0.10 | $0.50 |
 
-**Instant** favors speed. **High** and **Max** request `high` and `max` reasoning
-effort and can increase latency and token use. The existing meeting timeouts and
+**Instant** favors speed. **Medium**, **High** and **Max** request `medium`,
+`high` and `max` reasoning effort. Higher effort can increase latency and
+token use. The existing meeting timeouts and
 output limits still apply, so a high-effort request can time out or finish
 without an answer. Model and effort availability depend on your OpenAI project.
 
@@ -438,10 +444,10 @@ python3 build_android.py --debug
 ```
 
 The builder runs the signing checks, agent tests, Android unit tests and release
-lint, then creates `dist/quib27-android-0.2.10-debug.apk`, its SHA-256 file and a build
+lint, then creates `dist/quib27-android-0.2.11-debug.apk`, its SHA-256 file and a build
 record. This development APK is intended for an emulator. Use the signed GitHub
 APK to update the existing phone app. A local signed build with the original
-publisher credentials omits `--debug` and produces `dist/quib27-android-0.2.10.apk`.
+publisher credentials omits `--debug` and produces `dist/quib27-android-0.2.11.apk`.
 The Gradle wrapper is pinned to Gradle 8.13 with its distribution checksum. Build
 products, generated agent assets, API keys and signing files are excluded from Git.
 
@@ -459,7 +465,7 @@ local development APK, then repeat on any signed build before delivery.
 Use the actual APK path and your Chromium executable.
 
 ```sh
-apk=dist/quib27-android-0.2.10-debug.apk
+apk=dist/quib27-android-0.2.11-debug.apk
 for screen in meeting settings web files; do
   python3 "tests/android_${screen}_ui.py" --apk "$apk" \
     --chromium /usr/bin/chromium --screens "artifacts/android-${screen}" || exit 1

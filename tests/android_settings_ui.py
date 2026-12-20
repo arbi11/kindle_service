@@ -16,8 +16,8 @@ BRIDGE = r"""
 (() => {
   const assistant = {
     models:[
-      {id:'gpt-6.2-sol',label:'GPT-6.2 Sol',instant:'low'},
       {id:'gpt-6.3-astra',label:'GPT-6.3 Astra',instant:'low'},
+      {id:'gpt-6.2-sol',label:'GPT-6.2 Sol',instant:'low'},
       {id:'gpt-6.1-terra',label:'GPT-6.1 Terra',instant:'none'},
       {id:'gpt-6-luna',label:'GPT-6 Luna',instant:'none'}
     ],
@@ -86,7 +86,8 @@ def exercise(page, screens, width):
     key = form.locator('#api-key')
     test = page.locator('[data-test-connection]')
     save = form.locator('[type=submit]')
-    model_ids = {'gpt-6.2-sol', 'gpt-6.3-astra', 'gpt-6.1-terra', 'gpt-6-luna'}
+    model_ids = ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna']
+    efforts = ['instant', 'medium', 'high', 'max']
 
     def select(name):
         return form.locator(f'select[name="{name}"]')
@@ -137,11 +138,14 @@ def exercise(page, screens, width):
         model, effort = role + '_model', role + '_effort'
         expect(select(model)).to_have_value('gpt-6.2-sol')
         expect(select(effort)).to_have_value('instant')
-        assert len(options(model)) == 4 and set(options(model)) == model_ids
-        for value in sorted(model_ids):
+        assert options(model) == model_ids
+        select(effort).select_option('medium')
+        for value in model_ids:
             select(model).select_option(value)
-            assert options(effort) == ['instant', 'high', 'max']
+            assert options(effort) == efforts
+            expect(select(effort)).to_have_value('medium')
         select(model).select_option('gpt-6.2-sol')
+        select(effort).select_option('instant')
     expect(test).to_be_enabled()
     layout('settings')
     key.fill('offline-test')
@@ -150,6 +154,10 @@ def exercise(page, screens, width):
     key.blur()
     expect(test).to_be_enabled()
     select('discussion_model').select_option('gpt-6.3-astra')
+    select('discussion_effort').select_option('medium')
+    expect(form.locator('.effort-hint')).to_contain_text('Medium')
+    expect(select('suggestions_effort')).to_have_value('instant')
+    layout('medium')
     select('discussion_effort').select_option('high')
     layout('independent')
     select('discussion_model').select_option('gpt-6.2-sol')
@@ -160,12 +168,12 @@ def exercise(page, screens, width):
     select('discussion_model').select_option('gpt-6.3-astra')
     select('discussion_effort').select_option('max')
     expect(select('suggestions_effort')).to_have_value('instant')
-    select('suggestions_effort').select_option('high')
+    select('suggestions_effort').select_option('medium')
     # A usage refresh must not reset a draft or send any settings automatically.
     page.evaluate('() => {window.unpricedWeb=true; return refreshUsage();}')
     check_usage(partial=True)
     page.evaluate('() => {window.unpricedWeb=false; return refreshUsage();}')
-    expected = dict(suggestions_model='gpt-6-luna', suggestions_effort='high',
+    expected = dict(suggestions_model='gpt-6-luna', suggestions_effort='medium',
                     discussion_model='gpt-6.3-astra', discussion_effort='max')
     for name, value in expected.items():
         expect(select(name)).to_have_value(value)
@@ -196,7 +204,7 @@ def exercise(page, screens, width):
     expect(select('discussion_effort')).to_have_value('max')
     layout('legacy')
     select('suggestions_model').select_option('gpt-6.1-terra')
-    assert options('suggestions_effort') == ['instant', 'high', 'max']
+    assert options('suggestions_effort') == efforts
     expect(test).to_be_disabled()
     page.click('#data-info summary')
     page.once('dialog', lambda dialog: dialog.accept())

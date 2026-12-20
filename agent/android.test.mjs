@@ -172,7 +172,7 @@ for(const phase of ['meeting_review','meeting_question']){
  test(`packaged browser ${phase} sends the selected model and effort over the native OpenAI transport`,async()=>{
   const run=bundledAgent();
   const cases=Object.entries(instantByModel).flatMap(([model,instant])=>
-    [instant,'high','max'].map(effort=>({model,effort})));
+    [instant,'medium','high','max'].map(effort=>({model,effort})));
   cases.push({model:'legacy-model'});
   for(const settings of cases){
    const {requests,result}=await run({phase,...settings});

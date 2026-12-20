@@ -18,12 +18,18 @@ public class AssistantSettingsTest {
         assertEquals(SOL,defaults.discussion().model());
         assertEquals("instant",defaults.suggestions().preset());
         assertEquals("low",defaults.suggestions().effort());
-        assertEquals(4,defaults.view().optJSONArray("models").length());
+    }
+
+    @Test public void modelsStayInCapabilityOrderRegardlessOfSelection(){
+        for(AssistantSettings selection:List.of(defaults,defaults.change(settings(LUNA,"medium",TERRA,"high")))){
+            var models=J.list(selection.view().optJSONArray("models"));
+            assertEquals(List.of(ASTRA,SOL,TERRA,LUNA),models.stream().map(m->m.optString("id")).toList());
+        }
     }
 
     @Test public void presetsMatchBothRolesAndResponseProbe()throws Exception{
-        for(String model:List.of(SOL,ASTRA,TERRA,LUNA)){
-            for(String preset:List.of("instant","high","max")){
+        for(String model:List.of(ASTRA,SOL,TERRA,LUNA)){
+            for(String preset:List.of("instant","medium","high","max")){
                 String instant=model.equals(SOL)||model.equals(ASTRA)?"low":"none";
                 String expected=preset.equals("instant")?instant:preset;
                 AssistantSettings updated=defaults.change(settings(model,preset,model,preset));

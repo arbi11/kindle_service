@@ -51,9 +51,9 @@ const date=v=>new Date(v).toLocaleDateString(undefined,{month:'short',day:'numer
 // Drafts and follow-up targets belong to one meeting, independently of its view.
 const topics=new Map();
 const shortcuts=[
- ['prompt','Ask next','What should I ask next?'],
- ['book','Explain','Explain the last point in plain language.'],
- ['impact','Impact','How does the last point affect our project?']
+ ['prompt','Ask next','Suggest a follow-up','What should I ask next?','What should I ask next about this topic?'],
+ ['book','Explain','In plain language','Explain the last point in plain language.','Explain this suggestion in plain language.'],
+ ['impact','Impact','Effect on our project','How does the last point affect our project?','How does this suggestion affect our project?']
 ];
 function setComposer(){
  const composer=$('#composer');if(!composer)return;
@@ -586,7 +586,6 @@ function showPrompts(){
  const active=!locked&&$('#prompts').hasAttribute('data-web-on');
  const web=`<button class="prompt-choice" type="button" data-web role="switch" aria-checked="${active}" ${locked?'disabled':''}>
   ${icon('globe')}<strong>Allow web search<small>${locked?'Off in project settings':'For this question only'}</small></strong><i aria-hidden="true"></i></button>`;
- const contextual=['What should I ask next about this topic?','Explain this suggestion in plain language.','How does this suggestion affect our project?'];
  const switches=[['meeting','clip'],['project','folder']].map(([scope,mark])=>
    `<button class="prompt-choice" type="button" data-context="${scope}" role="switch"
      aria-checked="${contextEnabled(scope)}" aria-describedby="context-help">
@@ -594,8 +593,9 @@ function showPrompts(){
  sheet('prompts','Quick prompts',`<div class="permissions">${web}${switches}
    <p class="meta" id="context-help">File access is saved for this meeting.</p>
    <p id="context-error" class="inline-error" role="alert" hidden></p></div>
-   <div class="shortcuts">${shortcuts.map(([mark,label,prompt],index)=>
-    `<button class="prompt-choice" data-ask="${esc(topics.has(route)?contextual[index]:prompt)}">${icon(mark)}${label}</button>`).join('')}</div>`);
+   <div class="shortcuts">${shortcuts.map(([mark,label,hint,prompt,focused])=>
+    `<button type="button" class="prompt-choice" data-ask="${esc(topics.has(route)?focused:prompt)}"
+      aria-label="${label}" aria-describedby="hint-${mark}">${icon(mark)}<strong>${label}</strong><span id="hint-${mark}">${hint}</span></button>`).join('')}</div>`);
  syncContext();
 }
 function showPassages(id){
@@ -744,14 +744,14 @@ function usagePanel(){
  return `<p class="meta usage-period">${esc(new Date(usage.month_start).toLocaleDateString(undefined,{month:'long',year:'numeric'}))} · this phone</p><div class="usage-amount">${usageAmount(m)}<span>${m.unpriced+m.unreported?'Partial estimate':'Estimated spend'} · USD</span></div><dl class="usage-breakdown">${usageRows()}</dl><p class="meta">${usageAmount(total)} tracked since ${esc(new Date(usage.tracking_since).toLocaleDateString())}. Earlier usage and other devices aren’t included.</p>${unknown?`<p class="meta">${number(unknown)} request${unknown===1?' has':'s have'} no price estimate. Check OpenAI for final charges.</p>`:''}${total.pending?`<p class="meta">${number(total.pending)} request${total.pending===1?'':'s'} pending.</p>`:''}<div class="usage-actions"><button class="plain" data-refresh-usage>Refresh</button><button class="plain" data-open-dashboard="pricing">OpenAI pricing ${icon('external',13)}</button></div><details id="usage-info" class="usage-info"><summary>How usage is counted</summary><p class="meta">Estimates use standard prices checked ${esc(usage.pricing_date)}. Input and output counts are in tokens. Earlier assistant totals combine older reviews and answers. Web research includes known search fees. Unrecognised models, service tiers and missing billing data stay unpriced.</p></details><div class="account-usage"><h3>Your OpenAI account</h3><div class="actions"><button class="secondary" data-open-dashboard="usage">Account usage ${icon('external',13)}</button><button class="secondary" data-open-dashboard="credits">Credit balance ${icon('external',13)}</button></div></div>`;
 }
 async function refreshUsage(){const value=await api('usage');usage=value;if(route==='#settings'&&$('#usage-panel')){const open=$('#usage-info')?.open;$('#usage-panel').innerHTML=usagePanel();if(open)$('#usage-info').open=true;}}
-const effortLabels={instant:'Instant',high:'High',max:'Max',low:'Low'};
+const effortLabels={instant:'Instant',medium:'Medium',high:'High',max:'Max',low:'Low'};
 function option(value,label,current){
  return `<option value="${esc(value)}"${value===current?' selected':''}>${esc(label)}</option>`;
 }
 function effortOptions(role,id,preferred){
  const saved=home.assistant;
  const known=saved.models.some(m=>m.id===id);
- const choices=known?['instant','high','max']:[];
+ const choices=known?['instant','medium','high','max']:[];
  if(id===saved[role+'_model']&&saved[role+'_effort']==='low')choices.unshift('low');
  const selected=choices.includes(preferred)?preferred:choices[0];
  return choices.map(value=>option(value,effortLabels[value],selected)).join('');
@@ -774,6 +774,7 @@ function syncSettings(form){
  test.disabled=!home.key_present||dirty||test.getAttribute('aria-busy')==='true';
  const choices=[form.elements.suggestions_effort.value,form.elements.discussion_effort.value];
  const hint=choices.some(v=>v==='high'||v==='max')?'Higher effort can take longer and cost more.':
+  choices.includes('medium')?'Medium gives the model more time to reason than Instant.':
   choices.every(v=>v==='low')?'Low keeps your previous setting.':'Instant uses each model’s lowest supported effort.';
  form.querySelector('.effort-hint').textContent=hint;
 }

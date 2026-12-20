@@ -36,7 +36,7 @@ export function networkResult(id,result) {
 
 function androidProvider(input,maxTokens,override) {
   const {effort='low'}=input;
-  if(!['none','low','high','max'].includes(effort))throw new Error('Invalid assistant effort.');
+  if(!['none','low','medium','high','max'].includes(effort))throw new Error('Invalid assistant effort.');
   const thinkingLevel=effort==='none'?'off':effort;
   const {model,streamFn}=publicationProvider(input,maxTokens);
   // Pi sends "off" as "none" and silently clamps "max" to "high" without a map.

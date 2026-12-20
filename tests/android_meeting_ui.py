@@ -246,9 +246,27 @@ def exercise(page, screens, width):
     page.click('#prompts')
     prompts = page.locator('dialog[open] [data-ask]')
     expect(prompts).to_have_count(3)
+    for index, (label, hint) in enumerate([
+        ('Ask next', 'Suggest a follow-up'),
+        ('Explain', 'In plain language'),
+        ('Impact', 'Effect on our project'),
+    ]):
+        button = prompts.nth(index)
+        expect(button).to_have_accessible_name(label)
+        expect(button.locator('span')).to_have_text(hint)
+        # Both parts need to fit in full on the same line, including landscape.
+        assert button.evaluate("""button => {
+            const [a,b] = Array.from(button.querySelectorAll('strong,span'));
+            const x = a.getBoundingClientRect(), y = b.getBoundingClientRect();
+            return x.right < y.left && Math.abs(x.top+x.bottom-y.top-y.bottom) < 3
+                && b.clientWidth > 0 && b.scrollWidth <= b.clientWidth + 1
+                && button.scrollWidth <= button.clientWidth + 1;
+        }"""), (width, label, hint)
     generic_prompts = prompts.evaluate_all('els=>els.map(e=>e.dataset.ask)')
+    assert generic_prompts == ['What should I ask next?', 'Explain the last point in plain language.',
+                               'How does the last point affect our project?']
     check('prompts')
-    prompts.first.click()
+    prompts.first.locator('span').click()
     expect(question).to_have_value('What should I ask next?')
     question.fill('Which reviewer should we contact? ' * 10)
     assert question.evaluate('e=>40<e.offsetHeight && e.offsetHeight<=100')

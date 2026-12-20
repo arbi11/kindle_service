@@ -32,7 +32,11 @@ history, private recordings, API keys or installed app databases.
   publisher certificate via the Android APK workflow on main. Do not create
   another app or send a separately installed build unless explicitly requested.
 
-- **The Quib for Android v0.2.10 (version code 12)** adds
+- **The Quib for Android v0.2.11 (version code 13)** lists Astra, Sol, Terra
+  and Luna in that order for both roles. Keep Sol and Instant as defaults.
+  **Medium** maps to `medium` throughout the Android client and agent.
+  The three ⚡ shortcuts show an inline description and still insert drafts.
+- **v0.2.10 (version code 12)** adds
   **Start listening → Add files first** for drafts and a [Files tab](ANDROID.md#meeting-files).
   Attachments also appear in **Project context** with their meeting names.
 - **SQLite schema 5** links sources through `meeting_files`. Each session
@@ -77,7 +81,7 @@ history, private recordings, API keys or installed app databases.
   Keep open questions and connections concise, with deeper detail via **Discuss**.
   Run the [packaged UI checks](ANDROID.md#check-the-packaged-meeting-screens)
   for meeting, settings, web and files on local and release APKs. Test the
-  Android picker, OCR and upgrade from v0.2.9 on a device separately.
+  Android picker, OCR and upgrade from v0.2.10 on a device separately.
 
 - **v0.2.7 (version code 9)** introduced one timeline with
   permanent **All**, **Transcript** and **Assistant** tabs. All opens first.
@@ -222,8 +226,8 @@ wrapper downloads its pinned distribution on first
 use. These commands build the emulator development APK. Use the signed GitHub
 build for updating the app on the S24. A debug APK has a different signing identity.
 
-The local debug output is `dist/quib27-android-0.2.10-debug.apk`. A signed build
-of this version produces `dist/quib27-android-0.2.10.apk` with
+The local debug output is `dist/quib27-android-0.2.11-debug.apk`. A signed build
+of this version produces `dist/quib27-android-0.2.11.apk` with
 `.apk.sha256` and `.build.json` files.
 Keep installers out of the source tree. Install the signed update over the
 current phone app without uninstalling.

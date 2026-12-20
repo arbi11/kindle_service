@@ -6,12 +6,14 @@ import java.util.*;
 /** Two independent text tasks. Audio uses its own transcription endpoint. */
 record AssistantSettings(Choice suggestions, Choice discussion) {
     private record Model(String id, String label, String instant) {}
+    private static final Model DEFAULT_MODEL=new Model("gpt-6.2-sol", "GPT-6.2 Sol", "low");
     private static final List<Model> MODELS=List.of(
-        new Model("gpt-6.2-sol", "GPT-6.2 Sol", "low"),
         new Model("gpt-6.3-astra", "GPT-6.3 Astra", "low"),
+        DEFAULT_MODEL,
         new Model("gpt-6.1-terra", "GPT-6.1 Terra", "none"),
         new Model("gpt-6-luna", "GPT-6 Luna", "none")
     );
+    private static final Set<String> PRESETS=Set.of("instant","medium","high","max");
 
     private static Model find(String id) {
         for(Model model:MODELS)if(model.id.equals(id))return model;
@@ -30,7 +32,7 @@ record AssistantSettings(Choice suggestions, Choice discussion) {
             // Older versions accepted free text. Keep the saved selection usable
             // without allowing a new, unrecognized model or arbitrary effort.
             if(model.equals(id)&&preset.equals(value))return this;
-            if(find(id)==null||!Set.of("instant","high","max").contains(value))
+            if(find(id)==null||!PRESETS.contains(value))
                 throw new IllegalArgumentException("Choose a listed model and reasoning effort.");
             return new Choice(id,value);
         }
@@ -41,12 +43,12 @@ record AssistantSettings(Choice suggestions, Choice discussion) {
         // Before the dropdowns every model used low. Do not silently turn it
         // off for someone who already entered a Terra or Luna ID.
         if(model==null)return new Choice(id,"low");
-        if(preset!=null&&Set.of("instant","high","max").contains(preset))return new Choice(id,preset);
+        if(preset!=null&&PRESETS.contains(preset))return new Choice(id,preset);
         return new Choice(id,"low".equals(model.instant)?"instant":"low");
     }
 
     static AssistantSettings from(Map<String,String> settings) {
-        String model=settings.getOrDefault("model",MODELS.get(0).id);
+        String model=settings.getOrDefault("model",DEFAULT_MODEL.id);
         return new AssistantSettings(
             saved(settings.getOrDefault("suggestions_model",model),settings.get("suggestions_effort")),
             saved(model,settings.get("discussion_effort")));
