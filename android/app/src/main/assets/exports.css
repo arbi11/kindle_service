@@ -1,0 +1,43 @@
+.sheet[data-page=export][open]{display:flex;flex-direction:column;max-height:92dvh;overflow:hidden}
+.sheet[data-page=export] .sheet-top{margin-bottom:0;flex:none}
+.sheet[data-page=export] #sheet-content,#export-panel{display:flex;flex-direction:column;min-height:0}
+#export-panel{font-size:14px;overflow-wrap:anywhere}
+#export-panel .export-scroll{overflow:auto;overscroll-behavior:contain;min-width:0;min-height:0}
+#export-panel fieldset{min-width:0;border:none;padding:0;margin:0}
+#export-panel input[type=checkbox]{margin:0;padding:0;width:19px;height:19px;min-height:0;flex:none;accent-color:var(--button)}
+#export-panel label,#export-panel summary{cursor:pointer;line-height:1.35;margin:0;font-size:14px}
+.export-row,.export-check,.export-group summary,.export-types summary{display:flex;align-items:center;gap:12px;min-height:44px;padding:5px 0}
+.export-row small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
+.export-size,.export-group summary small{flex:none;margin-left:auto;color:var(--muted);font-size:12px;font-weight:400;font-variant-numeric:tabular-nums}
+.export-check{position:absolute;z-index:1;left:0;top:0;width:44px}
+#export-panel details{margin:0;padding:0;border:0}
+#export-panel summary{list-style:none;color:var(--ink);font-weight:500}
+#export-panel summary::-webkit-details-marker{display:none}
+#export-panel .export-group{position:relative}
+.export-group summary{padding-left:44px;gap:7px}
+.export-group details[open]>summary svg{transform:rotate(90deg)}
+.export-nested{padding-left:19px;margin-left:9px;border-left:1px solid var(--line)}
+.export-nested .export-nested{padding-left:10px}
+#export-panel .export-nested .export-row,#export-panel .export-nested .export-group summary{font-size:13px}
+.export-master{position:relative;border-bottom:1px solid var(--line)}
+#export-panel .export-master>.export-row{font-weight:650}
+#export-panel .export-master:has(.export-types)>.export-row{margin-right:106px}
+#export-panel .export-types summary{position:absolute;right:0;top:0;gap:4px;color:var(--accent);font-weight:600;padding-left:12px}
+.export-types[open]>summary svg{transform:rotate(180deg)}
+#export-panel .export-types .export-row{font-size:13px}
+#export-panel .export-types[open]{background:var(--soft);padding:0 8px;border-radius:10px;margin:0 0 6px}
+.export-formats{display:flex;gap:12px;padding:10px 0;border-top:1px solid var(--line)}
+#export-panel .export-formats label{min-width:0;flex:1;font-size:12px;color:var(--muted)}
+.export-formats .picker{display:block;margin-top:4px}
+.export-formats .picker select{min-height:44px}
+.export-foot{border-top:1px solid var(--line);padding-top:8px;flex:none}
+#export-status{font-size:13px;font-variant-numeric:tabular-nums;color:var(--accent);font-weight:600;max-height:15dvh;overflow:auto}
+#export-status.inline-error,.export-warning{color:var(--error)}
+.export-warning{font-size:13px;margin:8px 0}
+.export-buttons{display:grid;gap:10px;grid-template-columns:1.45fr 1fr;margin-top:8px}
+.export-buttons button{padding:7px 10px}
+@media(max-height:500px) and (min-width:550px){
+ .export-foot{display:flex;gap:10px;justify-content:space-between;align-items:center}
+ .export-buttons{margin:0;flex:none}
+}
+#export-panel input:focus:not(:focus-visible){outline:none}

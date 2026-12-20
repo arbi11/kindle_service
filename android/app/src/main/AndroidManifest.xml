@@ -33,6 +33,11 @@
                 <data android:mimeType="video/*" />
             </intent-filter>
         </activity>
+        <provider android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.exports"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/export_paths" />
+        </provider>
         <service android:name=".ListeningService" android:exported="false"
             android:foregroundServiceType="microphone|dataSync" android:stopWithTask="false" />
     </application>

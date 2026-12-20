@@ -20,10 +20,12 @@ public final class MainActivity extends Activity {
     private final ExecutorService queries=Executors.newFixedThreadPool(2);
     private String pickerRequest="",pickerKind="",pickerProject="",pickerMeeting="",startRequest="";private volatile String route="";private JSONObject startValues;
     private volatile boolean visible;
+    private Transfers transfers;
+    boolean inForeground(){return visible&&!isDestroyed()&&!isFinishing();}
     private boolean importing,bridgeReady;
     private final List<String> restoredReplies=new ArrayList<>();
     private volatile String incomingError="";
-    @Override public void onCreate(Bundle saved){super.onCreate(saved);app=(QuibApp)getApplication();store=app.store;
+    @Override public void onCreate(Bundle saved){super.onCreate(saved);app=(QuibApp)getApplication();store=app.store;transfers=new Transfers(this,app,saved);
         boolean dark=(getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
         FrameLayout root=new FrameLayout(this);root.setBackgroundColor(dark?Color.rgb(16,25,22):Color.rgb(248,251,249));
         getWindow().setDecorFitsSystemWindows(false);
@@ -62,12 +64,12 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onResume(){super.onResume();visible=true;}
     @Override protected void onPause(){visible=false;if(web!=null)web.evaluateJavascript("window.pauseEvidence?.()",null);super.onPause();}
-    @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putString("picker_request",pickerRequest);out.putString("picker_kind",pickerKind);out.putString("picker_project",pickerProject);out.putString("picker_meeting",pickerMeeting);out.putString("route",route);out.putString("start_request",startRequest);if(startValues!=null)out.putString("start_values",startValues.toString());}
+    @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);transfers.save(out);out.putString("picker_request",pickerRequest);out.putString("picker_kind",pickerKind);out.putString("picker_project",pickerProject);out.putString("picker_meeting",pickerMeeting);out.putString("route",route);out.putString("start_request",startRequest);if(startValues!=null)out.putString("start_values",startValues.toString());}
     @Override protected void onDestroy(){queries.shutdown();if(web!=null){web.removeJavascriptInterface("NativeHost");web.destroy();web=null;}super.onDestroy();}
     private static String destination(String project,String meeting){
         return meeting.isEmpty()?"#project/"+project:"#meeting/"+meeting;
     }
-    private void reply(String id,Object result,Throwable error){
+    void reply(String id,Object result,Throwable error){
         JSONObject packet=error==null?J.obj("ok",true,"value",result):J.obj("ok",false,"error",app.keys.redact(error));
         String js="window.nativeReply("+JSONObject.quote(id)+","+packet.toString()+")";
         runOnUiThread(()->{
@@ -103,7 +105,7 @@ public final class MainActivity extends Activity {
             if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED&&values!=null)start(id,values);
             else reply(id,null,new IllegalArgumentException("Microphone access is needed to listen. You can still import a recording."));}}
     private void choose(String request,JSONObject values){
-        if(importing||!pickerRequest.isEmpty()){reply(request,null,new IllegalStateException("Finish adding the current files first."));return;}
+        if(importing||!pickerRequest.isEmpty()||transfers.busy()){reply(request,null,new IllegalStateException("Finish adding the current files first."));return;}
         try{
             String kind=values.getString("kind"),project=values.getString("project_id");
             String meeting=values.has("meeting_id")?values.getString("meeting_id"):"";
@@ -123,7 +125,7 @@ public final class MainActivity extends Activity {
         }catch(Exception e){clearPicker();reply(request,null,e);}
     }
     private void clearPicker(){pickerRequest="";pickerKind="";pickerProject="";pickerMeeting="";}
-    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request!=29)return;
+    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(transfers.result(request,result,data)||request!=29)return;
         // The recording may have stopped, or a notification may have changed the current route.
         // The original picker destination remains fixed for every file in the batch.
         String id=pickerRequest,kind=pickerKind,project=pickerProject,meeting=pickerMeeting;
@@ -185,6 +187,30 @@ public final class MainActivity extends Activity {
                 JSONObject values=new JSONObject(raw);String op=values.optString("op");
                 if("start".equals(op)){runOnUiThread(()->start(id,values));return;}
                 if("choose".equals(op)){runOnUiThread(()->choose(id,values));return;}
+                if(Set.of("export_files","backup_library","restore_library","enhance").contains(op)){
+                    runOnUiThread(()->{
+                        if(!inForeground()||importing||!pickerRequest.isEmpty()||transfers.busy()){
+                            reply(id,null,new IllegalStateException("Return to The Quib and finish the current file operation first."));return;
+                        }
+                        if(!op.equals("enhance")){transfers.begin(id,op,values);return;}
+                        String mid=values.optString("id","");
+                        if(!mid.matches("[0-9a-f]{32}")||!route.equals("#meeting/"+mid)){
+                            reply(id,null,new IllegalArgumentException("Reopen this meeting before enhancing it."));return;
+                        }
+                        if(!app.enhancing.compareAndSet("",mid)){
+                            reply(id,null,new IllegalStateException("An enhancement is already running."));return;
+                        }
+                        app.files.execute(()->{
+                            JSONObject response=null;
+                            Exception error=null;
+                            try{response=Enhancement.run(app,values);}
+                            catch(Exception e){error=e;}
+                            finally{app.enhancing.set("");}
+                            reply(id,response,error);
+                        });
+                    });
+                    return;
+                }
                 if("open_dashboard".equals(op)){
                     String url=switch(values.optString("target")){
                         case "usage" -> "https://platform.openai.com/usage";
@@ -203,6 +229,17 @@ public final class MainActivity extends Activity {
                             case "shared_import" -> result=app.shares.start(values.optString("id"),values.optString("project_id"),values.optJSONObject("choices"));
                             case "shared_discard" -> {app.shares.discard(values.optString("id"));result=J.obj();}
                             case "usage" -> result=store.usage();
+                            case "export_catalog" -> result=ExportPlan.catalog(store,values.getString("scope"),values.optString("id",""));
+                            case "enhanced" -> result=Enhancement.read(store,values.getString("id"));
+                            case "speaker_names" -> {
+                                if(values.getString("id").equals(app.enhancing.get()))throw new IllegalStateException("Wait for enhancement to finish.");
+                                result=Enhancement.rename(store,values);
+                            }
+                            case "eleven_save" -> {
+                                if(!app.enhancing.get().isEmpty())throw new IllegalStateException("Wait for enhancement to finish.");
+                                app.keys.setEleven(values.optBoolean("clear_key")?"":J.text(values,"key",6000,true));
+                                result=J.obj("present",app.keys.elevenPresent());
+                            }
                             case "project" -> result=store.projectView(values.optString("id"));
                             case "project_save" -> result=J.obj("id",store.saveProject(values));
                             case "prepare_meeting" -> result=J.obj("meeting_id",

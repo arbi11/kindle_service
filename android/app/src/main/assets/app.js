@@ -1,6 +1,7 @@
 'use strict';
 const $=s=>document.querySelector(s),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const marks={
+ download:'<path d="M4 15v4c0 1 .8 2 2 2h12c1 0 2-1 2-2v-4M12 3v12m-5-5 5 5 5-5"/>',
  folder:'<path d="M2.5 6V5a2 2 0 0 1 2-2H10l2 3h7.5a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2ZM3 10h18"/>',
  external:'<path d="M6 18 18 6M7 6h11v11" stroke-width="2.25"/>',
  globe:'<circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4" ry="9.5"/><path d="M3 12h18"/>',
@@ -38,6 +39,14 @@ window.nativeReply=(id,packet)=>{
  const p=pending.get(id);
  if(!p){
   // Android may recreate the WebView while the picker or permission prompt is open.
+  if(id.startsWith('restored-transfer-')){
+   ready.then(async()=>{
+    if(!packet.ok)return notice(packet.error,true);
+    if(packet.value.cancelled)return;
+    if(id==='restored-transfer-restore_library')await load();
+    toast(packet.value.message);
+   });return;
+  }
   const restored=/^restored-(picker|start)-(#(?:project|meeting)\/[0-9a-f]{32})$/.exec(id);
   if(restored)ready.then(()=>restoreResult(restored[1],restored[2],packet)).catch(e=>notice(e.message,true));
   return;
@@ -193,7 +202,7 @@ function renderBar(){
  $('#back').innerHTML=icon('back',25);
  $('#bar-content').innerHTML=`${!route?`<img class="q-mark" src="icon.svg" alt="The Quib">`:''}<h1>${esc(title)}</h1>`+
  (!route?`<a class="plain" href="#new" aria-label="New project">${icon('plus')}New</a><a class="tool" href="#settings" aria-label="Settings">${icon('settings',22)}</a>`:
- projectOpen?`<a class="plain" href="#edit/${project.project.id}" aria-label="Project settings and brief">${icon('edit',16)}Edit</a>`:
+ projectOpen?`<a class="plain" href="#edit/${project.project.id}" aria-label="Project settings and brief">${icon('edit',16)}Edit</a><button class="tool" id="project-menu" aria-label="Project menu" aria-haspopup="dialog">${icon('menu',20)}</button>`:
  meetingOpen?`<div id="live-meta"></div><div id="meeting-controls"></div><button class="tool" id="meeting-menu" aria-label="Meeting menu" aria-haspopup="dialog">${icon('menu',20)}</button>`:'');
 }
 function homePage(){
@@ -361,6 +370,7 @@ function meetingPage(){
  return `<div id="meeting-error"></div>
   <nav id="view-tools" aria-label="Meeting view">${Object.entries(views).map(([key,title])=>
    `<button data-layout="${key}" aria-controls="assistant-feed" aria-pressed="${key===view}">${key==='all'?icon('wave',17):''}${title}${key==='files'?` <span id="file-count" aria-live="polite">${session.files?.length||0}</span>`:''}</button>`).join('')}</nav>
+  <div id="version-tools" role="group" aria-label="Transcript version" hidden></div>
   <section id="assistant-feed" tabindex="0"></section>
   <div id="revert" hidden><span role="status">Suggestion dismissed</span><button id="undo">Undo</button></div>
   <div id="composer"></div>`;
@@ -460,6 +470,7 @@ function speechRows(parts){
  });
 }
 function feed(){
+ if(view==='transcript'&&enhancedCopy)return enhancedRows();
  if(view==='files')return meetingFiles();
  const parts=view==='assistant'?[]:transcriptParts();
  const before=parts[0]?.ordinal;
@@ -482,6 +493,7 @@ function feed(){
  return loadMore+`<p class="empty">${message}</p>`;
 }
 function feedState(){
+ if(view==='transcript')return JSON.stringify([session.meeting.enhanced_at,enhancedCopy?.revision,enhancedCopy?null:session.segments]);
  if(view==='files')return JSON.stringify(session.files||[]);
  return JSON.stringify([session.cards,session.questions,session.meeting.capture_active,session.meeting.status,
   view==='assistant'?null:session.segments]);
@@ -495,6 +507,7 @@ function position(el){
 function renderFeed(saved){
  const el=$('#assistant-feed');if(!el)return;
  const target=saved||position(el);
+ versionTools();
  el.dataset.view=view;
  el.setAttribute('aria-label',view==='all'?'Meeting timeline':views[view]);
  el.innerHTML=feed();
@@ -522,7 +535,7 @@ function sheet(name,title,html){
 }
 function showMenu(){
  const {earlier,more}=notes();
- sheet('menu',session.meeting.title,`<button class="prompt-choice" data-history>${icon('history')}Earlier suggestions<span>${earlier.length+more}</span></button>`);
+ sheet('menu',session.meeting.title,`${meetingTools()}<button class="prompt-choice" data-history>${icon('history')}Earlier suggestions<span>${earlier.length+more}</span></button>`);
 }
 function showHistory(keep=false){
  const {earlier,more}=notes(),el=$('#meeting-sheet');
@@ -687,6 +700,9 @@ for(const d of document.querySelectorAll('.sheet')){
 function refreshMeeting(next){
  const prev=session;
  session=next;meetingStatus();
+ if(enhancedCopy&&next.meeting.enhanced_at>enhancedCopy.revision)enhancedCopy=null;
+ if($('#meeting-sheet[open][data-page=menu]')&&(prev.meeting.status!==next.meeting.status||
+    prev.meeting.enhancing!==next.meeting.enhancing||prev.meeting.enhanced_at!==next.meeting.enhanced_at))showMenu();
  syncContext();
  if(next.meeting.web_mode!=='ask')allowWeb(false);
  if(!savingTopic&&JSON.stringify(prev.meeting.focus)!==JSON.stringify(next.meeting.focus)){
@@ -723,15 +739,15 @@ const number=n=>new Intl.NumberFormat().format(n||0);
 function usageAmount(row){return row.requests>0&&!row.priced_requests?'—':money(row.estimated_usd);}
 function usageRows(){
  const groups=[
-  ['transcription','Transcription'],['suggestions','Live suggestions'],['discussion','Discussion'],
+  ['transcription','Transcription'],['scribe','Scribe v3 · ElevenLabs'],['suggestions','Live suggestions'],['discussion','Discussion'],
   ['web_search','Web research'],['connection_test','Connection tests'],['assistant','Earlier assistant']
  ];
  return groups.map(([kind,label])=>{
   const row=usage.by_kind.find(g=>g.kind===kind);
-  if(!row&&['assistant','connection_test'].includes(kind))return '';
+  if(!row&&['assistant','connection_test','scribe'].includes(kind))return '';
   const count=row?.requests||0;
   const requests=number(count)+(count===1?' request':' requests');
-  const info=kind==='transcription'?((row?.audio_seconds||0)/60).toLocaleString(undefined,{maximumFractionDigits:1})+' min':
+  const info=['transcription','scribe'].includes(kind)?((row?.audio_seconds||0)/60).toLocaleString(undefined,{maximumFractionDigits:1})+' min':
     number(row?.input_tokens)+' in · '+number(row?.output_tokens)+' out';
   const partial=row&&row.priced_requests>0&&row.priced_requests<count;
   return `<div><dt>${label}<span>${requests}${count?' · '+info:''}${partial?' · Partial':''}</span></dt>
@@ -741,7 +757,7 @@ function usageRows(){
 function usagePanel(){
  if(!usage)return '<p class="meta">Usage unavailable. <button class="plain" data-refresh-usage>Try again</button></p>';
  const m=usage.month,total=usage.total,unknown=total.unpriced+total.unreported;
- return `<p class="meta usage-period">${esc(new Date(usage.month_start).toLocaleDateString(undefined,{month:'long',year:'numeric'}))} · this phone</p><div class="usage-amount">${usageAmount(m)}<span>${m.unpriced+m.unreported?'Partial estimate':'Estimated spend'} · USD</span></div><dl class="usage-breakdown">${usageRows()}</dl><p class="meta">${usageAmount(total)} tracked since ${esc(new Date(usage.tracking_since).toLocaleDateString())}. Earlier usage and other devices aren’t included.</p>${unknown?`<p class="meta">${number(unknown)} request${unknown===1?' has':'s have'} no price estimate. Check OpenAI for final charges.</p>`:''}${total.pending?`<p class="meta">${number(total.pending)} request${total.pending===1?'':'s'} pending.</p>`:''}<div class="usage-actions"><button class="plain" data-refresh-usage>Refresh</button><button class="plain" data-open-dashboard="pricing">OpenAI pricing ${icon('external',13)}</button></div><details id="usage-info" class="usage-info"><summary>How usage is counted</summary><p class="meta">Estimates use standard prices checked ${esc(usage.pricing_date)}. Input and output counts are in tokens. Earlier assistant totals combine older reviews and answers. Web research includes known search fees. Unrecognised models, service tiers and missing billing data stay unpriced.</p></details><div class="account-usage"><h3>Your OpenAI account</h3><div class="actions"><button class="secondary" data-open-dashboard="usage">Account usage ${icon('external',13)}</button><button class="secondary" data-open-dashboard="credits">Credit balance ${icon('external',13)}</button></div></div>`;
+ return `<p class="meta usage-period">${esc(new Date(usage.month_start).toLocaleDateString(undefined,{month:'long',year:'numeric'}))} · this phone</p><div class="usage-amount">${usageAmount(m)}<span>${m.unpriced+m.unreported?'Partial estimate':'Estimated spend'} · USD</span></div><dl class="usage-breakdown">${usageRows()}</dl><p class="meta">${usageAmount(total)} tracked since ${esc(new Date(usage.tracking_since).toLocaleDateString())}. Earlier usage and other devices aren’t included.</p>${unknown?`<p class="meta">${number(unknown)} request${unknown===1?' has':'s have'} no price estimate. Check your provider for final charges.</p>`:''}${total.pending?`<p class="meta">${number(total.pending)} request${total.pending===1?'':'s'} pending.</p>`:''}<div class="usage-actions"><button class="plain" data-refresh-usage>Refresh</button><button class="plain" data-open-dashboard="pricing">OpenAI pricing ${icon('external',13)}</button></div><details id="usage-info" class="usage-info"><summary>How usage is counted</summary><p class="meta">Estimates use standard prices checked ${esc(usage.pricing_date)}. Input and output counts are in tokens. Scribe v3 uses an estimated $0.20 per hour before credits. Earlier assistant totals combine older reviews and answers. Web research includes known search fees. Unrecognised models, service tiers and missing billing data stay unpriced.</p></details><div class="account-usage"><h3>Your OpenAI account</h3><div class="actions"><button class="secondary" data-open-dashboard="usage">Account usage ${icon('external',13)}</button><button class="secondary" data-open-dashboard="credits">Credit balance ${icon('external',13)}</button></div></div>`;
 }
 async function refreshUsage(){const value=await api('usage');usage=value;if(route==='#settings'&&$('#usage-panel')){const open=$('#usage-info')?.open;$('#usage-panel').innerHTML=usagePanel();if(open)$('#usage-info').open=true;}}
 const effortLabels={instant:'Instant',medium:'Medium',high:'High',max:'Max',low:'Low'};
@@ -804,11 +820,12 @@ function settingsPage(){return `<section class="model-settings" aria-labelledby=
   </div>
  </form>
  </section>
+ ${librarySettings()}
  <section class="panel panel-context usage-section" aria-labelledby="usage-heading"><h2 id="usage-heading">API usage</h2><div id="usage-panel">${usagePanel()}</div></section>
- <details class="panel panel-history app-info" id="data-info"><summary><h2>Data &amp; app info</h2></summary><div class="data-notes"><p>Projects and recordings stay on this phone. Audio and selected context go directly to OpenAI for transcription and replies. Web search sends only the query you review. Sources open in your browser. API calls use your OpenAI account.</p><p>Your API key is encrypted using Android Keystore.</p><p>Files are read on this phone. Google ML Kit may send diagnostic and usage metrics to Google. OCR can misread text; check important numbers in the original. Charts and diagrams aren’t interpreted.</p><p>Up to 20 unique files or chats per project, including meeting files. PDFs support up to 50 MB and 300 pages. Other files support up to 32 MB. Text extraction is limited to 500,000 characters per document. Recordings support up to 300 MB and 6 hours.</p>${home.key_present?'<button class="plain" data-clear-key>Remove API key</button>':''}</div></details><p class="meta app-version">The Quib · ${esc(home.version)}</p>`;}
+ <details class="panel panel-history app-info" id="data-info"><summary><h2>Data &amp; app info</h2></summary><div class="data-notes"><p>Projects and recordings stay on this phone. Audio and selected context go directly to OpenAI for transcription and replies. Web search sends only the query you review. Sources open in your browser. Optional enhancement sends the recording to ElevenLabs only when you confirm. Exports stay local until you choose where to send them.</p><p>Your API keys are encrypted using Android Keystore.</p><p>Files are read on this phone. Google ML Kit may send diagnostic and usage metrics to Google. OCR can misread text; check important numbers in the original. Charts and diagrams aren’t interpreted.</p><p>Up to 20 unique files or chats per project, including meeting files. PDFs support up to 50 MB and 300 pages. Other files support up to 32 MB. Text extraction is limited to 500,000 characters per document. Recordings support up to 300 MB and 6 hours.</p>${home.key_present?'<button class="plain" data-clear-key>Remove API key</button>':''}</div></details><p class="meta app-version">The Quib · ${esc(home.version)}</p>`;}
 async function load(){if(loading)return;loading=true;const requestedRoute=location.hash;pauseEvidence();
  for(const d of document.querySelectorAll('dialog[open]'))d.close();
- clearTimeout(undoTimer);positions.clear();view='all';olderCards=[];olderSegments=[];feedSignature='';controlsSignature='';
+ clearTimeout(undoTimer);positions.clear();enhancedCopy=null;view='all';olderCards=[];olderSegments=[];feedSignature='';controlsSignature='';
  try{home=await api('home');if(home.share_error)notice(home.share_error,true);route=requestedRoute;NativeHost.route(route);$('#back').hidden=!route;
   let html;
   if(route==='#settings'){try{usage=await api('usage');}catch{usage=null;}html=settingsPage();}else if(route==='#new')html=projectForm();

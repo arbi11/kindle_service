@@ -12,7 +12,7 @@ import java.util.regex.*;
 
 final class Store extends SQLiteOpenHelper {
     final Context app;
-    Store(Context context){super(context,"quib27.sqlite3",null,5);app=context.getApplicationContext();setWriteAheadLoggingEnabled(true);}
+    Store(Context context){super(context,"quib27.sqlite3",null,6);app=context.getApplicationContext();setWriteAheadLoggingEnabled(true);}
     @Override public void onConfigure(SQLiteDatabase db){db.setForeignKeyConstraintsEnabled(true);}
     @Override public void onCreate(SQLiteDatabase db){
         String[] schema={
@@ -34,12 +34,19 @@ final class Store extends SQLiteOpenHelper {
         addResearch(db);
         addDiscussion(db);
         addMeetingFiles(db);
+        addEnhancement(db);
     }
     @Override public void onUpgrade(SQLiteDatabase db,int oldVersion,int newVersion){
         if(oldVersion<2)createUsage(db);
         if(oldVersion<3)addResearch(db);
         if(oldVersion<4)addDiscussion(db);
         if(oldVersion<5)addMeetingFiles(db);
+        if(oldVersion<6)addEnhancement(db);
+    }
+    private static void addEnhancement(SQLiteDatabase db){
+        db.execSQL("CREATE INDEX question_meeting ON questions(meeting_id,created_at)");
+        db.execSQL("CREATE TABLE enhanced(meeting_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,"+
+            "payload TEXT NOT NULL,created_at INTEGER NOT NULL)");
     }
     private static void addMeetingFiles(SQLiteDatabase db){
         db.execSQL("ALTER TABLE sessions ADD COLUMN meeting_context INTEGER NOT NULL DEFAULT 1 CHECK(meeting_context IN (0,1))");
@@ -129,6 +136,7 @@ final class Store extends SQLiteOpenHelper {
     JSONObject session(String id){return one("SELECT * FROM sessions WHERE id=?",id);}
     File folder(String id){if(!id.matches("[0-9a-f]{32}"))throw new IllegalArgumentException("Invalid recording.");File file=new File(app.getFilesDir(),"recordings/"+id);if(!file.isDirectory()&&!file.mkdirs())throw new IllegalStateException("Recording storage is unavailable.");return file;}
     JSONObject home(){return J.obj("version",BuildConfig.VERSION_NAME,"assistant",assistant().view(),"key_present",((QuibApp)app).keys.present(),
+        "eleven_present",((QuibApp)app).keys.elevenPresent(),
         "projects",J.array(rows("SELECT p.id,p.title,count(s.id) AS meetings,max(s.created_at) AS last_call FROM projects p LEFT JOIN sessions s ON s.project_id=p.id AND s.status!='draft' GROUP BY p.id ORDER BY p.created_at DESC")),
         "active",J.array(rows("SELECT id,project_id,title,status,duration,processed,error,capture_active FROM sessions WHERE capture_active=1 OR status IN ('processing','importing','starting')")));}
     String startUsage(String kind,String model){String id=J.id();insert("api_usage",J.obj("id",id,"kind",kind,"model",model,"status","started","created_at",System.currentTimeMillis()));return id;}
@@ -290,6 +298,9 @@ final class Store extends SQLiteOpenHelper {
     }
     synchronized JSONObject sessionView(String id){JSONObject s=session(id);s.remove("original_file");
         J.put(s,"web_mode",webMode(id));
+        // Poll just the revision. Fetch the transcript only when the reader opens it.
+        J.put(s,"enhanced_at",one("SELECT coalesce(max(created_at),0) AS revision FROM enhanced WHERE meeting_id=?",id).optLong("revision"));
+        J.put(s,"enhancing",id.equals(((QuibApp)app).enhancing.get()));
         List<JSONObject> focus=rows("SELECT id,title FROM cards WHERE id=? AND meeting_id=? AND status!='dismissed'",s.optString("focus_card"),id);
         J.put(s,"focus",focus.isEmpty()?JSONObject.NULL:focus.get(0));
         String projectId=s.optString("project_id");

@@ -1,0 +1,163 @@
+package com.arbi11.quib27;
+
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.*;
+import java.util.zip.*;
+import org.json.JSONObject;
+import org.junit.*;
+import org.junit.rules.TemporaryFolder;
+import static org.junit.Assert.*;
+
+public class BackupArchiveTest {
+    @Rule public TemporaryFolder tmp = new TemporaryFolder();
+    private File home, document, recording, archive;
+    private final String project = J.id(), meeting = J.id(), source = J.id();
+    private final String clip = "recordings/" + meeting + "/clip-000001.wav";
+    private final String payload = "{\"model\":\"scribe_v3\",\"text\":\"Corrected\",\"turns\":[]}";
+    private final Map<String,JSONObject> data = new LinkedHashMap<>();
+
+    @Before public void makeLibrary() throws Exception {
+        home = tmp.newFolder();
+        document = new File(home, "attachments/" + J.id() + ".pdf");
+        recording = new File(home,clip);
+        assertTrue(document.getParentFile().mkdirs());
+        assertTrue(recording.getParentFile().mkdirs());
+        Files.write(document.toPath(),"private attachment".getBytes(StandardCharsets.UTF_8));
+        Files.write(recording.toPath(),"recording bytes".getBytes(StandardCharsets.UTF_8));
+        Files.write(new File(home,"unrelated").toPath(),"Never include this".getBytes(StandardCharsets.UTF_8));
+        data.put("projects",J.obj("id",project,"title","Quarterly 東京","brief","Finance","brief_source_id","","web_mode","ask","created_at",1));
+        data.put("sources",J.obj("id",source,"project_id",project,"kind","pdf","title","Report.pdf","url","",
+            "file",document.getPath(),"digest","example","detail","{}","created_at",2));
+        data.put("sessions",J.obj("id",meeting,"project_id",project,"title","My call","mode","microphone","status","done",
+            "capture_active",0,"prepared",0,"duration",12.75,"processed",12.75,"error","","capture_error","","capture_note","",
+            "original_file","","created_at",3,"focus_card","","project_context",0,"meeting_context",1));
+        data.put("meeting_files",J.obj("meeting_id",meeting,"source_id",source,"added_at",4));
+        data.put("evidence",J.obj("id","seg_"+meeting+"_1","project_id",project,"meeting_id",meeting,"context_id",null,
+            "ordinal",1,"locator","Recording","role","meeting","text","Original","start",0.0,"end",12.75,
+            "file",recording.getPath(),"captured_at",5,"transcribed",1,"reviewed",1));
+        data.put("questions",J.obj("id",J.id(),"meeting_id",meeting,"question","What changed?","status","done",
+            "answer","The balance.","citations","[]","error","","elapsed",8.375,"audio_until",0,"created_at",6,
+            "web_search",0,"web_allowed",1,"web_query","","web_approved",0,"web_links","[]","file_scope",source));
+        data.put("enhanced",J.obj("meeting_id",meeting,"payload",payload,"created_at",7));
+        archive = tmp.newFile();
+    }
+
+    private void save() throws Exception {
+        try (BackupArchive writer = new BackupArchive(home)) {
+            writer.write(archive,(table,columns,emit) -> {
+                assertFalse(Set.of("settings","api_usage").contains(table));
+                if (data.containsKey(table)) emit.accept(new JSONObject(data.get(table).toString()));
+            });
+        }
+    }
+
+    @Test public void rejectUnreadableEnhancementData() throws Exception {
+        JSONObject bad=J.obj("model","scribe_v3","text","Hello","turns",new org.json.JSONArray().put("invalid"));
+        data.get("enhanced").put("payload",bad.toString());
+        assertThrows(IOException.class,this::save);
+    }
+
+    @Test public void restoresLibraryAndMediaWithNewPrivatePaths() throws Exception {
+        save();
+        try (ZipFile zip = new ZipFile(archive)) {
+            assertEquals(4,zip.size());
+            assertNull(zip.getEntry("unrelated"));
+            byte[] bytes = zip.getInputStream(zip.entries().nextElement()).readAllBytes();
+            assertFalse(new String(bytes,StandardCharsets.UTF_8).contains(home.getPath()));
+        }
+        File phone = tmp.newFolder();
+        Map<String,JSONObject> rows = new LinkedHashMap<>();
+        try (BackupArchive reader = new BackupArchive(phone)) {
+            JSONObject result = reader.read(archive,rows::put);
+            assertEquals(1,result.getInt("projects"));
+            assertEquals(1,result.getInt("meetings"));
+            assertEquals(2,result.getInt("files"));
+            reader.commitFiles();
+        }
+        assertEquals(data.keySet(),rows.keySet());
+        assertEquals("Quarterly 東京",rows.get("projects").getString("title"));
+        assertEquals(source,rows.get("meeting_files").getString("source_id"));
+        assertEquals("The balance.",rows.get("questions").getString("answer"));
+        assertEquals(source,rows.get("questions").getString("file_scope"));
+        assertEquals("Original",rows.get("evidence").getString("text"));
+        assertEquals(payload,rows.get("enhanced").getString("payload"));
+        assertEquals(12.75,rows.get("evidence").getDouble("end"),0.0);
+        assertTrue(rows.get("evidence").isNull("context_id"));
+        assertEquals(new File(phone,clip).getPath(),rows.get("evidence").getString("file"));
+        assertEquals("recording bytes",new String(Files.readAllBytes(new File(phone,clip).toPath()),StandardCharsets.UTF_8));
+        File restored = new File(rows.get("sources").getString("file"));
+        assertEquals(new File(phone,"attachments"),restored.getParentFile());
+        assertEquals("private attachment",new String(Files.readAllBytes(restored.toPath()),StandardCharsets.UTF_8));
+        assertNotEquals(document.getName(),restored.getName());
+    }
+
+    @Test public void failedCommitRollsBackOnlyNewFiles() throws Exception {
+        save();
+        File phone = tmp.newFolder();
+        File local = new File(phone,clip);
+        assertTrue(local.getParentFile().mkdirs());
+        Files.write(local.toPath(),"keep".getBytes(StandardCharsets.UTF_8));
+        try (BackupArchive reader = new BackupArchive(phone)) {
+            assertThrows(IOException.class, () -> reader.read(archive,(t,r)->{}));
+        }
+        assertEquals("keep",new String(Files.readAllBytes(local.toPath()),StandardCharsets.UTF_8));
+        assertFalse(new File(phone,"attachments").exists());
+        File empty = tmp.newFolder();
+        try (BackupArchive reader = new BackupArchive(empty)) {
+            reader.read(archive,(t,r)->{});
+            // Simulate a transaction failure after validation.
+        }
+        assertArrayEquals(new String[0],empty.list());
+    }
+
+    private File rewritten(boolean escape) throws Exception {
+        File bad = tmp.newFile();
+        try (ZipFile zip = new ZipFile(archive); ZipOutputStream out = new ZipOutputStream(new FileOutputStream(bad))) {
+            for (ZipEntry entry : Collections.list(zip.entries())) {
+                boolean attachment = entry.getName().endsWith(".pdf");
+                out.putNextEntry(new ZipEntry(attachment && escape ? "../outside.pdf" : entry.getName()));
+                if (attachment && !escape) out.write(1);
+                else zip.getInputStream(entry).transferTo(out);
+                out.closeEntry();
+            }
+        }
+        return bad;
+    }
+
+    @Test public void rejectsChangedMediaEvenWhenZipCrcIsValidAndRejectsTraversal() throws Exception {
+        save();
+        for (boolean escape : new boolean[]{false,true}) {
+            File phone = tmp.newFolder(), bad = rewritten(escape);
+            try (BackupArchive reader = new BackupArchive(phone)) {
+                assertThrows(IOException.class, () -> reader.read(bad,(t,r)->{}));
+            }
+            assertArrayEquals(new String[0],phone.list());
+            assertFalse(new File(phone,"../outside.pdf").exists());
+        }
+    }
+
+    @Test public void refusesMalformedNestedContentAndActiveWork() throws Exception {
+        data.get("enhanced").put("payload","[]");
+        assertThrows(IOException.class,this::save);
+        data.get("enhanced").put("payload",payload);
+        data.get("questions").put("status","thinking");
+        assertThrows(IOException.class,this::save);
+        data.get("questions").put("status","done");
+        data.get("questions").put("citations","[".repeat(90)+"]".repeat(90));
+        assertThrows(IOException.class,this::save);
+    }
+
+    @Test public void rejectsPartialZipUnexpectedFilesAndOversizedInput() throws Exception {
+        save();
+        File phone = tmp.newFolder();
+        try (RandomAccessFile cut = new RandomAccessFile(archive,"rw")) { cut.setLength(cut.length()-35); }
+        try (BackupArchive reader = new BackupArchive(phone)) {
+            assertThrows(IOException.class, () -> reader.read(archive,(t,r)->{}));
+        }
+        data.get("sources").put("file",new File(home,"unrelated").getPath());
+        assertThrows(IOException.class,this::save);
+        assertThrows(IOException.class,()->BackupArchive.copy(new ByteArrayInputStream(new byte[32]),new ByteArrayOutputStream(),16));
+    }
+}
