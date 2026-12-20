@@ -21,7 +21,7 @@ SIZES = [(390, 690, 'dark'), (320, 650, 'light'), (740, 360, 'dark')]
 BRIDGE = r"""
 (() => {
   const now = Date.now(), started = now - 522000, pid = '1'.repeat(32);
-  const project = {id:pid, title:'Portfolio review', brief:'Hidden brief for regression test'};
+  const project = {id:pid, title:'Portfolio review', web_mode:'ask', brief:'Hidden brief for regression test'};
   const meetings = ['Pricing exceptions','Weekly review','Data handoff'].map((title,i) => ({
     id:String(i+2).repeat(32), title, project_id:pid, status:'done', capture_active:0,
     created_at:started-(i+1)*86400000, duration:522
@@ -44,9 +44,14 @@ BRIDGE = r"""
   }];
   const cards = [
     {id:'9'.repeat(32), kind:'ask', status:'open', updated_at:started+521000,
+     timeline_at:segments[2].captured_at, source_end:segments[2].end, earlier:false,
      title:'Who signs off if the balances change after noon?', text:'Confirm the reviewer before the upload.',
      citations:[cite(2)]},
+    {id:'e'.repeat(32), kind:'ask', status:'open', updated_at:started+521500,
+     timeline_at:started+60000, source_end:60, earlier:true,
+     title:'Who maintains the inventory?', text:'Confirm the owner.', citations:[]},
     {id:'a'.repeat(32), kind:'ask', status:'resolved', updated_at:started+490000,
+     timeline_at:segments[1].captured_at, source_end:segments[1].end, earlier:true,
      title:'When is the file due?', text:'By noon.', citations:[cite(1)]}
   ];
   window.requests = [];
@@ -75,21 +80,32 @@ BRIDGE = r"""
       case 'meeting': {
         const shown = cards.filter(c => c.status !== 'dismissed');
         const waiting = segments.filter(s => !s.transcribed).length;
-        return {meeting:meetings.find(m=>m.id===x.id), questions, cards:shown,
+        return {meeting:{focus:null,web_mode:project.web_mode,...meetings.find(m=>m.id===x.id)}, questions, cards:shown,
           card_total:shown.length, segments:[...segments].reverse(),
           transcribed_through:waiting ? 567 : meetings[0].duration,
           transcription_pending:waiting, pending:waiting};
       }
       case 'source': return {...segments.find(s=>s.id===x.id), meeting_id:meetings[0].id,
                              role:'meeting', source_title:'Tape review'};
+      case 'set_topic': {
+        const m=meetings.find(m=>m.id===x.meeting_id);
+        const card=cards.find(c=>c.id===x.discussion_id);
+        if (!m || (x.discussion_id!=='' && !card)) throw Error('Unknown selection');
+        m.focus=card ? {id:card.id,title:card.title} : null;
+        return {};
+      }
       case 'ask':
-        questions.push({...questions[0], id:'d'.repeat(32), question:x.question, created_at:Date.now(),
+        questions.push({...questions[0], id:String(questions.length+4).repeat(32),
+          question:x.question, created_at:Date.now(),
           answer:'Ask the reviewer to confirm before noon.', citations:[cite(2)],
           discussion_title:cards.find(c=>c.id===x.discussion_id)?.title});
+        // Reprocessing the original suggestion must not move it after this follow-up.
+        cards[0].updated_at=Date.now()+500;
         return {question_id:questions.at(-1).id};
       case 'card_action':
         if (!['dismiss','undo'].includes(x.action)) throw Error(x.action);
         cards.find(c=>c.id===x.id).status = x.action==='dismiss' ? 'dismissed' : 'open';
+        if (x.action==='dismiss' && meetings[0].focus?.id===x.id) meetings[0].focus=null;
         return {};
       case 'stop':
         Object.assign(meetings[0], {capture_active:0, status:'done'});
@@ -149,13 +165,14 @@ def exercise(page, screens, width):
         assert page.locator('#ask-form').evaluate('e=>e.offsetHeight<=50'), 'Keep empty composer to one row'
         text = feed.inner_text().lower()
         for removed in ('quib27', 'the quib', 'ai suggestion', 'supporting passages',
-                        'earlier notes', 'when is the file due?'):
+                        'earlier notes', 'when is the file due?', 'who maintains the inventory?'):
             assert removed not in text, (stage, removed)
         if name == 'transcript':
             expect(feed.locator('.hint,.chat')).to_have_count(0)
         else:
             expect(feed.locator('.hint .note-bar [data-action=dismiss]')).to_be_visible()
             expect(feed.locator('.hint .note-bar [data-refs]')).to_be_visible()
+            expect(feed.locator('.hint .note-bar [data-refs]')).to_contain_text('08:42')
             expect(feed.locator('.hint .title-line [data-discuss]')).to_be_visible()
             assert feed.locator('.hint .note-bar').evaluate('e=>e.offsetHeight<=46'), 'Suggestion actions wrapped'
             expect(feed.locator('.chat.answer [data-refs]').first).to_be_visible()
@@ -207,6 +224,7 @@ def exercise(page, screens, width):
     page.click('#meeting-menu')
     page.click('[data-history]')
     expect(page.locator('dialog[open]').last).to_contain_text('When is the file due?')
+    expect(page.locator('dialog[open]').last).to_contain_text('Who maintains the inventory?')
     check('history')
     close_dialogs()
     feed.locator('.chat.answer [data-refs]').click()
@@ -220,6 +238,7 @@ def exercise(page, screens, width):
     page.click('#prompts')
     prompts = page.locator('dialog[open] [data-ask]')
     expect(prompts).to_have_count(3)
+    generic_prompts = prompts.evaluate_all('els=>els.map(e=>e.dataset.ask)')
     check('prompts')
     prompts.first.click()
     expect(question).to_have_value('What should I ask next?')
@@ -238,7 +257,16 @@ def exercise(page, screens, width):
     page.click('[data-clear-topic]')
     expect(page.locator('#topic')).to_be_hidden()
     expect(question).to_have_value(draft)
+    # Select an earlier topic and switch back without losing the current draft.
+    page.click('#meeting-menu')
+    page.click('[data-history]')
+    page.locator('dialog[open] .hint').filter(has_text='Who maintains').locator('[data-discuss]').click()
+    expect(page.locator('#topic')).to_contain_text('Who maintains')
     feed.locator('[data-discuss]').click()
+    expect(page.locator('#topic')).to_contain_text('Who signs off')
+    expect(question).to_have_value(draft)
+    assert [r['discussion_id'] for r in page.evaluate("requests.filter(x=>x.op==='set_topic')")] == [
+        '9'*32, '', 'e'*32, '9'*32]
     assert not page.evaluate("requests.some(x=>x.op==='ask')"), 'Draft sent without a user submit'
     check('discuss')
     page.click('#ask-form [type=submit]')
@@ -247,8 +275,28 @@ def exercise(page, screens, width):
     assert len(sent) == 1 and sent[0]['question'] == draft and sent[0]['discussion_id'] == '9'*32, sent
     expect(question).to_have_value('')
     expect(feed.locator('.chat.user .linked')).to_contain_text('Who signs off')
+    expect(page.locator('#topic')).to_contain_text('Who signs off')
+    assert feed.locator('.hint,.chat.user').evaluate_all(
+        "els=>els.map(e=>e.matches('.hint'))") == [False, True, False], 'Updated card jumped to the bottom'
+    check('follow-up')
+    for index, original in enumerate(generic_prompts):
+        page.click('#prompts')
+        prompts.nth(index).click()
+        expect(question).not_to_have_value('')
+        assert question.input_value() != original, 'Expected a prompt about the selected discussion'
+        assert page.evaluate("requests.filter(x=>x.op==='ask').length") == 1
+        question.fill('')
+    follow_up = 'What should we ask that reviewer?'
+    question.fill(follow_up)
+    page.click('#ask-form [type=submit]')
+    expect(feed).to_contain_text(follow_up)
+    sent = page.evaluate("requests.filter(x=>x.op==='ask')")
+    assert len(sent) == 2 and sent[-1]['discussion_id'] == '9'*32
+    expect(page.locator('#topic')).to_contain_text('Who signs off')
+    expect(feed.locator('.chat.user .linked')).to_have_count(1)
     feed.locator('[data-action=dismiss]').click()
     expect(feed.locator('.hint')).to_have_count(0)
+    expect(page.locator('#topic')).to_be_hidden()
     page.click('#undo')
     expect(feed.locator('.hint')).to_have_count(1)
 

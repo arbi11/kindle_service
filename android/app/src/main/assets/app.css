@@ -243,3 +243,30 @@ main:has(.model-settings){padding-block-start:14px}
  #web-query{height:64px}
  #web-form .meta{font-size:12px;margin:2px 0}
 }
+
+/* Per-question permission stays visible while the composer is active. */
+#ask-form #prompts[data-web-on]{color:var(--button-ink);background:var(--button);border-radius:12px}
+#prompts[data-web-on] svg{fill:currentColor}
+.sheet [data-web]{
+ min-height:62px;padding:5px 0 12px;margin-bottom:4px;border-bottom:1px solid var(--line);
+ color:var(--ink);gap:10px
+}
+[data-web] strong{font-weight:600;line-height:1.35}
+[data-web] small{display:block;color:var(--muted);font-weight:400;font-size:12px;margin-top:2px}
+[data-web] i{margin-left:auto;border-radius:16px;min-width:42px;height:25px;background:var(--muted);position:relative}
+[data-web] i:after{
+ content:"";display:block;width:19px;height:19px;position:absolute;top:3px;left:3px;
+ background:var(--field);border-radius:50%
+}
+[data-web][aria-checked=true] i{background:var(--button)}
+[data-web][aria-checked=true] i:after{left:20px;background:var(--button-ink)}
+.web-links,.search-actions,.search-used{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.web-links{padding-top:6px}
+.search-actions{margin-top:6px}
+.search-actions button{font-size:13px;min-height:38px;padding:6px 12px;border-radius:10px}
+.search-used{color:var(--accent);font-size:12px;font-weight:600;margin-bottom:4px}
+.note-bar{flex-wrap:wrap}
+@media(max-height:410px){
+ .sheet [data-web]{min-height:48px;padding-block:2px 6px}
+ .sheet .prompt-choice{min-height:40px}
+}

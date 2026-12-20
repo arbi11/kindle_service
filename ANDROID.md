@@ -6,14 +6,15 @@ It runs on the phone and uses your OpenAI API account directly.
 ## Update The Quib on your Samsung S24
 
 1. Finish any active meeting. Keep the existing app installed and open
-   the signed v0.2.8 APK from My Files. The Android name changed from
-   **quib27** to **The Quib** in v0.2.6.
+   the signed v0.2.9 APK (version code 11) from My Files. The Android name
+   changed from **quib27** to **The Quib** in v0.2.6.
 2. Choose **Update**. The signed build uses the original package ID
    `com.arbi11.quib27` and publisher certificate. If Android offers a new
    installation when the app is already installed, cancel and verify the APK.
    Do not uninstall the app or clear storage to resolve a conflict.
-3. Your projects, recordings and settings should carry over. For a first
-   installation, open **The Quib → Settings**, paste your OpenAI **API** key,
+3. Your projects, recordings and settings should carry over. This update
+   keeps the same transcription model. For a first installation, open
+   **The Quib → Settings**, paste your OpenAI **API** key,
    save and tap **Test connection**. ChatGPT subscriptions and API billing are
    separate. New installations use **GPT-6.2 Sol** with **Instant** effort
    for both text roles. [Choose models and effort](#models-and-effort) in Settings.
@@ -22,7 +23,7 @@ Requires Android 14 or later, internet access for transcription/assistance and
 sufficient local storage for recordings. Use the same signing key for future
 updates so Android can install them without clearing data.
 
-## Meeting screens in v0.2.8
+## Meeting screens in v0.2.9
 
 Projects show a single row with the name, call count and last meeting date.
 Open a project and tap **Edit** to change its brief or [web search setting](#web-search).
@@ -44,45 +45,55 @@ recording clip.
 **Ask this** shows one question you can ask aloud. **Understand** aims for
 at most two short sentences. **Connection** gives one observation about how
 the discussion relates to your project. The category, available sources
-and **Dismiss** share one line. Tap **Discuss** to attach a suggestion to
-your draft for a deeper answer. You can remove it before sending.
-Tap the lightning button to insert **Ask next**, **Explain** or
-**Impact**. Review the draft and tap the send arrow when ready.
+and **Dismiss** share one line.
 
-The feed shows up to five recently updated open suggestions. Find older
-suggestions and resolved questions under **⋯ → Earlier suggestions**.
-Dismissed items stay out of both lists.
+Tap **Discuss** to keep a suggestion in focus for this meeting. The selection
+survives sending a question and reopening the meeting. Tap **×** to clear it,
+**Dismiss** to hide the suggestion, or **Discuss** on another item to switch.
+The lightning button inserts **Ask next**, **Explain** or **Impact** into
+your draft for the selected topic. Review the draft and tap the send arrow.
+
+For a follow-up like “Why?”, the assistant can use the selected suggestion,
+its cited passages, nearby earlier speech and sources from relevant prior
+answers. You can still ask a question about a different subject.
+
+Suggestions appear at the time of the speech they cite. A late answer or
+edit alone cannot push one to the end. Find older and resolved items under
+**⋯ → Earlier suggestions**. The app estimates when the topic has changed
+by comparing words in recent speech with the suggestion and its quotes.
+Open commitments are exempt from these age and topic checks. Dismissed
+items stay out of both lists.
 
 Tap anywhere on a meeting row to open it. This version does not offer
 meeting deletion.
 
 ## Web search
 
-Each project has its own **Web search** setting. New and existing projects
-default to **On request**. To disable searches and retries, open the project,
-choose **Edit → Web search → Off**, then tap **Save project**. Changing the
-setting keeps existing answers and citations.
+Each project defaults to **On request**. Choose **Edit → Web search → Off**
+and **Save project** to lock the search switch for that project. Existing
+answers and citations, including web results saved in v0.2.8, remain available.
 
-1. In a live or saved meeting, tap the lightning button and choose
-   **Search the web**. You can also type an English request starting with
-   “check online” or “search the web” and tap send. The assistant never
-   searches automatically.
-2. Review the public query. The app can prefill it from your draft or, for
-   a follow-up like “Check online”, your last question. Remove names,
-   internal figures and other private details. **Cancel** keeps your draft.
-3. Tap **Search** to submit the reviewed text (up to 2,000 characters) to
-   OpenAI web search using your **Discussion** model and effort. The app
-   leaves out the recording, transcript, project files, chat history and
-   attached suggestion. Use a self-contained question suitable for a
-   public search provider.
-4. Tap an inline source domain to open it in your browser. Only HTTPS
-   citations supplied by the search service can open. If the search fails
-   or has no usable citations, the app shows an error. **Retry web search**
-   sends the same query again and can incur another charge.
+1. In the meeting, tap **⚡** and enable **Allow web search** for this
+   question. The switch resets after a successful send or when you leave
+   the meeting.
+2. Ask normally. The assistant answers from available context and knowledge.
+   If public information would help, it can propose a standalone query.
+   Enabling the switch alone never starts a search.
+3. Choose **Review search** to edit the single-line query (up to 300 characters).
+   Remove private names, identifiers, internal figures and other sensitive
+   details. Confirm to search, or choose **Skip search** to keep the original
+   answer.
+4. After a successful lookup, **Web searched** identifies the researched
+   reply. Tap a source domain to open a validated HTTPS citation from the
+   search provider. The source count opens meeting and project passages
+   separately.
 
-The app saves the query, answer and citations in that meeting. Recent search
-answers can inform regular follow-up questions. Opening a source contacts
-that site. Your OpenAI project and selected model must support web search.
+The initial discussion and final answer can use selected meeting and project
+context. The separate OpenAI web lookup receives only your confirmed query.
+Opening a citation contacts that site. Your OpenAI project and Discussion
+model must support web search. A researched answer can incur charges for
+the initial discussion, the lookup and a further model request to combine
+the findings with your meeting context.
 
 ## Claude conversations (introduced in v0.2.5)
 
@@ -287,10 +298,10 @@ Do not uninstall the previous app to update it.
 - Microphone audio is saved in roughly 15-second WAV clips. The timer shows
   elapsed recording time. Text arrives in batches after transcription. Network
   and model time add latency.
-- Transcription, automatic reviews and discussion run independently. A regular
-  question closes the current clip early and waits for that audio to be
-  transcribed. The question stays anchored to that point when retried. A web
-  search uses the public query and skips that wait.
+- Transcription, automatic reviews and discussion run independently. Asking
+  a question closes the current clip early and waits for that audio to be
+  transcribed, even when you allow a search proposal. The question stays
+  anchored to that point when retried.
 - Reviews normally run after 28 seconds of consecutive transcribed clips with
   speech. A question mark at a clip boundary can trigger a review after 15
   seconds. A pause, six short clips or stopping can also trigger an earlier
@@ -374,10 +385,10 @@ python3 build_android.py --debug
 ```
 
 The builder runs the signing checks, agent tests, Android unit tests and release
-lint, then creates `dist/quib27-android-0.2.8-debug.apk`, its SHA-256 file and a build
+lint, then creates `dist/quib27-android-0.2.9-debug.apk`, its SHA-256 file and a build
 record. This development APK is intended for an emulator. Use the signed GitHub
 APK to update the existing phone app. A local signed build with the original
-publisher credentials omits `--debug` and produces `dist/quib27-android-0.2.8.apk`.
+publisher credentials omits `--debug` and produces `dist/quib27-android-0.2.9.apk`.
 The Gradle wrapper is pinned to Gradle 8.13 with its distribution checksum. Build
 products, generated agent assets, API keys and signing files are excluded from Git.
 
@@ -395,7 +406,7 @@ APK you intend to deliver, using its actual path and your Chromium executable.
 
 ```sh
 for screen in meeting settings web; do
-  python3 "tests/android_${screen}_ui.py" --apk dist/quib27-android-0.2.8.apk \
+  python3 "tests/android_${screen}_ui.py" --apk dist/quib27-android-0.2.9.apk \
     --chromium /usr/bin/chromium --screens "artifacts/android-${screen}" || exit 1
 done
 ```
@@ -418,8 +429,9 @@ Pi uses `propose_meeting_updates` for proactive notes and
 the OpenAI endpoint, selected model, effort and single tool for each request.
 It has no browser, shell, filesystem, credentials, email or task-execution tools.
 Native code validates source IDs, exact quotes, update states and commitment
-rules. A separate native request handles user-initiated web research. It
-requires a completed search and at least one valid HTTPS citation.
+rules. The discussion tool may propose a public query for user review.
+Only a separate, confirmed native request can perform the lookup. It requires
+a completed search and at least one valid HTTPS citation.
 
 See [third-party notices](android/THIRD_PARTY_NOTICES.md). This Android app
 uses the repository's proprietary license.

@@ -19,7 +19,8 @@ public final class MainActivity extends Activity {
     private WebView web;private QuibApp app;private Store store;
     private final ExecutorService queries=Executors.newFixedThreadPool(2);
     private String pickerRequest="",pickerKind="",pickerProject="",startRequest="";private volatile String route="";private JSONObject startValues;
-    private boolean visible,importing;
+    private volatile boolean visible;
+    private boolean importing;
     private volatile String incomingError="";
     @Override public void onCreate(Bundle saved){super.onCreate(saved);app=(QuibApp)getApplication();store=app.store;
         boolean dark=(getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
@@ -163,17 +164,34 @@ public final class MainActivity extends Activity {
                             case "resume" -> {String mid=values.optString("id");if(ListeningService.busy()&&store.session(mid).optInt("capture_active")!=1)throw new IllegalArgumentException("Finish or pause the current meeting first.");
                                 runOnUiThread(()->{try{if(!visible)throw new IllegalStateException("Open the app to resume processing.");ListeningService.command(MainActivity.this,ListeningService.RESUME,mid);reply(id,J.obj(),null);}catch(Exception e){reply(id,null,e);}});return;}
                             case "stop" -> {ListeningService running=ListeningService.instance;if(running!=null)startService(new Intent(MainActivity.this,ListeningService.class).setAction(ListeningService.STOP));result=J.obj();}
-                            case "ask","search_web","retry_question" -> {
+                            case "set_topic" -> {
+                                store.setTopic(values.getString("meeting_id"),values.getString("discussion_id"));
+                                result=J.obj();
+                            }
+                            case "skip_web" -> {
+                                String qid=values.getString("id");
+                                String mid=store.one("SELECT meeting_id FROM questions WHERE id=?",qid).getString("meeting_id");
+                                if(!route.equals("#meeting/"+mid))throw new IllegalStateException("Reopen this meeting.");
+                                store.decideSearch(qid,mid,null);
+                                result=J.obj();
+                            }
+                            case "ask","confirm_web","retry_question" -> {
                                 String qid,mid;boolean research;
-                                if("retry_question".equals(op)){
+                                if("confirm_web".equals(op)){
+                                    qid=values.getString("id");
+                                    mid=store.one("SELECT meeting_id FROM questions WHERE id=?",qid).getString("meeting_id");
+                                    if(!visible||!route.equals("#meeting/"+mid))throw new IllegalStateException("Reopen this meeting to approve the search.");
+                                    store.decideSearch(qid,mid,values.getString("query"));
+                                    research=true;
+                                }else if("retry_question".equals(op)){
                                     qid=values.optString("id");
                                     JSONObject q=store.one("SELECT * FROM questions WHERE id=?",qid);
                                     mid=q.optString("meeting_id");
                                     research=store.retryQuestion(q);
                                 }else{
                                     mid=values.optString("meeting_id");
-                                    research="search_web".equals(op);
-                                    qid=store.ask(mid,J.text(values,"question",2000,true),values.optString("discussion_id",""),research);
+                                    research=false;
+                                    qid=store.ask(mid,J.text(values,"question",2000,true),values.optString("discussion_id",""),Boolean.TRUE.equals(values.opt("web_allowed")));
                                 }
                                 runOnUiThread(()->{
                                     try{
@@ -181,7 +199,7 @@ public final class MainActivity extends Activity {
                                         ListeningService.command(MainActivity.this,research?ListeningService.SEARCH:ListeningService.WAKE,mid);
                                         reply(id,J.obj("question_id",qid),null);
                                     }catch(Exception e){
-                                        store.update("questions",J.obj("status","error","error",app.keys.redact(e)),"id=? AND status='queued'",qid);
+                                        store.questionError(qid,app.keys.redact(e));
                                         reply(id,null,e);
                                     }
                                 });

@@ -54,10 +54,14 @@ final class EvidenceRules {
         return accepted;
     }
     static JSONObject answer(JSONObject result,Map<String,JSONObject> evidence) {
+        return answer(result,evidence,false);
+    }
+    static JSONObject answer(JSONObject result,Map<String,JSONObject> evidence,boolean mayPropose) {
         if(!"pi-agent-core".equals(result.optString("runtime"))||!"meeting_question".equals(result.optString("phase"))||
             !"[\"answer_meeting_question\"]".equals(String.valueOf(result.optJSONArray("tools_used"))))throw new IllegalArgumentException("Invalid answer protocol.");
         JSONObject answer=result.optJSONObject("answer");
-        if(answer==null||answer.length()!=2||!answer.has("text")||!answer.has("citations"))throw new IllegalArgumentException("Invalid answer.");
+        if(answer==null||answer.length()!=(mayPropose?3:2)||!answer.has("text")||!answer.has("citations"))throw new IllegalArgumentException("Invalid answer.");
+        if(mayPropose)J.text(answer,"web_query",300,false);
         J.text(answer,"text",3000,true);citations(answer.optJSONArray("citations"),evidence,0,6);return answer;
     }
 }

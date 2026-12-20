@@ -29,11 +29,12 @@ conversations. Meetings open on a single timeline with three
 persistent tabs. **All** combines speech, questions and suggestions in time
 order. **Transcript** and **Assistant** filter the same conversation.
 
-Android v0.2.8 lets you [choose a model and effort](ANDROID.md#models-and-effort)
-separately for live suggestions and discussion. Transcription can continue
-while the assistant answers. Each project offers [web search](ANDROID.md#web-search)
-on request or an **Off** setting. Review the public query before searching
-and tap a cited source to open it in your browser.
+In Android v0.2.9, **Discuss** keeps a suggestion in focus for follow-ups
+in that meeting. You can [choose a model and effort](ANDROID.md#models-and-effort)
+separately for live suggestions and discussion. Transcription continues while
+the assistant answers. For any question, you can let the assistant propose
+a [web search](ANDROID.md#web-search). Review and confirm the public query
+before any lookup, or turn off web search for the whole project.
 
 See [Android installation, setup and build instructions](ANDROID.md).
 Android builds are separate from the desktop release below. Signed APKs can also

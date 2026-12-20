@@ -84,7 +84,10 @@ public final class ListeningService extends Service {
                 if(recordingCallback!=null)try{getSystemService(AudioManager.class).unregisterAudioRecordingCallback(recordingCallback);}catch(IllegalArgumentException ignored){}
             }
             if(id!=null){
-                if(asking)store.update("questions",J.obj("status","error","error",app.keys.redact(e)),"meeting_id=? AND status='queued'",id);
+                if(asking){
+                    for(JSONObject pending:store.rows("SELECT id FROM questions WHERE meeting_id=? AND status='queued'",id))
+                        store.questionError(pending.optString("id"),app.keys.redact(e));
+                }
                 else{
                     if(id.equals(meetingId))paused=true;
                     store.update("sessions",J.obj("capture_active",0,"status","error","error",app.keys.redact(e)),"id=?",id);
@@ -231,7 +234,7 @@ public final class ListeningService extends Service {
             if(store.db().update("questions",claim,"id=? AND status='queued'",new String[]{qid})!=1)return true;
             answer(q);
         }catch(Exception e){
-            store.update("questions",J.obj("status","error","error",app.keys.redact(e)),"id=? AND status IN ('queued','thinking')",qid);
+            store.questionError(qid,app.keys.redact(e));
         }
         return true;
     }
@@ -258,27 +261,58 @@ public final class ListeningService extends Service {
     }
     private void answer(JSONObject question)throws Exception {
         AssistantSettings.Choice choice=store.assistant().discussion();
-        if(question.optInt("web_search")==1){answerWeb(question,choice);return;}
-        String qid=question.optString("id"),id=question.optString("meeting_id"),model=choice.model();List<JSONObject> anchors;
+        // Only retries of pre-0.2.9 standalone searches use the old path.
+        if(question.optInt("web_search")==1){retryLegacySearch(question,choice);return;}
+        String qid=question.optString("id"),id=question.optString("meeting_id");List<JSONObject> anchors;
         if(question.optLong("audio_until")>0)anchors=store.rows("SELECT * FROM evidence WHERE meeting_id=? AND transcribed=1 AND captured_at>=? ORDER BY ordinal LIMIT 1",id,String.valueOf(question.optLong("audio_until")));
         else anchors=store.rows("SELECT * FROM evidence WHERE meeting_id=? AND transcribed=1 AND end<=? ORDER BY ordinal DESC LIMIT 1",id,String.valueOf(question.optDouble("elapsed")+.001));
         if(anchors.isEmpty()&&question.optLong("audio_until")>0)anchors=store.rows("SELECT * FROM evidence WHERE meeting_id=? AND transcribed=1 ORDER BY ordinal DESC LIMIT 1",id);
         JSONObject anchor=anchors.isEmpty()?J.obj("id","","ordinal",0,"end",0):anchors.get(0),context=store.context(id,anchor,question);
         JSONArray cards=new JSONArray();for(JSONObject c:J.list(context.optJSONArray("cards"))){List<JSONObject> saved=store.rows("SELECT updated_at FROM cards WHERE id=?",c.optString("id"));if(!saved.isEmpty()&&saved.get(0).optLong("updated_at")<=question.optLong("created_at"))cards.put(c);}
         J.put(context,"cards",cards);J.put(context,"archived_subject_keys",new JSONArray());
-        store.update("questions",J.obj("elapsed",context.optDouble("elapsed_seconds")),"id=?",qid);note("Thinking about your question");
-        for(int attempt=0;attempt<2;attempt++){
+        store.update("questions",J.obj("elapsed",context.optDouble("elapsed_seconds")),"id=?",qid);
+        boolean permission=question.optInt("web_allowed")==1&&store.canResearch(qid,id);
+        if(question.optInt("web_approved")==1){
+            String query=QuestionWeb.approvedQuery(question,permission);
+            note("Checking web sources");
+            JSONObject lookup=WebResearch.search(api,choice,query);
+            JSONObject combined=null;
+            try{
+                // Synthesis runs through the ordinary discussion agent, without a
+                // search tool. No meeting data enters the public lookup.
+                J.put(context,"web_result",QuestionWeb.forDiscussion(lookup,query));
+                combined=discuss(question,context,choice,false);
+            }catch(Exception failure){
+                if(destroyed)throw failure;
+                // Keep the cited public answer if the synthesis call fails.
+            }
+            store.update("questions",QuestionWeb.completed(lookup,combined),
+                "id=? AND status='thinking' AND web_approved=1",qid);
+            return;
+        }
+        note("Thinking about your question");
+        if(permission)J.put(context,"web_allowed",true);
+        JSONObject answer=discuss(question,context,choice,permission);
+        store.proposedAnswer(qid,id,answer);
+    }
+    private JSONObject discuss(JSONObject question,JSONObject context,AssistantSettings.Choice choice,boolean permission)throws Exception {
+        String id=question.optString("meeting_id"),qid=question.optString("id");
+        for(int attempt=0;;attempt++){
             JSONObject result=J.obj();
-            try {
-                result=engine(false).invoke("meeting_question",context,question.optString("question"),choice);JSONObject answer=EvidenceRules.answer(result,store.evidenceMap(context));
-                store.update("questions",J.obj("status","done","answer",answer.optString("text"),"citations",answer.optJSONArray("citations").toString(),"error",""),"id=?",qid);store.receipt(id,qid,model,result,true,"");return;
-            }catch(Exception e){String message=app.keys.redact(e);store.receipt(id,qid,model,result,false,message);
-                if(attempt==1||paused||destroyed){store.update("questions",J.obj("status","error","error",message),"id=?",qid);return;}J.put(context,"validation_feedback","The answer was rejected: "+message+". Correct it using supplied evidence.");}
+            try{
+                result=engine(false).invoke("meeting_question",context,question.optString("question"),choice);
+                JSONObject answer=EvidenceRules.answer(result,store.evidenceMap(context),permission);
+                store.receipt(id,qid,choice.model(),result,true,"");
+                return answer;
+            }catch(Exception e){
+                String message=app.keys.redact(e);
+                store.receipt(id,qid,choice.model(),result,false,message);
+                if(attempt>0||paused||destroyed||context.has("web_result")||!(e instanceof IllegalArgumentException))throw e;
+                J.put(context,"validation_feedback","The answer was rejected: "+message+". Correct it using supplied evidence.");
+            }
         }
     }
-    private void answerWeb(JSONObject question,AssistantSettings.Choice choice)throws Exception{
-        // The user reviewed this exact query. Recheck project policy when the
-        // worker starts in case the project was edited while the job waited.
+    private void retryLegacySearch(JSONObject question,AssistantSettings.Choice choice)throws Exception{
         store.requireWeb(question.getString("meeting_id"));
         note("Checking web sources");
         JSONObject answer=WebResearch.search(api,choice,question.getString("question"));

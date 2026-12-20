@@ -71,10 +71,18 @@ function renderTopic(){
  $('#question').placeholder=topic?'Ask a follow-up…':'Ask about this meeting…';
  document.querySelectorAll('[data-discuss]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.discuss===topic?.id));
 }
-function chooseTopic(card){
- $('#meeting-sheet').close();
- if(card)topics.set(route,{id:card.id,title:card.title});else topics.delete(route);
- renderTopic();$('#question')?.focus();
+let savingTopic=false;
+async function chooseTopic(card){
+ if(savingTopic)return;
+ const key=route;
+ savingTopic=true;
+ try{
+  await api('set_topic',{meeting_id:session.meeting.id,discussion_id:card?.id||''});
+  if(key!==route)return;
+  $('#meeting-sheet').close();
+  if(card)topics.set(key,{id:card.id,title:card.title});else topics.delete(key);
+  renderTopic();$('#question')?.focus();
+ }finally{savingTopic=false;}
 }
 function insertPrompt(prompt){
  $('#meeting-sheet').close();
@@ -84,31 +92,40 @@ function insertPrompt(prompt){
  input.value=next;drafts.set(route,next);resizeDraft();input.focus();
  input.setSelectionRange(next.length,next.length);
 }
-// Only a user action can open this form. The assistant and meeting context
-// are never used to build the outgoing search request.
-function webIntent(text){
- const match=text.trim().match(/^(?:please\s+)?(?:check (?:it |this |that )?(?:online|on (?:the )?(?:web|internet))|look (?:it |this |that )?up online|search (?:online|(?:the )?(?:web|internet))|web search|google (?:it|this|that|for))(?:[\s,:?!.-]+|$)/i);
- if(!match)return null;
- const tail=text.trim().slice(match[0].length).replace(/^(?:for|about)\s+/i,'').trim();
- return /^(?:buddy|please|this|that|it)?[.?!]*$/i.test(tail)?'':tail;
+// Permission lives only on this composer. The saved focus is independent of it.
+function allowWeb(on){
+ const bolt=$('#prompts');
+ if(!bolt)return;
+ const allowed=on&&session.meeting.web_mode==='ask';
+ bolt.toggleAttribute('data-web-on',allowed);
+ bolt.setAttribute('aria-label',allowed?'Quick prompts, web search allowed for this question':'Quick prompts');
+ const control=$('#meeting-sheet [data-web]');
+ if(control)control.setAttribute('aria-checked',String(allowed));
 }
-function showWeb(){
- if(session.meeting.web_mode!=='ask'){
-  notice('Web search is off. Change it under Project settings.',true);return;
- }
- const draft=$('#question').value.trim();
- const explicit=webIntent(draft);
- const previous=session.questions.at(-1)?.question||'';
- const query=(explicit??draft)||previous;
- sheet('web','Search the web',`<form id="web-form">
-  <label for="web-query">Review the public query</label>
-  <textarea rows="3" id="web-query" name="query" required maxlength="2000"></textarea>
-  <p class="meta">Only this query goes to OpenAI web search. Remove any private details before sending.</p>
+function reviewWeb(id){
+ const pending=session.questions.find(q=>q.id===id&&q.status==='awaiting_web');
+ if(!pending||session.meeting.web_mode!=='ask')return;
+ sheet('web','Review search',`<form id="web-form">
+  <input type="hidden" name="id" value="${esc(id)}">
+  <label for="web-query">Public search query</label>
+  <textarea rows="3" id="web-query" name="query" required maxlength="300"></textarea>
+  <p class="meta">Only this query goes to web search. Remove any private details before sending.</p>
   <div class="actions"><button type="button" class="secondary" data-cancel-web>Cancel</button>
    <button type="submit">${icon('globe',16)}Search</button></div>
  </form>`);
- $('#web-query').value=query;
- if(!query)$('#web-query').focus();
+ $('#web-query').value=pending.web_query;
+}
+function webSources(q){
+ const seen=new Set(),links=[];
+ for(const [index,source] of q.web_links.entries()){
+  if(seen.has(source.url))continue;
+  let host;
+  try{const u=new URL(source.url);if(u.protocol!=='https:')continue;host=u.hostname.replace(/^www\./,'');}catch{continue;}
+  seen.add(source.url);
+  links.push(`<button type="button" class="web-source" data-web-source="${index}" data-question-id="${esc(q.id)}"
+    aria-label="Open ${esc(source.title||host)} on ${esc(host)}">${esc(host)} ${icon('external',13)}</button>`);
+ }
+ return `<div class="web-links">${links.join('')}</div>`;
 }
 function webAnswer(q){
  // The server attaches source ranges. Never turn a URL in generated prose
@@ -132,19 +149,19 @@ function webAnswer(q){
  }
  return '<p>'+result+esc(text.slice(at))+'</p>';
 }
-async function askQuestion(text,web=false){
- if(!text.trim()){if(web)$('#web-query').focus();return;}
- if(!web&&webIntent(text)!==null){showWeb();return;}
+async function askQuestion(text){
+ if(!text.trim()||savingTopic)return;
  const key=route,topic=topics.get(key),input=$('#question');
  const original=input.value;
  const data={meeting_id:session.meeting.id,question:text};
- if(topic&&!web)data.discussion_id=topic.id;
- await api(web?'search_web':'ask',data);
- if(web&&route===key&&$('#meeting-sheet').dataset.page==='web')$('#meeting-sheet').close();
+ if(topic)data.discussion_id=topic.id;
+ if($('#prompts').hasAttribute('data-web-on')&&session.meeting.web_mode==='ask')data.web_allowed=true;
+ await api('ask',data);
  // Don't erase a new draft if the native reply arrives after another edit.
  if(drafts.get(key)===original)drafts.delete(key);
- if(!web&&topics.get(key)===topic)topics.delete(key);
+
  if(route!==key||!input.isConnected)return;
+ allowWeb(false);
  if(input.value===original)input.value='';
  renderTopic();resizeDraft();
  if(view==='transcript')setLayout('all');
@@ -280,7 +297,7 @@ function sourceCount(item,inline=false){
  if(!n)return '';
  const label=n===1?'source':'sources';
  return `<button class="${inline?'cite':'passage-link'}" data-refs="${esc(item.id)}" aria-haspopup="dialog"
-   aria-label="Read ${n} supporting ${n===1?'passage':'passages'}">${icon('file',inline?13:14)}${n}${inline?'':' '+label}</button>`;
+   aria-label="Read ${n} supporting ${n===1?'passage':'passages'}">${icon('file',inline?13:14)}${n}${inline?'':item.source_end>0?' · '+clock(item.source_end).padStart(5,'0'):' '+label}</button>`;
 }
 function briefNote(c){
  const detail=c.text?.trim();
@@ -316,26 +333,32 @@ function card(c){
   ${commitment&&!c.human_confirmed&&c.status==='open'?`<button class="plain" data-card="${id}" data-action="confirm">Confirm my commitment</button>`:''}
  </article>`;
 }
-function question(q){
+function question(q,showTopic){
  const id=esc(q.id);
- const context=q.web_search?`<div class="linked">${icon('globe',13)}Web search</div>`:q.discussion_title?`<div class="linked">${icon('talk',13)}${esc(q.discussion_title)}</div>`:'';
+ const context=showTopic&&q.discussion_title?`<div class="linked">${icon('talk',13)}${esc(q.discussion_title)}</div>`:'';
+ const searched=q.web_search&&q.status==='done';
+ const badge=searched?`<div class="search-used">${icon('globe',13)}Web searched</div>`:'';
  let reply;
- if(q.status==='done'&&q.web_search)reply=webAnswer(q);
+ if(searched&&!q.web_links?.length)reply=webAnswer(q);
  else if(q.status==='done'){
   const answer=String(q.answer||'').trim();
-  // Emphasize a short opening sentence without parsing model text as HTML.
   const lead=answer.match(/^.{8,72}?[.!?](?=\s+\S)/u)?.[0]||'';
   const body=lead?`<strong>${esc(lead)}</strong>${esc(answer.slice(lead.length))}`:esc(answer);
-  reply=`<p>${body}${q.citations?.length?'&nbsp;'+sourceCount(q,true):''}</p>`;
+  reply=`<p>${body}${q.citations?.length?'&nbsp;'+sourceCount(q,true):''}</p>${searched?webSources(q):''}`;
+ }else if(q.status==='awaiting_web'){
+  reply=`<p class="muted">${esc(q.error||'A web search could help verify this.')}</p>
+   <div class="search-actions"><button data-review-web="${id}" ${session.meeting.web_mode==='ask'?'':'disabled'}>${icon('globe',15)}Review search</button>
+   <button class="plain" data-skip-web="${id}">Skip search</button></div>`;
  }else if(q.status==='error'){
   reply=`<p class="inline-error">${esc(q.error)}</p><button class="plain" data-retry-question="${id}">${q.web_search?'Retry web search':'Retry question'}</button>`;
- }else reply=`<p class="muted">${q.web_search?(q.status==='thinking'?'Searching the web…':'Web search queued…'):q.status==='thinking'?'Thinking…':'Your question is queued…'}</p>`;
+ }else reply=`<p class="muted">${q.web_approved||q.web_search?(q.status==='thinking'?'Checking web sources…':'Web search queued…'):q.status==='thinking'?'Thinking…':'Your question is queued…'}</p>`;
  return `<div class="chat user" aria-label="Your question" data-feed-id="${id}">${context}<p>${esc(q.question)}</p></div>
-  <article class="chat answer" data-feed-id="answer-${id}" aria-label="Reply through ${clock(q.elapsed)}">${reply}</article>`;
+  <article class="chat answer" data-feed-id="answer-${id}" aria-label="Reply through ${clock(q.elapsed)}">${badge}${reply}</article>`;
 }
 function notes(){
  const cards=[...session.cards,...olderCards].filter(c=>c.status!=='dismissed');
- const active=cards.filter(c=>c.status!=='resolved').sort((a,b)=>b.updated_at-a.updated_at).slice(0,5);
+ const active=cards.filter(c=>!c.earlier&&c.status!=='resolved')
+  .sort((a,b)=>(b.timeline_at||b.updated_at)-(a.timeline_at||a.updated_at)).slice(0,5);
  const current=new Set(active.map(c=>c.id));
  return {active,earlier:cards.filter(c=>!current.has(c.id)),more:Math.max(0,session.card_total-cards.length)||0};
 }
@@ -369,8 +392,12 @@ function feed(){
  const loadMore=before>1?`<button class="plain" data-more-transcript="${before}">Load earlier transcript</button>`:'';
  const items=speechRows(parts);
  if(view!=='transcript'){
-  for(const c of notes().active)items.push({time:c.updated_at,html:card(c)});
-  for(const q of session.questions)items.push({time:q.created_at,html:question(q)});
+  for(const c of notes().active)items.push({time:c.timeline_at||c.updated_at,html:card(c)});
+  let previousTopic;
+  for(const q of session.questions){
+   items.push({time:q.created_at,html:question(q,previousTopic!==q.discussion_title)});
+   previousTopic=q.discussion_title;
+  }
   items.sort((a,b)=>a.time-b.time);
  }
  if(items.length)return loadMore+items.map(i=>i.html).join('');
@@ -430,9 +457,13 @@ function showHistory(keep=false){
  el.scrollTop=top;
 }
 function showPrompts(){
- const web=session.meeting.web_mode==='ask'?`<button class="prompt-choice" data-web>${icon('globe')}Search the web</button>`:'';
- sheet('prompts','Quick prompts',web+shortcuts.map(([mark,label,prompt])=>
-  `<button class="prompt-choice" data-ask="${esc(prompt)}">${icon(mark)}${label}</button>`).join(''));
+ const locked=session.meeting.web_mode!=='ask';
+ const active=!locked&&$('#prompts').hasAttribute('data-web-on');
+ const web=`<button class="prompt-choice" type="button" data-web role="switch" aria-checked="${active}" ${locked?'disabled':''}>
+  ${icon('globe')}<strong>Allow web search<small>${locked?'Off in project settings':'For this question only'}</small></strong><i aria-hidden="true"></i></button>`;
+ const contextual=['What should I ask next about this topic?','Explain this suggestion in plain language.','How does this suggestion affect our project?'];
+ sheet('prompts','Quick prompts',web+shortcuts.map(([mark,label,prompt],index)=>
+  `<button class="prompt-choice" data-ask="${esc(topics.has(route)?contextual[index]:prompt)}">${icon(mark)}${label}</button>`).join(''));
 }
 function showPassages(id){
  const item=[...session.questions,...session.cards,...olderCards].find(x=>x.id===id);
@@ -492,7 +523,9 @@ function handleMeetingClick(b){
  if(b.dataset.layout)return setLayout(b.dataset.layout);
  if(b.id==='meeting-menu')return showMenu();
  if(b.id==='prompts')return showPrompts();
- if(b.hasAttribute('data-web'))return showWeb();
+ if(b.hasAttribute('data-web'))return allowWeb(b.getAttribute('aria-checked')!=='true');
+ if(b.dataset.reviewWeb)return reviewWeb(b.dataset.reviewWeb);
+ if(b.dataset.skipWeb)return api('skip_web',{id:b.dataset.skipWeb}).then(poll);
  if(b.hasAttribute('data-cancel-web'))return $('#meeting-sheet').close();
  if(b.hasAttribute('data-web-source'))return api('open_web_source',{meeting_id:session.meeting.id,question_id:b.dataset.questionId,index:Number(b.dataset.webSource)});
  if(b.dataset.ask)return insertPrompt(b.dataset.ask);
@@ -502,7 +535,7 @@ function handleMeetingClick(b){
  if(b.dataset.undo)return changeCard(b.dataset.undo,'undo');
  if(b.dataset.discuss){
   const item=[...session.cards,...olderCards].find(c=>c.id===b.dataset.discuss);
-  if(item)chooseTopic(item);
+  if(item)return chooseTopic(item);
   return;
  }
  if(b.hasAttribute('data-clear-topic'))return chooseTopic(null);
@@ -520,6 +553,11 @@ for(const d of document.querySelectorAll('.sheet')){
 function refreshMeeting(next){
  const prev=session;
  session=next;meetingStatus();
+ if(next.meeting.web_mode!=='ask')allowWeb(false);
+ if(!savingTopic&&JSON.stringify(prev.meeting.focus)!==JSON.stringify(next.meeting.focus)){
+  if(next.meeting.focus)topics.set(route,next.meeting.focus);else topics.delete(route);
+  renderTopic();
+ }
  if(prev.card_total!==next.card_total||JSON.stringify(prev.cards)!==JSON.stringify(next.cards)){
   olderCards=[];
   const d=$('#meeting-sheet');
@@ -640,7 +678,9 @@ async function load(){if(loading)return;loading=true;const requestedRoute=locati
   if(route==='#settings'){try{usage=await api('usage');}catch{usage=null;}html=settingsPage();}else if(route==='#new')html=projectForm();
   else if(/^#share\/[0-9a-f]{32}$/.test(route)){incoming=await api('shared_item',{id:route.split('/')[1]});html=sharedPage();}
   else if(/^#(project|edit)\/[0-9a-f]{32}$/.test(route)){project=await api('project',{id:route.split('/')[1]});html=route.startsWith('#edit/')?projectForm(project.project):projectPage();}
-  else if(/^#meeting\/[0-9a-f]{32}$/.test(route)){session=await api('meeting',{id:route.split('/')[1]});html=meetingPage();}
+  else if(/^#meeting\/[0-9a-f]{32}$/.test(route)){session=await api('meeting',{id:route.split('/')[1]});
+   if(session.meeting.focus)topics.set(route,session.meeting.focus);else topics.delete(route);
+   html=meetingPage();}
   else{route='';html=homePage();}
   renderBar();$('#main').className=route.startsWith('#meeting/')?'meeting-main':route.startsWith('#project/')?'project-main':!route?'home-main':'';$('#main').innerHTML=html;$('#main').scrollTop=0;if(route==='#settings')syncSettings($('#settings-form'));setComposer();if(route===openSharedProject&&$('#context-details')){$('#context-details').open=true;openSharedProject='';}if(route.startsWith('#share/'))finishShared();if(route.startsWith('#meeting/')){meetingStatus();renderFeed({follow:true});}
  }catch(e){notice(e.message,true);$('#main').classList.remove('meeting-main');$('#main').innerHTML='<p>The page could not be loaded. <a href="#">Return to projects</a>.</p>';}
@@ -676,15 +716,20 @@ document.addEventListener('submit',async e=>{e.preventDefault();const form=e.tar
   else if(formId==='link-form'){notice('Reading the shared conversation…');const r=await api('chat_link',{project_id:project.project.id,url:v.url});toast(`${r.title||'Conversation'}${r.messages?' · '+r.messages+' messages':''} added.`);if(form.isConnected)await refreshProjectContext('link');}
   else if(formId==='paste-form'){await api('chat_paste',{project_id:project.project.id,text:v.text});toast('Text added.');if(form.isConnected)await refreshProjectContext('text');}
   else if(formId==='ask-form')await askQuestion(v.question);
-  else if(formId==='web-form')await askQuestion(v.query,true);
+  else if(formId==='web-form'){
+   if(!v.query.trim())return;
+   await api('confirm_web',{id:v.id,query:v.query.trim()});
+   if(form.isConnected)$('#meeting-sheet').close();
+   await poll();
+  }
  }catch(error){if(formId==='web-form')$('#meeting-sheet').close();if(formId==='link-form'&&$('#paste-details'))$('#paste-details').open=true;notice(error.message,true);}finally{if(button?.isConnected)button.disabled=false;}});
 document.addEventListener('click',async e=>{
  const b=e.target.closest('button');
  if(!b||b.disabled||b.type==='submit'&&b.form||b.hasAttribute('data-close'))return;
- const meetingAction=b.matches('#prompts,#meeting-menu,[data-web],[data-web-source],[data-cancel-web],[data-clear-topic],[data-layout],[data-discuss],[data-refs],[data-history],[data-source],[data-card],[data-undo],[data-ask],[data-more-cards],[data-more-transcript]');
+ const meetingAction=b.matches('#prompts,#meeting-menu,[data-web],[data-review-web],[data-skip-web],[data-web-source],[data-cancel-web],[data-clear-topic],[data-layout],[data-discuss],[data-refs],[data-history],[data-source],[data-card],[data-undo],[data-ask],[data-more-cards],[data-more-transcript]');
  if(!meetingAction&&!b.matches('[data-new-meeting],[data-share-project],[data-share-discard],[data-choose],[data-stop],[data-resume],[data-retry-question],[data-test-connection],[data-clear-key],[data-open-dashboard],[data-refresh-usage]'))return;
  e.preventDefault();
- if(meetingAction&&!b.matches('[data-web-source],[data-card],[data-undo],[data-more-transcript],[data-more-cards],[data-source]')){
+ if(meetingAction&&!b.matches('[data-discuss],[data-clear-topic],[data-skip-web],[data-web-source],[data-card],[data-undo],[data-more-transcript],[data-more-cards],[data-source]')){
   handleMeetingClick(b);return;
  }
  b.disabled=true;

@@ -32,20 +32,37 @@ history, private recordings, API keys or installed app databases.
   publisher certificate via the Android APK workflow on main. Do not create
   another app or send a separately installed build unless explicitly requested.
 
-- **The Quib for Android v0.2.8 (version code 10)** separates the model and
+- **The Quib for Android v0.2.9 (version code 11)** saves the **Discuss**
+  selection per meeting until the user clears it, dismisses the suggestion
+  or switches topics. Scope quick prompts and follow-ups to that selection.
+  Retrieve relevant prior citations and adjacent earlier speech alongside
+  current evidence. Treat assistant text as unverified context.
+- **Suggestion timing** uses the latest cited clip in this meeting or the
+  recorded review position. `SuggestionTiming.java` uses recording time,
+  independent of when a reply arrived. Ordinary open cards move to earlier
+  suggestions if timing is unavailable, after 180 seconds of transcript
+  progress, or on probable topic change after at least 45 seconds. Topic
+  matching is a word-overlap heuristic. Preserve open commitments.
+- **Web search** remains **On request** or **Off** per project. Off locks the
+  switch. **⚡ → Allow web search** permits a proposal for one question and
+  resets after a successful send or leaving the meeting. Require confirmation of
+  the editable public query (300 characters). **Skip search** retains the
+  first answer. Only the approved query goes to the separate lookup. Keep
+  validated provider links separate from local evidence when combining
+  results. See [web search](ANDROID.md#web-search) for privacy and billing.
+- **SQLite schema 4** adds `sessions.focus_card`, `questions.web_allowed`,
+  `web_query`, `web_approved` and `web_links`. Preserve existing v0.2.8
+  web answers and their original citations on upgrade.
+- **v0.2.8 (version code 10)** separated the model and
   reasoning effort for **Live suggestions** and **Discussion**. Preserve the
   previous model and low effort on upgrade. See [models and effort](ANDROID.md#models-and-effort)
   for Instant mappings and the local price estimates. Keep the native choices,
   bundled agent, connection tests and usage rates in sync.
-- **Web search** defaults to **On request** for each project. Users can set
-  it to **Off** under **Edit**. The native search request uses the Discussion
-  settings and the reviewed public query alone. Keep project material out of
-  searches and allow only validated provider citations to open externally.
-  SQLite schema 3 adds `projects.web_mode` and `questions.web_search`. Earlier
+  SQLite schema 3 added `projects.web_mode` and `questions.web_search`. Earlier
   combined assistant usage stays in its original category.
 - **Meeting processing** runs transcription, reviews and discussion independently.
   Reviews use elapsed audio and speech boundaries, including clips shortened
-  by a question. Preserve the six-clip context limit and near-silence filter.
+  by a question. Preserve the six-clip review limit and near-silence filter.
   Keep open questions and connections concise, with deeper detail via **Discuss**.
   Run the [packaged UI checks](ANDROID.md#check-the-packaged-meeting-screens)
   for meeting, settings and web flows on the APK intended for delivery.
@@ -193,9 +210,9 @@ wrapper downloads its pinned distribution on first
 use. These commands build the emulator development APK. Use the signed GitHub
 build for updating the app on the S24. A debug APK has a different signing identity.
 
-The local debug output is `dist/quib27-android-0.2.8-debug.apk`. A signed build,
+The local debug output is `dist/quib27-android-0.2.9-debug.apk`. A signed build,
 using GitHub or optional local signing credentials without `--debug`, produces
-`dist/quib27-android-0.2.8.apk` with `.apk.sha256` and `.build.json` files.
+`dist/quib27-android-0.2.9.apk` with `.apk.sha256` and `.build.json` files.
 Keep installers out of the source tree. Install the signed update over the
 current phone app without uninstalling.
 
@@ -226,7 +243,8 @@ installed or started to develop the Android app or reader.
 | Android native app, persistence and import | `android/app/src/main/java/com/arbi11/quib27/` |
 | Android meeting UI | `android/app/src/main/assets/app.js`, `app.css`, `index.html` |
 | Packaged Android UI checks | `tests/android_meeting_ui.py`, `tests/android_settings_ui.py`, `tests/android_web_ui.py` |
-| Android model settings, web search and estimates | `AssistantSettings.java`, `WebResearch.java`, `Usage.java` |
+| Android model settings, web search and estimates | `AssistantSettings.java`, `QuestionWeb.java`, `WebResearch.java`, `Usage.java` |
+| Android discussion focus and suggestion timing | `Store.java`, `MeetingNotes.java`, `SuggestionTiming.java` |
 | Android recording and review timing | `ListeningService.java`, `MeetingLanes.java`, `ReviewWindow.java`, `PcmActivity.java` |
 | Android launcher/notification artwork | `android/app/src/main/res/` |
 | Shared brand artwork | `android/app/src/main/assets/icon.svg`, `desktop/ui/icon.svg` |

@@ -12,7 +12,7 @@ import java.util.regex.*;
 
 final class Store extends SQLiteOpenHelper {
     final Context app;
-    Store(Context context){super(context,"quib27.sqlite3",null,3);app=context.getApplicationContext();setWriteAheadLoggingEnabled(true);}
+    Store(Context context){super(context,"quib27.sqlite3",null,4);app=context.getApplicationContext();setWriteAheadLoggingEnabled(true);}
     @Override public void onConfigure(SQLiteDatabase db){db.setForeignKeyConstraintsEnabled(true);}
     @Override public void onCreate(SQLiteDatabase db){
         String[] schema={
@@ -32,10 +32,20 @@ final class Store extends SQLiteOpenHelper {
         for(String sql:schema)db.execSQL(sql);
         createUsage(db);
         addResearch(db);
+        addDiscussion(db);
     }
     @Override public void onUpgrade(SQLiteDatabase db,int oldVersion,int newVersion){
         if(oldVersion<2)createUsage(db);
         if(oldVersion<3)addResearch(db);
+        if(oldVersion<4)addDiscussion(db);
+    }
+    private static void addDiscussion(SQLiteDatabase db){
+        db.execSQL("ALTER TABLE sessions ADD COLUMN focus_card TEXT NOT NULL DEFAULT ''");
+        db.execSQL("ALTER TABLE questions ADD COLUMN web_allowed INTEGER NOT NULL DEFAULT 0 CHECK(web_allowed IN (0,1))");
+        db.execSQL("ALTER TABLE questions ADD COLUMN web_query TEXT NOT NULL DEFAULT ''");
+        db.execSQL("ALTER TABLE questions ADD COLUMN web_approved INTEGER NOT NULL DEFAULT 0 CHECK(web_approved IN (0,1))");
+        db.execSQL("ALTER TABLE questions ADD COLUMN web_links TEXT NOT NULL DEFAULT '[]'");
+        db.execSQL("CREATE INDEX discussion_events ON events(card_id,origin)");
     }
     private static void addResearch(SQLiteDatabase db){
         db.execSQL("ALTER TABLE projects ADD COLUMN web_mode TEXT NOT NULL DEFAULT 'ask' CHECK(web_mode IN ('ask','off'))");
@@ -52,6 +62,7 @@ final class Store extends SQLiteOpenHelper {
             try{Wav.recover(this,s.optString("id"));}catch(Exception ignored){}
         }
         db().execSQL("UPDATE sessions SET status='interrupted',capture_active=0,error='Listening or processing stopped when the app closed. Saved audio is available to resume.' WHERE capture_active=1 OR status IN ('processing','starting','importing')");
+        db().execSQL("UPDATE questions SET status='awaiting_web',web_approved=0,error='Search interrupted. Review before retrying.' WHERE web_approved=1 AND status IN ('queued','thinking','error')");
         db().execSQL("UPDATE questions SET status='error',error='The question was interrupted. Tap retry.' WHERE status IN ('queued','thinking')");
     }
     SQLiteDatabase db(){return getWritableDatabase();}
@@ -125,6 +136,12 @@ final class Store extends SQLiteOpenHelper {
             else{project(id);update("projects",J.obj("title",title,"brief",brief,"web_mode",mode),"id=?",id);}
             String source=addSource(id,"brief","Your project brief","","",new JSONArray().put(J.obj("role","user","locator","Project brief","text","Project: "+title+"\n"+brief)),J.obj());
             update("projects",J.obj("brief_source_id",source),"id=?",id);
+            if("off".equals(mode)){
+                // Revocation cancels any outstanding proposal or queued lookup.
+                database.execSQL("UPDATE questions SET web_allowed=0,web_approved=0,web_query='',"+
+                    "status=CASE WHEN status='awaiting_web' OR web_approved=1 THEN 'done' ELSE status END "+
+                    "WHERE meeting_id IN (SELECT id FROM sessions WHERE project_id=?) AND web_allowed=1 AND status!='done'",new Object[]{id});
+            }
             database.setTransactionSuccessful();
             return id;
         }finally{database.endTransaction();}
@@ -164,6 +181,8 @@ final class Store extends SQLiteOpenHelper {
     }
     synchronized JSONObject sessionView(String id){JSONObject s=session(id);s.remove("original_file");
         J.put(s,"web_mode",webMode(id));
+        List<JSONObject> focus=rows("SELECT id,title FROM cards WHERE id=? AND meeting_id=? AND status!='dismissed'",s.optString("focus_card"),id);
+        J.put(s,"focus",focus.isEmpty()?JSONObject.NULL:focus.get(0));
         return J.obj("meeting",s,"cards",J.array(visibleCards(id,0)),"card_total",one("SELECT count(*) AS n FROM cards WHERE meeting_id=? AND status!='dismissed'",id).optInt("n"),
             "segments",J.array(transcriptPage(id,Integer.MAX_VALUE)),
             "questions",J.array(questionRows(id)),"transcribed_through",one("SELECT coalesce(max(end),0) AS n FROM evidence WHERE meeting_id=? AND transcribed=1",id).optDouble("n"),
@@ -185,8 +204,20 @@ final class Store extends SQLiteOpenHelper {
     // The model and evidence validator still need all cards, including dismissed ones.
     List<JSONObject> cards(String id){return withCitations(rows("SELECT * FROM cards WHERE meeting_id=? ORDER BY created_at",id));}
     List<JSONObject> visibleCards(String id,int offset){
-        return withCitations(rows("SELECT * FROM cards WHERE meeting_id=? AND status!='dismissed' "+
+        List<JSONObject> visible=withCitations(rows("SELECT * FROM cards WHERE meeting_id=? AND status!='dismissed' "+
             "ORDER BY (status='open') DESC,updated_at DESC,id DESC LIMIT 100 OFFSET ?",id,String.valueOf(Math.max(0,offset))));
+        if(!visible.isEmpty()){
+            Map<String,Double> elapsed=new HashMap<>();
+            for(JSONObject event:rows("SELECT e.card_id,e.elapsed FROM events e JOIN cards c ON e.card_id=c.id "+
+                "WHERE c.meeting_id=? AND e.origin='ai_suggestion' ORDER BY e.rowid",id))
+                elapsed.put(event.optString("card_id"),event.optDouble("elapsed"));
+            List<JSONObject> clips=rows("SELECT id,ordinal,start,end,transcribed,captured_at,"+
+                "CASE WHEN ordinal IN (SELECT ordinal FROM evidence WHERE meeting_id=? AND transcribed=1 "+
+                "AND length(trim(text))>0 ORDER BY ordinal DESC LIMIT 4) THEN text ELSE '' END AS text "+
+                "FROM evidence WHERE meeting_id=? AND transcribed=1 ORDER BY ordinal",id,id);
+            SuggestionTiming.enrich(visible,clips,elapsed);
+        }
+        return visible;
     }
     private static final String QUESTIONS="SELECT q.*,d.after_data AS discussion FROM questions q "+
         "LEFT JOIN events d ON d.id=q.id AND d.origin='discussion' ";
@@ -194,7 +225,11 @@ final class Store extends SQLiteOpenHelper {
     List<JSONObject> questionRows(String id){
         List<JSONObject> list=rows(QUESTIONS+"WHERE q.meeting_id=? ORDER BY q.created_at DESC,q.rowid DESC LIMIT 40",id);
         Collections.reverse(list);
-        for(JSONObject q:list)MeetingNotes.prepareForDisplay(q);
+        for(JSONObject q:list){
+            MeetingNotes.prepareForDisplay(q);
+            try{J.put(q,"web_links",new JSONArray(q.optString("web_links","[]")));}
+            catch(JSONException e){throw new IllegalStateException(e);}
+        }
         return withCitations(list);
     }
     private String webMode(String meetingId){
@@ -204,13 +239,43 @@ final class Store extends SQLiteOpenHelper {
         if(!"ask".equals(webMode(meetingId)))throw new IllegalArgumentException("Web search is off for this project.");
     }
     String webLink(String meetingId,String questionId,int index)throws JSONException {
-        JSONObject row=one("SELECT citations FROM questions WHERE id=? AND meeting_id=? AND web_search=1 AND status='done'",questionId,meetingId);
+        JSONObject row=one("SELECT CASE WHEN web_links='[]' THEN citations ELSE web_links END AS citations "+
+            "FROM questions WHERE id=? AND meeting_id=? AND web_search=1 AND status='done'",questionId,meetingId);
         String url=new JSONArray(row.getString("citations")).getJSONObject(index).getString("url");
         if(!WebResearch.allowedUrl(url))throw new IllegalArgumentException("This web source is unavailable.");
         return url;
     }
+    synchronized void setTopic(String id,String cardId){
+        if(!cardId.isEmpty())one("SELECT id FROM cards WHERE id=? AND meeting_id=? AND status!='dismissed'",cardId,id);
+        update("sessions",J.obj("focus_card",cardId),"id=?",id);
+    }
+    synchronized void decideSearch(String id,String meetingId,String query){
+        boolean allow=query!=null;
+        if(allow)requireWeb(meetingId);
+        ContentValues changes=new ContentValues();
+        changes.put("status",allow?"queued":"done");
+        changes.put("web_approved",allow?1:0);
+        changes.put("web_query",allow?QuestionWeb.publicQuery(query):"");
+        changes.put("error","");
+        if(db().update("questions",changes,"id=? AND meeting_id=? AND web_allowed=1 AND web_approved=0 AND status='awaiting_web'",
+                new String[]{id,meetingId})!=1)
+            throw new IllegalArgumentException("This search is no longer pending.");
+    }
+    synchronized boolean canResearch(String id,String meetingId){
+        return "ask".equals(webMode(meetingId))&&!rows("SELECT id FROM questions WHERE id=? AND meeting_id=? "+
+            "AND web_allowed=1 AND status='thinking'",id,meetingId).isEmpty();
+    }
+    synchronized void proposedAnswer(String qid,String mid,JSONObject answer){
+        JSONObject values=QuestionWeb.proposal(answer,canResearch(qid,mid));
+        update("questions",values,"id=? AND status='thinking'",qid);
+    }
+    void questionError(String qid,String message){
+        db().execSQL("UPDATE questions SET error=?,status=CASE WHEN web_approved=1 THEN 'awaiting_web' ELSE 'error' END,"+
+            "web_approved=0 WHERE id=? AND status IN ('queued','thinking')",new Object[]{message,qid});
+    }
     synchronized boolean retryQuestion(JSONObject q){
         boolean web=q.optInt("web_search")==1;
+        if(q.optInt("web_approved")==1)throw new IllegalArgumentException("Review the search before retrying.");
         if(web)requireWeb(q.optString("meeting_id"));
         ContentValues values=new ContentValues();
         values.put("status","queued");values.put("error","");
@@ -223,14 +288,11 @@ final class Store extends SQLiteOpenHelper {
         SQLiteDatabase database=db();database.beginTransaction();
         try {
             JSONObject meeting=session(id);
-            if(web){
-                requireWeb(id);
-                if(!discussionId.isEmpty())throw new IllegalArgumentException("Use only the public query for web search.");
-            }
+            if(web)requireWeb(id);
             String qid=J.id();long now=System.currentTimeMillis();
             double elapsed=one("SELECT coalesce(max(end),0) AS n FROM evidence WHERE meeting_id=? AND transcribed=1",id).optDouble("n");
             JSONObject row=J.obj("id",qid,"meeting_id",id,"question",question,"status","queued","elapsed",elapsed,
-                "audio_until",!web&&meeting.optInt("capture_active")==1?now:0,"created_at",now,"web_search",web?1:0);
+                "audio_until",meeting.optInt("capture_active")==1?now:0,"created_at",now,"web_allowed",web?1:0);
             if(!discussionId.isEmpty()){
                 JSONObject card=one("SELECT id,meeting_id,title,text,status,citations FROM cards WHERE id=? AND meeting_id=?",discussionId,id);
                 insert("events",MeetingNotes.discussionEvent(row,card));
@@ -245,25 +307,20 @@ final class Store extends SQLiteOpenHelper {
         return e;}
     static Set<String> tokens(String value){Set<String> result=new HashSet<>();Matcher m=Pattern.compile("\\p{N}+(?:[.,]\\p{N}+)*|[\\p{L}_][\\p{L}\\p{N}_]{1,}").matcher(value.toLowerCase(Locale.ROOT));while(m.find())result.add(m.group());return result;}
     JSONObject context(String meetingId,JSONObject current,JSONObject request) {
-        String question=request==null?"":request.optString("question");
-        JSONObject discussion=request==null?null:MeetingNotes.discussion(request);
+        if(request!=null)return discussionContext(meetingId,current,request);
         JSONObject meeting=session(meetingId),project=project(meeting.optString("project_id"));String projectId=project.optString("id");
         int ordinal=current==null?Integer.MAX_VALUE:current.optInt("ordinal");
-        String speechOnly=request==null?"":" AND length(trim(text,char(9,10,11,12,13,32,160)))>0";
-        List<JSONObject> recent=rows("SELECT id,ordinal,text,role,locator,meeting_id,start,end FROM evidence "+
-            "WHERE meeting_id=? AND ordinal<=? AND transcribed=1"+speechOnly+" ORDER BY ordinal DESC LIMIT 6",
+        List<JSONObject> recent=rows("SELECT id,ordinal,text,role,locator,meeting_id,start,end,reviewed FROM evidence "+
+            "WHERE meeting_id=? AND ordinal<=? AND transcribed=1 ORDER BY ordinal DESC LIMIT 6",
             meetingId,String.valueOf(ordinal));
         Collections.reverse(recent);
         String speech=recent.isEmpty()?"":recent.get(recent.size()-1).optString("text");
-        Set<String> query=tokens(speech+" "+project.optString("brief")+" "+question+
-            (discussion==null?"":" "+discussion.optString("title")+" "+discussion.optString("text")));
+        Set<String> query=tokens(speech+" "+project.optString("brief"));
         List<JSONObject> pool=rows("SELECT e.id,e.text,e.role,e.locator,e.meeting_id,c.title AS source_title,c.kind AS source_kind,c.id AS source_group FROM evidence e JOIN sources c ON c.id=e.context_id WHERE e.project_id=? AND (c.kind!='brief' OR c.id=(SELECT brief_source_id FROM projects WHERE id=?)) ORDER BY c.created_at,e.ordinal",projectId,projectId);
         pool.addAll(rows("SELECT e.id,e.text,e.role,e.locator,e.meeting_id,s.title AS source_title,'past_meeting' AS source_kind,s.id AS source_group FROM evidence e JOIN sessions s ON s.id=e.meeting_id WHERE e.project_id=? AND s.id!=? AND s.created_at<? AND e.transcribed=1 AND length(e.text)>0 ORDER BY s.created_at DESC,e.ordinal LIMIT 1500",projectId,meetingId,String.valueOf(meeting.optLong("created_at"))));
-        if(!question.isEmpty()&&!recent.isEmpty())pool.addAll(rows("SELECT id,text,role,locator,meeting_id,'Earlier in this meeting' AS source_title,'elapsed_meeting' AS source_kind,meeting_id AS source_group FROM evidence WHERE meeting_id=? AND transcribed=1 AND ordinal<? ORDER BY ordinal LIMIT 1500",meetingId,String.valueOf(recent.get(0).optInt("ordinal"))));
         Map<String,Integer> frequency=new HashMap<>();for(JSONObject e:pool)for(String word:tokens(e.optString("text")))frequency.merge(word,1,Integer::sum);
         Map<String,Double> scores=new HashMap<>();for(JSONObject e:pool){double score=0;for(String word:tokens(e.optString("text")))if(query.contains(word))score+=1.0/frequency.get(word);scores.put(e.optString("id"),score);}
         List<JSONObject> ranked=new ArrayList<>(pool);ranked.sort((a,b)->Double.compare(scores.get(b.optString("id")),scores.get(a.optString("id"))));
-        MeetingNotes.prioritizeCitations(ranked,discussion);
         List<JSONObject> selected=new ArrayList<>(ranked.subList(0,Math.min(12,ranked.size())));Set<String> groups=new HashSet<>();for(JSONObject e:selected)groups.add(e.optString("source_group"));
         for(JSONObject e:pool)if(selected.size()<20&&groups.add(e.optString("source_group")))selected.add(e);
         List<JSONObject> evidence=new ArrayList<>(recent);evidence.addAll(selected);
@@ -275,22 +332,105 @@ final class Store extends SQLiteOpenHelper {
         double elapsed=current!=null?current.optDouble("end"):(recent.isEmpty()?0:recent.get(recent.size()-1).optDouble("end"));
         JSONObject result=J.obj("project_title",project.optString("title"),"project_brief",project.optString("brief"),"current_segment_id",current==null?"":current.optString("id"),
             "elapsed_seconds",elapsed,"cards",J.array(working),"archived_subject_keys",archived,"evidence",J.array(evidence),"native_capture_observations",meeting.optString("capture_note")+" "+meeting.optString("capture_error"));
-        // Keep the selected prior assistant response separate from both the
-        // user's request and citable evidence, even if the card later changes.
-        if(discussion!=null)J.put(result,"discussion",discussion);
-        if(request!=null){
-            MeetingNotes.markLatestSpeech(result,recent);
-            List<JSONObject> history=rows("SELECT question,substr(answer,1,3000) AS answer,web_search FROM questions WHERE meeting_id=? AND status='done' AND created_at<? ORDER BY created_at DESC LIMIT 6",meetingId,String.valueOf(request.optLong("created_at")));
-            Collections.reverse(history);J.put(result,"chat_history",J.array(history));
-        }
         while(result.toString().length()>90000){if(working.size()>12){archived.put(working.remove(working.size()-1).optString("subject_key"));J.put(result,"cards",J.array(working));}
             else if(evidence.size()>7){evidence.remove(evidence.size()-1);J.put(result,"evidence",J.array(evidence));}else throw new IllegalArgumentException("The selected context is too large. Shorten the project brief.");}
         return result;
     }
+
+    private JSONObject discussionContext(String meetingId,JSONObject anchor,JSONObject request){
+        if(!meetingId.equals(request.optString("meeting_id"))||
+            anchor!=null&&!meetingId.equals(anchor.optString("meeting_id",meetingId)))
+            throw new IllegalArgumentException("The question and recording do not match.");
+        JSONObject meeting=session(meetingId),project=project(meeting.optString("project_id"));
+        String projectId=project.optString("id");
+        double elapsed=anchor==null?request.optDouble("elapsed",0):anchor.optDouble("end");
+        String cutoff=String.valueOf(elapsed+.001),ordinal=String.valueOf(anchor==null?Integer.MAX_VALUE:anchor.optInt("ordinal"));
+        String scope=" FROM evidence WHERE project_id=? AND meeting_id=? AND ordinal<=? AND end<=? "+
+            "AND transcribed=1 AND length(trim(text,char(9,10,11,12,13,32,160)))>0 ";
+        List<JSONObject> recent=rows("SELECT id,ordinal,text,role,locator,meeting_id,start,end"+scope+
+            "ORDER BY ordinal DESC LIMIT 6",projectId,meetingId,ordinal,cutoff);
+        Collections.reverse(recent);
+        DiscussionMemory memory=new DiscussionMemory(request,discussionHistory(meetingId,request,cutoff),recent);
+
+        // Score the complete eligible timeline, one cursor row at a time. References in
+        // chat cannot bypass either the meeting cutoff or project/source restrictions.
+        scanDiscussion(memory,true,"SELECT id,text,role,locator,meeting_id,start,end,ordinal"+scope+
+            "ORDER BY ordinal",projectId,meetingId,ordinal,cutoff);
+        scanDiscussion(memory,false,"SELECT e.id,e.text,e.role,e.locator,e.meeting_id,c.title,c.kind,c.id "+
+            "FROM evidence e JOIN sources c ON c.id=e.context_id AND c.project_id=e.project_id "+
+            "WHERE e.project_id=? AND (c.kind!='brief' OR c.id=?) ORDER BY e.rowid",projectId,project.optString("brief_source_id"));
+        scanDiscussion(memory,false,"SELECT e.id,e.text,e.role,e.locator,e.meeting_id,s.title,'past_meeting',s.id "+
+            "FROM evidence e JOIN sessions s ON s.id=e.meeting_id AND s.project_id=e.project_id "+
+            "WHERE e.project_id=? AND s.id!=? AND s.created_at<? AND e.transcribed=1 AND length(e.text)>0 "+
+            "ORDER BY e.rowid DESC",projectId,meetingId,String.valueOf(meeting.optLong("created_at")));
+
+        Set<String> query=memory.query();
+        List<JSONObject> related=new ArrayList<>();
+        for(JSONObject card:cards(meetingId)){
+            if(card.optLong("updated_at")>request.optLong("created_at")||"dismissed".equals(card.optString("status")))continue;
+            Set<String> words=tokens(card.optString("title")+" "+card.optString("text"));
+            words.retainAll(query);
+            if(words.isEmpty())continue;
+            JSONObject view=J.obj("matches",words.size());
+            for(String key:List.of("id","subject_key","kind","title","text","status","stage","owner","due","human_confirmed"))J.put(view,key,card.opt(key));
+            related.add(view);
+        }
+        related.sort(Comparator.comparingInt((JSONObject c)->c.optInt("matches")).reversed().thenComparing(c->c.optString("id")));
+        JSONArray cards=new JSONArray();
+        for(JSONObject card:related){card.remove("matches");cards.put(card);if(cards.length()==12)break;}
+        JSONObject context=J.obj("project_title",project.optString("title"),"project_brief",project.optString("brief"),
+            "elapsed_seconds",elapsed,"cards",cards,"archived_subject_keys",new JSONArray(),
+            "native_capture_observations",meeting.optString("capture_note")+" "+meeting.optString("capture_error"));
+        memory.finish(context);
+        return context;
+    }
+
+    private List<JSONObject> discussionHistory(String meetingId,JSONObject request,String cutoff){
+        String selected="",before=String.valueOf(request.optLong("created_at"));
+        if(!request.isNull("discussion")){
+            List<JSONObject> link=rows("SELECT d.card_id FROM questions q JOIN events d ON d.id=q.id AND d.origin='discussion' "+
+                "JOIN cards c ON c.id=d.card_id AND c.meeting_id=q.meeting_id WHERE q.id=? AND q.meeting_id=?",
+                request.optString("id"),meetingId);
+            if(!link.isEmpty())selected=link.get(0).optString("card_id");
+        }
+        String turns="SELECT q.rowid AS seq,q.created_at,q.question,substr(q.answer,1,3000) AS answer,q.web_search,q.citations,"+
+            "d.after_data AS discussion,d.card_id=? AS same_discussion FROM questions q "+
+            "LEFT JOIN events d ON d.id=q.id AND d.origin='discussion' AND EXISTS "+
+            "(SELECT 1 FROM cards c WHERE c.id=d.card_id AND c.meeting_id=q.meeting_id) "+
+            "WHERE q.meeting_id=? AND q.status='done' AND q.created_at<? AND q.elapsed<=? ";
+        String order="ORDER BY q.created_at DESC,q.rowid DESC ";
+        List<JSONObject> history=rows(turns+order+"LIMIT 6",selected,meetingId,before,cutoff);
+        // Reopen earlier turns on this exact suggestion even after a long detour.
+        // Continue below the last (time, rowid) pair to avoid replaying duplicates.
+        if(!selected.isEmpty()&&history.size()==6){
+            JSONObject last=history.get(5);
+            String time=String.valueOf(last.optLong("created_at"));
+            history.addAll(rows(turns+"AND d.card_id=? AND (q.created_at<? OR (q.created_at=? AND q.rowid<?)) "+order+"LIMIT 4",
+                selected,meetingId,before,cutoff,selected,time,time,String.valueOf(last.optLong("seq"))));
+        }
+        return history;
+    }
+
+    private void scanDiscussion(DiscussionMemory memory,boolean here,String sql,String... args){
+        try(Cursor cursor=db().rawQuery(sql,args)){
+            while(cursor.moveToNext()){
+                JSONObject row=J.obj("id",cursor.getString(0),"text",cursor.getString(1),"role",cursor.getString(2),
+                    "locator",cursor.getString(3),"meeting_id",cursor.getString(4));
+                if(here){
+                    J.put(row,"start",cursor.getDouble(5));J.put(row,"end",cursor.getDouble(6));J.put(row,"ordinal",cursor.getInt(7));
+                }else{
+                    J.put(row,"source_title",cursor.getString(5));J.put(row,"source_kind",cursor.getString(6));J.put(row,"source_group",cursor.getString(7));
+                }
+                memory.consider(row,here);
+            }
+        }
+    }
     Map<String,JSONObject> evidenceMap(JSONObject context){Map<String,JSONObject> values=new HashMap<>();for(JSONObject e:J.list(context.optJSONArray("evidence")))values.put(e.optString("id"),e);return values;}
     synchronized void apply(String meetingId,JSONObject current,JSONObject context,JSONObject result,String model) {
         Map<String,JSONObject> existing=new HashMap<>();for(JSONObject c:cards(meetingId))existing.put(c.optString("id"),c);
-        List<JSONObject> updates=EvidenceRules.updates(result,evidenceMap(context),existing,meetingId);
+        Map<String,JSONObject> evidence=evidenceMap(context);
+        List<JSONObject> updates=EvidenceRules.updates(result,evidence,existing,meetingId);
+        updates.removeIf(update->!SuggestionTiming.hasFreshQuote(update,evidence,meetingId));
         if(existing.size()+updates.stream().filter(u->u.optString("target_id").isEmpty()&&existing.values().stream().noneMatch(c->c.optString("subject_key").equals(u.optString("key")))).count()>400)throw new IllegalArgumentException("This meeting reached its 400-card history limit.");
         db().beginTransaction();try{
             for(JSONObject u:updates){JSONObject old=null;for(JSONObject c:existing.values())if(c.optString("subject_key").equals(u.optString("key")))old=c;
@@ -311,6 +451,7 @@ final class Store extends SQLiteOpenHelper {
             long now=System.currentTimeMillis();
             JSONObject values=MeetingNotes.action(card,action,latest,now);
             update("cards",values,"id=?",cardId);
+            if("dismiss".equals(action))update("sessions",J.obj("focus_card",""),"id=? AND focus_card=?",card.optString("meeting_id"),cardId);
             insert("events",J.obj("id",J.id(),"card_id",cardId,"origin","user","before_data",card.toString(),
                 "after_data",values.toString(),"created_at",now));
             database.setTransactionSuccessful();
