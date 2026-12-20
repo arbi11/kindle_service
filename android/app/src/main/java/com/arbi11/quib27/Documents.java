@@ -14,8 +14,6 @@ import com.google.mlkit.vision.text.TextRecognition;
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
 import org.json.*;
 import java.io.*;
-import java.net.*;
-import javax.net.ssl.HttpsURLConnection;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.*;
@@ -28,19 +26,69 @@ final class Documents {
     static LocalFile copy(Context app,Uri uri,String kind)throws Exception {
         String title="Attachment";try(Cursor c=app.getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){if(c!=null&&c.moveToFirst())title=c.getString(0);}
         String mime=app.getContentResolver().getType(uri);
-        if(title==null||title.isBlank())title="Attachment";title=title.replaceAll("[\\\\/\\p{Cntrl}]","_");if(title.length()>200)title=title.substring(0,200);
-        long maximum="recording".equals(kind)?300L*1024*1024:"pdf".equals(kind)?50L*1024*1024:32L*1024*1024;
+        title=MeetingFile.title(title);
+        long maximum=MeetingFile.maxBytes(kind,title,mime);
         File dir=new File(app.getFilesDir(),"attachments");if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("Attachment storage is unavailable.");
         String suffix=title.contains(".")?title.substring(title.lastIndexOf('.')).toLowerCase(Locale.ROOT):".bin";
         if(!suffix.matches("\\.[a-z0-9]{1,8}"))suffix=".bin";File target=new File(dir,J.id()+suffix);
         try(InputStream in=app.getContentResolver().openInputStream(uri);OutputStream out=new FileOutputStream(target)){
             if(in==null)throw new IOException("The selected file could not be opened.");byte[] buffer=new byte[65536];long total=0;int count;
-            while((count=in.read(buffer))!=-1){total+=count;if(total>maximum)throw new IOException("Choose a "+kind+" smaller than "+maximum/(1024*1024)+" MB.");out.write(buffer,0,count);}
+            while((count=in.read(buffer))!=-1){total+=count;if(total>maximum)throw new IOException("Choose a file up to "+maximum/(1024*1024)+" MB.");out.write(buffer,0,count);}
             if(total==0)throw new IOException("The selected file is empty.");
         }catch(Exception e){target.delete();throw e;}
         return new LocalFile(target,title,mime);
     }
+    private record Parsed(String kind,JSONArray units,JSONObject detail) {}
+
+    static String attach(Store store,String project,String meeting,LocalFile input,Progress progress)throws Exception {
+        String extension=MeetingFile.extension(input.title,input.mimeType);
+        Parsed doc=switch(extension){
+            case "pdf" -> readPdf(input,progress);
+            case "png","jpg","webp" -> readImage(input,progress);
+            case "docx","xlsx","pptx" -> {
+                progress.message("Reading "+extension.toUpperCase(Locale.ROOT)+" on this phone…");
+                yield new Parsed(extension,OfficeFiles.extract(input.file,extension),J.obj());
+            }
+            case "txt","md","csv" -> {
+                boolean csv="csv".equals(extension);
+                yield new Parsed(csv?"csv":"text",MeetingFile.text(input.file,csv),J.obj());
+            }
+            default -> throw new IllegalArgumentException("Unsupported document format.");
+        };
+        J.put(doc.detail,"format",extension);
+        J.put(doc.detail,"passages",doc.units.length());
+        return store.addAttachment(project,meeting,doc.kind,input.title,input.file.getAbsolutePath(),doc.units,doc.detail);
+    }
+
+    private static Parsed readImage(LocalFile input,Progress progress)throws Exception {
+        progress.message("Reading image text on this phone…");
+        Bitmap bitmap=ImageDecoder.decodeBitmap(ImageDecoder.createSource(input.file),(decoder,info,source)->{
+            if(info.isAnimated()||!Set.of("image/jpeg","image/png","image/webp").contains(info.getMimeType()))
+                throw new IllegalArgumentException("Choose a still JPEG, PNG or WebP image.");
+            int width=info.getSize().getWidth(),height=info.getSize().getHeight();
+            double scale=Math.min(1d,2200d/Math.max(width,height));
+            decoder.setTargetSize(Math.max(1,(int)(width*scale)),Math.max(1,(int)(height*scale)));
+            decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+        });
+        try{
+            TextRecognizer recognizer=TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
+            try{
+                String text=Tasks.await(recognizer.process(InputImage.fromBitmap(bitmap,0)),120,TimeUnit.SECONDS).getText();
+                if(text.isBlank())throw new IllegalArgumentException("No legible text found. Try a clearer image.");
+                if(text.length()>500000)throw new IllegalArgumentException("Crop the image to the relevant text.");
+                return new Parsed("image",ChatInput.chunks(text,"document","Image · OCR"),
+                    J.obj("method","On-device OCR","warning","Check numbers against the image. OCR can miss text or misread characters."));
+            }catch(TimeoutException e){throw new IOException("Image reading took too long. Try a smaller image.",e);}
+            finally{recognizer.close();}
+        }finally{bitmap.recycle();}
+    }
+
     static String pdf(Store store,String project,LocalFile input,Progress progress)throws Exception {
+        Parsed doc=readPdf(input,progress);
+        return store.addSource(project,doc.kind,input.title,"",input.file.getAbsolutePath(),doc.units,doc.detail);
+    }
+
+    private static Parsed readPdf(LocalFile input,Progress progress)throws Exception {
         byte[] signature=new byte[5];try(InputStream in=new FileInputStream(input.file)){if(in.read(signature)!=5||!"%PDF-".equals(new String(signature,StandardCharsets.US_ASCII)))throw new IllegalArgumentException("Choose a PDF document.");}
         JSONArray units=new JSONArray();int pages,total=0;
         try(ParcelFileDescriptor descriptor=ParcelFileDescriptor.open(input.file,ParcelFileDescriptor.MODE_READ_ONLY);PdfRenderer renderer=new PdfRenderer(descriptor)){
@@ -59,7 +107,7 @@ final class Documents {
             }}finally{recognizer.close();}
         }
         if(units.length()==0)throw new IllegalArgumentException("No readable text was found. Charts and diagrams need a text explanation.");
-        return store.addSource(project,"pdf",input.title,"",input.file.getAbsolutePath(),units,J.obj("pages",pages,"method","On-device OCR","warning","OCR text can contain errors. Charts and diagrams are not interpreted; verify numbers against the PDF."));
+        return new Parsed("pdf",units,J.obj("pages",pages,"method","On-device OCR","warning","OCR text can contain errors. Charts and diagrams are not interpreted; verify numbers against the PDF."));
     }
     static String shareUrl(String value) throws Exception {
         return ChatShares.sourceUrl(value);

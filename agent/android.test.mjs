@@ -38,6 +38,14 @@ test('unsafe proposals retain the answer and citations without exposing the quer
   assert.deepEqual((await answer(context,{...fallback,web_query})).answer,{...fallback,web_query:''},web_query);
  }
 });
+test('a private attachment name cannot become a proposed search',async()=>{
+ for(const source_scope of ['meeting','project']){
+  const file={id:'ctx_1',source_scope,source_title:'Emerald-Basin.xlsx',locator:'Sheet 1, row 2',text:'Assumptions'};
+  const context={...webContext,evidence:[...webContext.evidence,file]};
+  const result=await answer(context,{...fallback,web_query:'What is the Emerald Basin forecast?'});
+  assert.deepEqual(result.answer,{...fallback,web_query:''});
+ }
+});
 test('the answer tool enforces the permission boundary, schema, and eligible evidence IDs',async()=>{
  const noQuery=[input.context,{...webContext,web_allowed:'true'},{...webContext,web_result:webResult}];
  for(const context of noQuery)await assert.rejects(answer(context,{...fallback,web_query:'Apple'}),/arguments|complete answer/);

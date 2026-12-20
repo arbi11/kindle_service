@@ -3,10 +3,13 @@
 A standalone personal meeting assistant for in-person meetings and saved recordings.
 It runs on the phone and uses your OpenAI API account directly.
 
+**v0.2.10 (version code 12)** adds [Meeting files](#meeting-files) and two
+file access switches in **⚡ Quick prompts**.
+
 ## Update The Quib on your Samsung S24
 
 1. Finish any active meeting. Keep the existing app installed and open
-   the signed v0.2.9 APK (version code 11) from My Files. The Android name
+   the signed v0.2.10 APK (version code 12) from My Files. The Android name
    changed from **quib27** to **The Quib** in v0.2.6.
 2. Choose **Update**. The signed build uses the original package ID
    `com.arbi11.quib27` and publisher certificate. If Android offers a new
@@ -23,20 +26,21 @@ Requires Android 14 or later, internet access for transcription/assistance and
 sufficient local storage for recordings. Use the same signing key for future
 updates so Android can install them without clearing data.
 
-## Meeting screens in v0.2.9
+## Meeting screens
 
 Projects show a single row with the name, call count and last meeting date.
 Open a project and tap **Edit** to change its brief or [web search setting](#web-search).
 **Start listening** opens the optional title prompt. **Import** selects an
 existing recording.
 
-Live and saved meetings use three permanent tabs. Switching tabs keeps your draft.
+Live and saved meetings open on **All**. Switching tabs keeps your draft.
 
 | Tab | Contents |
 | --- | --- |
 | **All** (default) | Speech, questions, replies and suggestions in time order. Silent clips are skipped. |
 | **Transcript** | Timestamped speech. Consecutive clips without speech share one time range. |
 | **Assistant** | Your questions, replies and suggestions. Answers follow your question directly. |
+| **Files** (v0.2.10) | This meeting’s attachments and file count. Tap a file to read its first extracted passage. |
 
 Tap the source count beside a suggestion or at the end of a reply to see
 supporting quotes. Open a passage to inspect the project text or play a
@@ -66,6 +70,56 @@ items stay out of both lists.
 
 Tap anywhere on a meeting row to open it. This version does not offer
 meeting deletion.
+
+## Meeting files
+
+Choose **Start listening → Add files first** to
+open a draft on **Files**. Tap **Add files**, then **Start** when ready to
+record. You can also use **Files → Add files** during a meeting or in a saved
+or imported meeting. Each attachment also appears under **Project context**
+with its meeting name. Use **Project context → Add files** for project-wide
+material.
+
+Tap **⚡** to control what automatic suggestions and chat can use. Both
+file switches are saved separately for each meeting. The defaults also
+apply to existing meetings when you upgrade.
+
+| Switch | Default | Includes |
+| --- | --- | --- |
+| **Add meeting context** | On | Files attached to this meeting, even if they also appear in the project. |
+| **Add project context** | Off | Other project imports, including chats, pasted notes and files from earlier meetings. |
+
+If you turn meeting context off, project context cannot re-enable those
+same attachments. Both switches leave the project brief, current transcript
+and earlier speech in this project available. **Allow web search** still
+applies to one question only.
+
+Turning off access keeps saved answers and suggestions visible. Future
+requests exclude those that may contain restricted file material, including
+older items without an explicit file citation. Affected **Discuss** selections
+are cleared. A change cannot recall information already sent.
+
+### File formats and limits
+
+Select up to 20 files at a time. Each project holds up to 20 distinct
+sources across all meetings and project imports. A file linked to multiple
+meetings counts once. **Add files** extracts text on the phone, up to
+500,000 characters and 1,000 passages per file.
+
+For a comparison, the app selects up to 12 passages from up to four files.
+Name the files and locations to narrow the search, for example “Compare
+slide 3 in Review.pptx with rows 8–12 in Balances.xlsx.”
+
+| Format | What to check |
+| --- | --- |
+| PDF, still JPEG, PNG, WebP | On-device Latin OCR. Check numbers against the original. PDF citations include page numbers. Charts and diagrams need a text explanation. |
+| DOCX, PPTX | Use unencrypted files. Citations point to paragraphs or slides. |
+| XLSX | Citations identify the sheet and rows. Values include cell addresses. Formula results come from the saved file and may be stale or missing. |
+| TXT, Markdown, CSV | Use UTF-8 or UTF-16 with a byte order mark. CSV citations identify rows. |
+
+PDFs are limited to 50 MB and 300 pages. Other documents are limited to
+32 MB each. Large Office files can also exceed internal extraction limits.
+For chat exports, keep using **Project context → Text / chat files**.
 
 ## Web search
 
@@ -209,10 +263,9 @@ key. This update does not change the database format.
 
 1. Create a project. In its brief, explain your role, what the project is about,
    the names/terms to recognize, and what matters to you in meetings.
-2. Expand **Project context** to attach PDF slides/documents, import a public
-   ChatGPT or Claude share link, or import/paste conversation text. Context is
-   kept inside that project. Earlier recordings in the same project can also be
-   selected as background evidence by the assistant.
+2. Expand **Project context** to attach documents, import a public ChatGPT or
+   Claude share link, or paste conversation text. In v0.2.10 enable
+   **⚡ → Add project context** in the meeting to use these imports.
 3. Tap **Start listening**, optionally enter a title and confirm. Allow
    microphone access while using the app and allow notifications.
    Place the phone where the room's
@@ -335,8 +388,8 @@ data is disabled. There is no Quib27 account, hosted database or desktop sync.
 Audio clips go directly to OpenAI for transcription. Selected transcript, project
 context and chat history go directly to OpenAI for assistance, using the saved API
 key. Model requests set `store: false`. The provider's own API data policies still
-apply. PDF OCR itself is local. Google's ML Kit SDK may send device/app diagnostics
-and usage metrics to Google. PDF images and extracted text stay out of those reports.
+apply. PDF and image OCR run locally. Google's ML Kit SDK may send device/app
+diagnostics and usage metrics to Google. Images and extracted text stay out of those reports.
 See [ML Kit privacy](https://developers.google.com/ml-kit/terms). Shared-link
 import contacts ChatGPT or Claude, depending on the link.
 
@@ -385,10 +438,10 @@ python3 build_android.py --debug
 ```
 
 The builder runs the signing checks, agent tests, Android unit tests and release
-lint, then creates `dist/quib27-android-0.2.9-debug.apk`, its SHA-256 file and a build
+lint, then creates `dist/quib27-android-0.2.10-debug.apk`, its SHA-256 file and a build
 record. This development APK is intended for an emulator. Use the signed GitHub
 APK to update the existing phone app. A local signed build with the original
-publisher credentials omits `--debug` and produces `dist/quib27-android-0.2.9.apk`.
+publisher credentials omits `--debug` and produces `dist/quib27-android-0.2.10.apk`.
 The Gradle wrapper is pinned to Gradle 8.13 with its distribution checksum. Build
 products, generated agent assets, API keys and signing files are excluded from Git.
 
@@ -402,20 +455,22 @@ generate a replacement key. Signing files remain private.
 ### Check the packaged meeting screens
 
 Install Python Playwright and Chromium. Run the offline UI checks against the
-APK you intend to deliver, using its actual path and your Chromium executable.
+local development APK, then repeat on any signed build before delivery.
+Use the actual APK path and your Chromium executable.
 
 ```sh
-for screen in meeting settings web; do
-  python3 "tests/android_${screen}_ui.py" --apk dist/quib27-android-0.2.9.apk \
+apk=dist/quib27-android-0.2.10-debug.apk
+for screen in meeting settings web files; do
+  python3 "tests/android_${screen}_ui.py" --apk "$apk" \
     --chromium /usr/bin/chromium --screens "artifacts/android-${screen}" || exit 1
 done
 ```
 
 These checks load the packaged interface in Chromium with sample data and
 a simulated Android bridge. They cover the meeting tabs, model and effort
-controls, search confirmation, source buttons and project settings. Check
-upgrade retention, microphone capture, playback, live API access and opening
-sources in an Android browser separately on a device.
+controls, search confirmation, draft preparation, attachments and file
+switches. On Android, separately check upgrade retention, file selection,
+OCR, microphone capture, playback, live API access and opening citations.
 
 ## Implementation
 

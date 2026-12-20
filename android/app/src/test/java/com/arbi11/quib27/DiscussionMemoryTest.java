@@ -52,6 +52,105 @@ public class DiscussionMemoryTest {
         J.put(row,"citations",new JSONArray().put(J.obj("id",id,"quote","A saved quote")).toString());
         return row;
     }
+    private static JSONObject file(String group,String title,String locator,String text,long time,boolean meeting){
+        return J.obj("id",group+"_"+locator,"source_group",group,"source_title",title,
+            "source_kind",title.substring(title.lastIndexOf('.')+1),"locator",locator,"text",text,
+            "source_scope",meeting?"meeting":"project","attached_at",time);
+    }
+    private static JSONObject withFiles(String question,List<JSONObject> files){
+        DiscussionMemory memory=new DiscussionMemory(question(question,null,null),List.of(),List.of());
+        for(JSONObject file:files)memory.consider(file,false);
+        JSONObject context=J.obj();
+        memory.finish(context);
+        return context;
+    }
+
+    @Test public void genericFileQuestionPrefersTheNewestMeetingUploadRegardlessOfScanOrder(){
+        JSONObject project=file("project","other.pdf","Page 2","Travel",50,false);
+        JSONObject latest=file("new","budget.pdf","Page 1","Costs",40,true);
+        JSONObject first=file("old","budget.pdf","Page 1","Estimates",30,true);
+        for(String question:List.of("Summarize the attached report","What does the file say?")){
+            for(List<JSONObject> rows:List.of(List.of(first,latest,project),List.of(project,latest,first))){
+                JSONObject context=withFiles(question,rows);
+                assertEquals(List.of("new_Page 1"),evidence(context));
+                assertEquals(evidence(context),ids(context.optJSONObject("primary_focus"),"evidence_ids"));
+                assertEquals("",context.optString("current_segment_id"));
+            }
+        }
+        assertTrue(evidence(withFiles("Summarize the attached file",List.of())).isEmpty());
+        assertTrue(evidence(withFiles("When do we ship?",List.of(first,latest,project))).isEmpty());
+    }
+
+    @Test public void locatorsAndFilenamesFindPassagesEvenWhenTheWordsNeverAppearInTheBody(){
+        List<JSONObject> files=new ArrayList<>();
+        for(int i=1;i<=80;i++)files.add(file("deck","May_forecast.pptx","Slide "+i,"Profit and loss",10,false));
+        files.add(file("newer","Other.pptx","Slide 14","A different deck",30,true));
+        files.add(file("pdf","Manual.pdf","Page 14 · OCR","Installation",40,true));
+        files.add(file("sheet","Numbers.xlsx","Sheet Sales · row 36–52","B42: 35",60,true));
+        files.add(file("sheet","Numbers.xlsx","Sheet Forecast · row 36–52","B42: 80",60,true));
+        files.add(file("csv","Numbers.csv","CSV rows 120–150","Revenue",70,true));
+        for(String[] test:List.of(
+            new String[]{"Show slide 14 of May_forecast.pptx","deck_Slide 14"},
+            new String[]{"slide 14","newer_Slide 14"},
+            new String[]{"What about page 14?","pdf_Page 14 · OCR"},
+            new String[]{"Sales!B42","sheet_Sheet Sales · row 36–52"},
+            new String[]{"Row 42 of Forecast sheet","sheet_Sheet Forecast · row 36–52"},
+            new String[]{"What is on row 137?","csv_CSV rows 120–150"})){
+            JSONObject context=withFiles(test[0],files);
+            assertEquals(test[0],test[1],evidence(context).get(0));
+        }
+    }
+
+    @Test public void comparisonsCoverDifferentUploadsBeforeMorePagesAndStayBounded(){
+        List<JSONObject> rows=new ArrayList<>();
+        for(int version=1;version<=2;version++)for(int page=1;page<=150;page++)
+            rows.add(file("v"+version,"Budget.pdf","Page "+page,"Expenses",version,true));
+        JSONObject context=withFiles("Compare both versions of Budget.pdf",rows);
+        assertEquals(List.of("v2_Page 1","v1_Page 1"),ids(context.optJSONObject("primary_focus"),"evidence_ids"));
+        assertEquals(12,evidence(context).size());
+        assertEquals(12,new HashSet<>(evidence(context)).size());
+        JSONObject summary=withFiles("Summarize the attached file",rows);
+        assertTrue(evidence(summary).containsAll(List.of("v2_Page 1","v2_Page 150")));
+        assertEquals(12,evidence(summary).size());
+        assertTrue(evidence(summary).stream().anyMatch(id->id.matches("v2_Page [6-9][0-9]")));
+    }
+
+    @Test public void proactiveSelectionCanFindRelevantFileWithoutMentioningItByName(){
+        AttachmentRanking ranking=new AttachmentRanking("We need to approve the housing allowance");
+        ranking.consider(file("pdf","Policy.pdf","Page 2","Housing allowance",5,true));
+        ranking.consider(file("csv","Budget.csv","CSV row 1","Housing",10,true));
+        ranking.consider(file("past","Earlier.docx","Paragraph 4","Housing allowance",20,false));
+        ranking.consider(file("unused","Plan.pdf","Page 5","Coffee break",12,true));
+        assertEquals(List.of("pdf_Page 2","past_Paragraph 4","csv_CSV row 1"),
+            ranking.selected().stream().map(row->row.optString("id")).toList());
+    }
+
+    @Test public void relevantBodyWinsAndDiscussKeepsItsOwnEvidenceFirst(){
+        JSONObject request=question("What are the filing deadlines in the attached files?",ANDROID,"seg_3");
+        List<JSONObject> clips=recording();
+        DiscussionMemory memory=new DiscussionMemory(request,List.of(),clips.subList(166,172));
+        for(JSONObject row:clips)memory.consider(row,true);
+        for(int i=1;i<=30;i++)memory.consider(file("other"+i,"Notes.pdf","Page 1","Android",i,true),false);
+        memory.consider(file("key","Manual.pdf","Page 8","Filing deadlines: June",1,false),false);
+        JSONObject context=J.obj();
+        memory.finish(context);
+        List<String> focus=ids(context.optJSONObject("primary_focus"),"evidence_ids");
+        assertEquals(List.of("seg_3","key_Page 8"),focus.subList(0,2));
+        assertEquals("seg_172",context.optString("current_segment_id"));
+    }
+
+    @Test public void citationsOnlyReopenDocumentsStillInTheAuthorizedPool(){
+        JSONObject doc=file("private","Notes.pdf","Page 3","Dates",50,true);
+        JSONObject turn=prior("Which deadline?","June.",doc.optString("id"),null);
+        for(boolean enabled:List.of(true,false)){
+            DiscussionMemory memory=new DiscussionMemory(question("Why?",null,null),List.of(turn),List.of());
+            if(enabled)memory.consider(doc,false);
+            JSONObject context=J.obj();
+            memory.finish(context);
+            assertEquals(enabled?List.of("private_Page 3"):List.of(),evidence(context));
+            assertEquals(evidence(context),ids(context.optJSONArray("chat_history").optJSONObject(0),"citation_ids"));
+        }
+    }
 
     @Test public void vagueQuestionMeansSelectedAndroidSuggestionEvenAfterShoppingDiscussion(){
         List<JSONObject> clips=recording();

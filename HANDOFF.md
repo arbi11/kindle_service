@@ -32,7 +32,18 @@ history, private recordings, API keys or installed app databases.
   publisher certificate via the Android APK workflow on main. Do not create
   another app or send a separately installed build unless explicitly requested.
 
-- **The Quib for Android v0.2.9 (version code 11)** saves the **Discuss**
+- **The Quib for Android v0.2.10 (version code 12)** adds
+  **Start listening → Add files first** for drafts and a [Files tab](ANDROID.md#meeting-files).
+  Attachments also appear in **Project context** with their meeting names.
+- **SQLite schema 5** links sources through `meeting_files`. Each session
+  saves `meeting_context` (on) and `project_context` (off) independently.
+  Meeting membership takes priority over project access. Other project
+  imports include files from past meetings. Apply the switches to suggestions
+  and chat, leaving the brief, current transcript and prior speech unchanged.
+  Preserve `file_scope` on questions and cards. Exclude earlier outputs that
+  could contain a disabled source from future requests, including legacy
+  answers without citations. Web permission remains per question.
+- **v0.2.9 (version code 11)** saves the **Discuss**
   selection per meeting until the user clears it, dismisses the suggestion
   or switches topics. Scope quick prompts and follow-ups to that selection.
   Retrieve relevant prior citations and adjacent earlier speech alongside
@@ -65,7 +76,8 @@ history, private recordings, API keys or installed app databases.
   by a question. Preserve the six-clip review limit and near-silence filter.
   Keep open questions and connections concise, with deeper detail via **Discuss**.
   Run the [packaged UI checks](ANDROID.md#check-the-packaged-meeting-screens)
-  for meeting, settings and web flows on the APK intended for delivery.
+  for meeting, settings, web and files on local and release APKs. Test the
+  Android picker, OCR and upgrade from v0.2.9 on a device separately.
 
 - **v0.2.7 (version code 9)** introduced one timeline with
   permanent **All**, **Transcript** and **Assistant** tabs. All opens first.
@@ -210,9 +222,9 @@ wrapper downloads its pinned distribution on first
 use. These commands build the emulator development APK. Use the signed GitHub
 build for updating the app on the S24. A debug APK has a different signing identity.
 
-The local debug output is `dist/quib27-android-0.2.9-debug.apk`. A signed build,
-using GitHub or optional local signing credentials without `--debug`, produces
-`dist/quib27-android-0.2.9.apk` with `.apk.sha256` and `.build.json` files.
+The local debug output is `dist/quib27-android-0.2.10-debug.apk`. A signed build
+of this version produces `dist/quib27-android-0.2.10.apk` with
+`.apk.sha256` and `.build.json` files.
 Keep installers out of the source tree. Install the signed update over the
 current phone app without uninstalling.
 
@@ -242,7 +254,8 @@ installed or started to develop the Android app or reader.
 | Android release/version and dependencies | `android/app/build.gradle`, `build_android.py` |
 | Android native app, persistence and import | `android/app/src/main/java/com/arbi11/quib27/` |
 | Android meeting UI | `android/app/src/main/assets/app.js`, `app.css`, `index.html` |
-| Packaged Android UI checks | `tests/android_meeting_ui.py`, `tests/android_settings_ui.py`, `tests/android_web_ui.py` |
+| Packaged Android UI checks | `tests/android_meeting_ui.py`, `tests/android_settings_ui.py`, `tests/android_web_ui.py`, `tests/android_files_ui.py` |
+| Android attachments and evidence | `MeetingFile.java`, `OfficeFiles.java`, `Documents.java`, `FileAccess.java`, `AttachmentRanking.java`, `Store.java` |
 | Android model settings, web search and estimates | `AssistantSettings.java`, `QuestionWeb.java`, `WebResearch.java`, `Usage.java` |
 | Android discussion focus and suggestion timing | `Store.java`, `MeetingNotes.java`, `SuggestionTiming.java` |
 | Android recording and review timing | `ListeningService.java`, `MeetingLanes.java`, `ReviewWindow.java`, `PcmActivity.java` |

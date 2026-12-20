@@ -16,7 +16,7 @@ final class DiscussionMemory {
         "was we were what when where which who why will with would you your about again buddy meeting " +
         "now also just next verify elaborate clarify further details detail mean means exactly").split(" "));
 
-    private static Set<String> terms(String text){
+    static Set<String> terms(String text){
         Set<String> words=new LinkedHashSet<>();
         Matcher matches=WORD.matcher(text.toLowerCase(Locale.ROOT));
         while(matches.find())if(!FILLER.contains(matches.group()))words.add(matches.group());
@@ -28,6 +28,7 @@ final class DiscussionMemory {
     private final Set<String> direct,subject,related=new LinkedHashSet<>(),pinned=new LinkedHashSet<>(),revisit=new LinkedHashSet<>();
     private final List<JSONObject> recent;
     private final JSONObject discussion;
+    private final AttachmentRanking files;
     private final String kind,topic;
 
     /** History arrives newest first. Recent speech is in recording order. */
@@ -85,6 +86,7 @@ final class DiscussionMemory {
             kind="latest_speech";topic="Most recent transcribed speech";
             if(!recent.isEmpty())subject.addAll(terms(recent.get(recent.size()-1).optString("text")));
         }else{kind="question";topic=question;}
+        files=new AttachmentRanking(question,subject,related);
     }
 
     private static void addReferences(Set<String> ids,JSONArray input){
@@ -108,12 +110,7 @@ final class DiscussionMemory {
     private final List<Hit> speech=new ArrayList<>(),background=new ArrayList<>();
     private Hit last;
 
-    /** Feed current speech in ordinal order. Retain only bounded top hits, pinned
-     * evidence and their nearest transcribed neighbors, even on long imports. */
-    void consider(JSONObject row,boolean here){
-        String id=row.optString("id");
-        if(row.optString("text").isBlank())return;
-        Set<String> words=terms(row.optString("text"));
+    static int score(Set<String> words,Set<String> direct,Set<String> subject,Set<String> related){
         int ask=0,pin=0,prior=0;
         for(String word:words){
             if(direct.contains(word))ask++;
@@ -122,7 +119,20 @@ final class DiscussionMemory {
         }
         // An explicit new subject (e.g. iPhone within an Android discussion)
         // outranks any number of incidental hits on the pinned title or history.
-        int score=ask*32+Math.min(3,pin)*8+Math.min(6,prior);
+        return ask*32+Math.min(3,pin)*8+Math.min(6,prior);
+    }
+
+    /** Feed current speech in ordinal order. Retain only bounded top hits, pinned
+     * evidence and their nearest transcribed neighbors, even on long imports. */
+    void consider(JSONObject row,boolean here){
+        String id=row.optString("id");
+        if(row.optString("text").isBlank())return;
+        if(!here&&row.has("source_scope")){
+            if(pinned.contains(id)||revisit.contains(id))cited.put(id,new Hit(row,0));
+            files.consider(row);
+            return;
+        }
+        int score=score(terms(row.optString("text")),direct,subject,related);
         Hit hit=new Hit(row,score);
         if(here){
             if(last!=null){last.after=row;hit.before=last.row;}
@@ -151,6 +161,10 @@ final class DiscussionMemory {
         Map<String,JSONObject> selected=new LinkedHashMap<>();
         List<Hit> anchors=new ArrayList<>();
         for(String id:pinned)if(cited.containsKey(id))anchors.add(cited.get(id));
+        for(Hit hit:anchors)add(selected,hit.row);
+        List<JSONObject> passages=files.selected();
+        // Honor a selected Discuss topic first, even on an explicit file request.
+        if(files.requested())for(int i=0;i<Math.min(2,passages.size());i++)add(selected,passages.get(i));
         anchors.addAll(speech.subList(0,Math.min(3,speech.size())));
         int count=0;
         for(String id:revisit){
@@ -158,6 +172,7 @@ final class DiscussionMemory {
             if(hit!=null&&!anchors.contains(hit)){anchors.add(hit);if(++count==5)break;}
         }
         for(Hit hit:anchors)add(selected,hit.row);
+        if(!files.requested())for(int i=0;i<Math.min(2,passages.size());i++)add(selected,passages.get(i));
         for(int i=0;i<Math.min(2,background.size());i++)add(selected,background.get(i).row);
         Set<String> focus=new LinkedHashSet<>(selected.keySet());
         String latest=context.optString("current_segment_id");
@@ -166,6 +181,7 @@ final class DiscussionMemory {
         for(Hit hit:anchors){add(selected,hit.before);add(selected,hit.after);}
         Set<String> core=new HashSet<>(selected.keySet());
         for(int i=recent.size()-1;i>=0;i--)add(selected,recent.get(i));
+        for(JSONObject passage:passages)add(selected,passage);
         for(Hit hit:speech)add(selected,hit.row);
         for(Hit hit:background)add(selected,hit.row);
 

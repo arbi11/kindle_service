@@ -18,6 +18,7 @@ final class AgentRuntime {
     private final CountDownLatch ready=new CountDownLatch(1);
     private volatile CompletableFuture<JSONObject> active;private volatile String activeId="",tool="",startupError="";
     private volatile AssistantSettings.Choice selection;
+    private volatile Store.Prompt prompt;
     private WebView web;
     AgentRuntime(Context context,Store store,OpenAI api) {
         this.app=context;this.store=store;this.api=api;
@@ -29,10 +30,10 @@ final class AgentRuntime {
             }catch(Exception e){startupError=J.message(e);ready.countDown();}
         });
     }
-    synchronized JSONObject invoke(String phase,JSONObject context,String question,AssistantSettings.Choice choice)throws Exception {
+    synchronized JSONObject invoke(String phase,Store.Prompt request,String question,AssistantSettings.Choice choice)throws Exception {
         if(!ready.await(20,TimeUnit.SECONDS)||web==null||!startupError.isEmpty())throw new IOException("The assistant engine could not start: "+startupError);
-        String id=J.id();selection=choice;tool="meeting_question".equals(phase)?"answer_meeting_question":"propose_meeting_updates";
-        JSONObject input=J.obj("phase",phase,"provider","openai","model",choice.model(),"effort",choice.effort(),"api_key","sk-native-host-managed","context",context);
+        String id=J.id();selection=choice;prompt=request;tool="meeting_question".equals(phase)?"answer_meeting_question":"propose_meeting_updates";
+        JSONObject input=J.obj("phase",phase,"provider","openai","model",choice.model(),"effort",choice.effort(),"api_key","sk-native-host-managed","context",request.payload());
         if(!question.isEmpty())J.put(input,"question",question);
         activeId=id;CompletableFuture<JSONObject> future=new CompletableFuture<>();active=future;
         main.post(()->web.evaluateJavascript("QuibAgent.run("+JSONObject.quote(id)+","+input.toString()+")",null));
@@ -40,7 +41,7 @@ final class AgentRuntime {
             JSONObject result=future.get(110,TimeUnit.SECONDS);
             if(result.has("error"))throw new IOException(result.optString("error"));return result;
         }catch(TimeoutException e){throw new IOException("The assistant timed out. Saved audio and transcript are available to retry.");}
-        finally{active=null;activeId="";for(HttpsURLConnection c:requests.values())c.disconnect();requests.clear();}
+        finally{active=null;activeId="";prompt=null;for(HttpsURLConnection c:requests.values())c.disconnect();requests.clear();}
     }
     void close(){for(HttpsURLConnection c:requests.values())c.disconnect();network.shutdownNow();main.post(()->{if(web!=null){web.removeJavascriptInterface("NativeNetwork");web.destroy();web=null;}});}
     private void result(String id,JSONObject value){main.post(()->{if(web!=null)web.evaluateJavascript("QuibAgent.networkResult("+JSONObject.quote(id)+","+value.toString()+")",null);});}
@@ -55,11 +56,12 @@ final class AgentRuntime {
         @JavascriptInterface public void request(String id,String url,String body){
             if(active==null){result(id,J.obj("error","The review is no longer active."));return;}
             final AssistantSettings.Choice expected=selection;
+            final Store.Prompt current=prompt;
             final String run=activeId,expectedTool=tool,expectedModel=expected.model();
             network.submit(()->{
                 HttpsURLConnection connection=null;File response=null;String usageId="";
                 try {
-                    if(!run.equals(activeId))throw new IOException("The review was cancelled.");
+                    if(current==null||!run.equals(activeId))throw new IOException("The review was cancelled.");
                     if(!url.equals("https://api.openai.com/v1/responses")||body.length()>200000)throw new IllegalArgumentException("The model request is outside the allowed transport.");
                     JSONObject payload=new JSONObject(body);JSONArray tools=payload.optJSONArray("tools");
                     JSONObject reasoning=payload.optJSONObject("reasoning");
@@ -68,6 +70,7 @@ final class AgentRuntime {
                     if(!expectedModel.equals(payload.optString("model"))||tools==null||tools.length()!=1||!expectedTool.equals(tools.getJSONObject(0).optString("name"))||
                         !"required".equals(payload.optString("tool_choice"))||payload.optInt("max_output_tokens",4001)>4000)throw new IllegalArgumentException("The model requested unsupported capabilities.");
                     payload.put("store",false);payload.remove("previous_response_id");
+                    if(!store.stillAllowed(current))throw new IOException("File access changed. Ask again with the new settings.");
                     connection=api.connection("responses","application/json");requests.put(id,connection);
                     usageId=store.startUsage("answer_meeting_question".equals(expectedTool)?"discussion":"suggestions",expectedModel);
                     byte[] data=payload.toString().getBytes(StandardCharsets.UTF_8);connection.setFixedLengthStreamingMode(data.length);

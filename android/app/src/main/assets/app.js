@@ -1,6 +1,7 @@
 'use strict';
 const $=s=>document.querySelector(s),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const marks={
+ folder:'<path d="M2.5 6V5a2 2 0 0 1 2-2H10l2 3h7.5a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2ZM3 10h18"/>',
  external:'<path d="M6 18 18 6M7 6h11v11" stroke-width="2.25"/>',
  globe:'<circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4" ry="9.5"/><path d="M3 12h18"/>',
   done:'<circle cx="12" cy="12" r="9"/><path d="m8 12 2.5 2.5L16 9"/>',
@@ -33,10 +34,19 @@ const clock=v=>`${Math.floor(Math.max(0,v||0)/60)}:${String(Math.floor(Math.max(
 const labels={ask:'Ask this',understand:'Understand',relate:'Connection',check:'Check',clarify:'Clarify',commitment:'Commitment'};
 function notice(message,error=false){clearTimeout(noticeTimer);$('#notice').hidden=!message;$('#notice span').textContent=message;$('#notice').classList.toggle('error',error);}
 function toast(message){notice(message);noticeTimer=setTimeout(()=>{if($('#notice span').textContent===message&&!$('#notice').classList.contains('error'))notice('');},3000);}
-window.nativeReply=(id,packet)=>{const p=pending.get(id);if(!p)return;pending.delete(id);packet.ok?p.resolve(packet.value):p.reject(new Error(packet.error));};
+window.nativeReply=(id,packet)=>{
+ const p=pending.get(id);
+ if(!p){
+  // Android may recreate the WebView while the picker or permission prompt is open.
+  const restored=/^restored-(picker|start)-(#(?:project|meeting)\/[0-9a-f]{32})$/.exec(id);
+  if(restored)ready.then(()=>restoreResult(restored[1],restored[2],packet)).catch(e=>notice(e.message,true));
+  return;
+ }
+ pending.delete(id);packet.ok?p.resolve(packet.value):p.reject(new Error(packet.error));
+};
 window.nativeProgress=(_id,message)=>notice(message);
 function api(op,values={}){return new Promise((resolve,reject)=>{const id=String(++seq);pending.set(id,{resolve,reject});try{NativeHost.request(id,JSON.stringify({op,...values}));}catch(e){pending.delete(id);reject(e);}});}
-function stateText(m){if(m.capture_active)return 'Listening';return ({ready:'Ready to analyse',processing:'Processing',importing:'Preparing audio',starting:'Starting microphone',paused:'Processing paused',done:'Meeting saved',error:'Needs attention',interrupted:'Interrupted'})[m.status]||m.status;}
+function stateText(m){if(m.capture_active)return 'Listening';return ({draft:'Draft',ready:'Ready to analyse',processing:'Processing',importing:'Preparing audio',starting:'Starting microphone',paused:'Processing paused',done:'Meeting saved',error:'Needs attention',interrupted:'Interrupted'})[m.status]||m.status;}
 const date=v=>new Date(v).toLocaleDateString(undefined,{month:'short',day:'numeric'});
 // Drafts and follow-up targets belong to one meeting, independently of its view.
 const topics=new Map();
@@ -81,6 +91,7 @@ async function chooseTopic(card){
   if(key!==route)return;
   $('#meeting-sheet').close();
   if(card)topics.set(key,{id:card.id,title:card.title});else topics.delete(key);
+  session.meeting.focus=topics.get(key)||null;contextRevision++;
   renderTopic();$('#question')?.focus();
  }finally{savingTopic=false;}
 }
@@ -151,9 +162,14 @@ function webAnswer(q){
 }
 async function askQuestion(text){
  if(!text.trim()||savingTopic)return;
- const key=route,topic=topics.get(key),input=$('#question');
+ const key=route,input=$('#question');
  const original=input.value;
- const data={meeting_id:session.meeting.id,question:text};
+ // Closing the sheet can race the native write. Never ask with stale permissions.
+ if(contextWrite){
+  await contextWrite;
+  if(key!==route||!input.isConnected||input.value!==original)return;
+ }
+ const topic=topics.get(key),data={meeting_id:session.meeting.id,question:text};
  if(topic)data.discussion_id=topic.id;
  if($('#prompts').hasAttribute('data-web-on')&&session.meeting.web_mode==='ask')data.web_allowed=true;
  await api('ask',data);
@@ -164,7 +180,7 @@ async function askQuestion(text){
  allowWeb(false);
  if(input.value===original)input.value='';
  renderTopic();resizeDraft();
- if(view==='transcript')setLayout('all');
+ if(view==='transcript'||view==='files')setLayout('all');
  await poll();
  const feed=$('#assistant-feed');
  if(route===key&&feed)feed.scrollTop=feed.scrollHeight;
@@ -260,34 +276,91 @@ function projectForm(p={}){return `<form id="project-form"><input type="hidden" 
  <p id="web-help" class="meta">When enabled, review each query before it leaves this project. No automatic searches.</p></div>
  <button class="wide" type="submit">Save project</button></form>`;}
 const routineOcrNote='OCR text can contain errors. Charts and diagrams are not interpreted; verify numbers against the PDF.';
-function contextFile(c){
- let d={};try{d=JSON.parse(c.detail);}catch{}
- const pdf=c.kind==='pdf',text=d.format==='text'||d.import_method==='paste',meta=pdf?(d.pages?`${d.pages} page${d.pages===1?'':'s'}`:'PDF'):text?'Text':d.messages?`${d.messages} messages`:'Conversation';
- const warning=d.warning&&d.warning!==routineOcrNote?`<p class="source-alert">${esc(d.warning)}</p>`:'';
- return `<div class="source-row"><span class="file-kind" aria-hidden="true">${pdf?'PDF':text?'TXT':'CHAT'}</span><div class="file-info"><strong>${esc(c.title)}</strong><span class="meta">${d.format?.startsWith('claude-')?'Claude · ':''}${esc(meta)}</span>${warning}</div></div>`;
+function contextFile(c,showOrigin=false){
+ let d={};try{d=JSON.parse(c.detail)||{};}catch{}
+ const text=d.format==='text'||d.import_method==='paste';
+ const type=c.kind==='image'?d.format||'img':c.kind==='text'&&d.format==='md'?'md':
+  c.kind==='text'||text?'txt':['pdf','docx','pptx','xlsx','csv'].includes(c.kind)?c.kind:'chat';
+ const summary=d.pages?`${d.pages} page${d.pages===1?'':'s'}`:d.messages?`${d.messages} messages`:'';
+ const origins=showOrigin?c.meetings?.map(m=>m.title).join(' · '):'';
+ const locator=origins||c.first_locator||(d.passages?`${d.passages} passage${d.passages===1?'':'s'}`:'');
+ const meta=[d.format?.startsWith('claude-')?'Claude':'',summary,locator].filter(Boolean).join(' · ');
+ const warning=d.warning&&d.warning!==routineOcrNote?`<span class="source-alert">${esc(d.warning)}</span>`:'';
+ const info=`<span class="file-kind">${esc(type.toUpperCase())}</span>
+  <span class="file-info"><strong dir="auto">${esc(c.title)}</strong><span class="meta">${esc(meta)}</span>${warning}</span>`;
+ return c.first_id?`<button type="button" class="source-row" aria-haspopup="dialog" data-file="${esc(c.first_id)}">${info}${icon('next',15)}</button>`:
+  `<div class="source-row">${info}</div>`;
+}
+function meetingFiles(){
+ const files=[...(session.files||[])].sort((a,b)=>(b.added_at??b.created_at)-(a.added_at??a.created_at));
+ return `<div class="files-bar">
+   <span id="file-access">${fileAccessLabel()}</span>
+   <button type="button" data-choose="attachment">${icon('plus',16)}Add files</button>
+   <p class="meta file-help">Files added here also appear in Project context.</p>
+  </div>
+  ${files.length?files.map(c=>contextFile(c)).join(''):
+    '<div class="no-files">'+icon('clip',26)+'<strong>No meeting files yet</strong><span>PDF, Word, PowerPoint, Excel, CSV, text, Markdown or images</span></div>'}`;
 }
 async function refreshProjectContext(clear=''){
  const current=route,url=$('#chat-link')?.value||'',text=$('#chat-paste')?.value||'',open=$('#paste-details')?.open;
  await load();if(route!==current||!$('#context-details'))return;
  $('#context-details').open=true;$('#chat-link').value=clear==='link'?'':url;$('#chat-paste').value=clear==='text'?'':text;$('#paste-details').open=!!open;
 }
+async function restoreResult(action,key,packet){
+ if(!packet.ok){notice(packet.error,true);return;}
+ if(action==='picker'){
+  if(key===route&&key.startsWith('#meeting/'))setLayout('files');
+  await finishPicker(key,packet.value);
+ }else if(key===route){
+  notice('');
+  if(key.startsWith('#meeting/')){setLayout('all');await poll();}
+  else location.hash='#meeting/'+packet.value.meeting_id;
+ }
+}
+async function finishPicker(key,r,known=new Set()){
+ if(r.cancelled){notice('');return;}
+ const added=r.added||((r.source_id||r.meeting_id)?[r]:[]),errors=r.errors||[];
+ if(r.archives?.length){
+  if(route===key)location.hash='#share/'+r.archives[0];
+  const pending=r.archives.length>1?'Other exports are in Shared imports.':'Choose a Claude conversation.';
+  notice([added.length?'Added '+added.length+' files.':'',pending,...errors.map(e=>e.name+': '+e.message)].filter(Boolean).join(' '),!!errors.length);
+  return;
+ }
+ const fromMeeting=key.startsWith('#meeting/');
+ if(key===route&&added.length){
+  if(fromMeeting){
+   if(view==='files')$('#assistant-feed').scrollTop=0;
+   await poll();
+  }else if(r.meeting_id)location.hash='#meeting/'+r.meeting_id;
+  else await refreshProjectContext();
+ }
+ if(errors.length){
+  const prefix=added.length?'Added '+added.length+' of '+r.selected+' files. ':'';
+  notice(prefix+errors.map(e=>e.name+': '+e.message).join('\n'),true);
+ }else if(added.length&&added.every(item=>known.has(item.source_id))){
+  toast(added.length===1?'Already attached.':'These files are already attached.');
+ }else if(fromMeeting&&key===route&&view==='files'){
+  // The updated tab count and rows already show the result.
+  notice('');
+ }else toast(added.length===1?'Added.':'Added '+added.length+' files.');
+}
 function projectPage(){
  const count=project.contexts.length;
  return `<div class="start-actions">
  <button data-new-meeting>${icon('mic')}Start listening</button>
  <button class="secondary" data-choose="recording" aria-label="Import a recording">${icon('upload',17)}Import</button></div>
- <details id="context-details"><summary>${icon('clip',17)}Project context<span>${count} file${count===1?'':'s'}</span>${icon('next',14)}</summary><div class="context-content">${project.contexts.length?project.contexts.map(contextFile).join(''):'<p class="meta empty-context">No files yet.</p>'}<div class="actions"><button class="secondary" data-choose="pdf">Attach PDFs</button><button class="secondary" data-choose="conversation">Text / chat files</button></div><p class="meta">For a Claude export, choose the ZIP or conversations.json in Text / chat files.</p><details class="paste-notes" id="paste-details"><summary>Paste text</summary><form id="paste-form"><div class="field"><label class="sr" for="chat-paste">Text</label><textarea id="chat-paste" name="text" maxlength="1000000" required placeholder="Paste notes, a transcript or a conversation…"></textarea></div><button class="secondary wide" type="submit">Add text</button></form></details><form id="link-form"><div class="field"><label for="chat-link">ChatGPT or Claude share link</label><input id="chat-link" name="url" type="url" placeholder="Paste a public share link…" maxlength="2000" required></div><button class="secondary wide" type="submit">Add conversation</button></form></div></details>
+ <details id="context-details"><summary>${icon('clip',17)}Project context<span>${count} file${count===1?'':'s'}</span>${icon('next',14)}</summary><div class="context-content">${project.contexts.length?project.contexts.map(c=>contextFile(c,true)).join(''):'<p class="meta empty-context">No files yet.</p>'}<div class="actions"><button class="secondary" data-choose="attachment">Add files</button><button class="secondary" data-choose="conversation">Text / chat files</button></div><p class="meta">For a Claude export, choose the ZIP or conversations.json in Text / chat files.</p><details class="paste-notes" id="paste-details"><summary>Paste text</summary><form id="paste-form"><div class="field"><label class="sr" for="chat-paste">Text</label><textarea id="chat-paste" name="text" maxlength="1000000" required placeholder="Paste notes, a transcript or a conversation…"></textarea></div><button class="secondary wide" type="submit">Add text</button></form></details><form id="link-form"><div class="field"><label for="chat-link">ChatGPT or Claude share link</label><input id="chat-link" name="url" type="url" placeholder="Paste a public share link…" maxlength="2000" required></div><button class="secondary wide" type="submit">Add conversation</button></form></div></details>
  <section id="meeting-history" aria-label="Meetings">${meetingHistory()}</section>`;
 }
 
-// A single chronological feed. All three buttons stay mounted during polling.
+// The timeline, its filters and the files view share the same composer.
 let view='all';
 const positions=new Map();
-const views={all:'All',transcript:'Transcript',assistant:'Assistant'};
+const views={all:'All',transcript:'Transcript',assistant:'Assistant',files:'Files'};
 function meetingPage(){
  return `<div id="meeting-error"></div>
   <nav id="view-tools" aria-label="Meeting view">${Object.entries(views).map(([key,title])=>
-   `<button data-layout="${key}" aria-controls="assistant-feed" aria-pressed="${key===view}">${key==='all'?icon('wave',17):''}${title}</button>`).join('')}</nav>
+   `<button data-layout="${key}" aria-controls="assistant-feed" aria-pressed="${key===view}">${key==='all'?icon('wave',17):''}${title}${key==='files'?` <span id="file-count" aria-live="polite">${session.files?.length||0}</span>`:''}</button>`).join('')}</nav>
   <section id="assistant-feed" tabindex="0"></section>
   <div id="revert" hidden><span role="status">Suggestion dismissed</span><button id="undo">Undo</button></div>
   <div id="composer"></div>`;
@@ -387,6 +460,7 @@ function speechRows(parts){
  });
 }
 function feed(){
+ if(view==='files')return meetingFiles();
  const parts=view==='assistant'?[]:transcriptParts();
  const before=parts[0]?.ordinal;
  const loadMore=before>1?`<button class="plain" data-more-transcript="${before}">Load earlier transcript</button>`:'';
@@ -408,6 +482,7 @@ function feed(){
  return loadMore+`<p class="empty">${message}</p>`;
 }
 function feedState(){
+ if(view==='files')return JSON.stringify(session.files||[]);
  return JSON.stringify([session.cards,session.questions,session.meeting.capture_active,session.meeting.status,
   view==='assistant'?null:session.segments]);
 }
@@ -424,6 +499,7 @@ function renderFeed(saved){
  el.setAttribute('aria-label',view==='all'?'Meeting timeline':views[view]);
  el.innerHTML=feed();
  feedSignature=feedState();
+ if(view==='files'){el.scrollTop=target.top||0;return;}
  if(target.follow){el.scrollTop=el.scrollHeight;return;}
  const row=[...el.querySelectorAll('[data-feed-id]')].find(r=>r.dataset.feedId===target.id);
  if(row)el.scrollTop+=row.getBoundingClientRect().top-el.getBoundingClientRect().top-target.offset;
@@ -456,14 +532,71 @@ function showHistory(keep=false){
   (more?'<button class="plain" data-more-cards>Load earlier suggestions</button>':''));
  el.scrollTop=top;
 }
+let contextWrite=null,contextRevision=0;
+function contextEnabled(scope){
+ return !!(session.meeting[scope+'_context']??(scope==='meeting'));
+}
+function fileAccessLabel(){
+ return contextEnabled('meeting')?'Meeting context on':'Meeting context off';
+}
+function syncContext(){
+ const files=session.files?.length||0;
+ const badge=$('#file-count'),access=$('#file-access');
+ if(badge&&badge.textContent!==String(files))badge.textContent=files;
+ if(access&&access.textContent!==fileAccessLabel())access.textContent=fileAccessLabel();
+ for(const b of document.querySelectorAll('#meeting-sheet [data-context]')){
+  const scope=b.dataset.context;
+  const count=scope==='meeting'?files:session.project_file_count||0;
+  const detail=(scope==='meeting'?'Files in this meeting':'Other project files and chats')+' · '+count;
+  if(b.querySelector('small').textContent!==detail)b.querySelector('small').textContent=detail;
+  b.setAttribute('aria-checked',String(contextEnabled(scope)));
+  b.disabled=!!contextWrite;
+ }
+}
+async function changeContext(scope){
+ if(contextWrite)return;
+ const key=route,values={meeting_id:session.meeting.id,
+  meeting_context:contextEnabled('meeting'),project_context:contextEnabled('project')};
+ values[scope+'_context']=!values[scope+'_context'];
+ $('#context-error').hidden=true;
+ contextWrite=api('set_context',values).then(async()=>{
+  if(key!==route)return;
+  session.meeting.meeting_context=Number(values.meeting_context);
+  session.meeting.project_context=Number(values.project_context);
+  // Revoking files may clear a discussion focus or a pending web proposal.
+  if(!values[scope+'_context']){
+   const next=await api('meeting',{id:values.meeting_id});
+   if(key===route&&!loading)refreshMeeting(next);
+  }
+ });
+ syncContext();
+ try{
+  await contextWrite;
+ }catch(error){
+  const message=$('#meeting-sheet[open] #context-error');
+  if(key===route&&message){message.textContent=error.message;message.hidden=false;}
+  else notice(error.message,true);
+ }finally{
+  contextWrite=null;contextRevision++;
+  if(route.startsWith('#meeting/'))syncContext();
+ }
+}
 function showPrompts(){
  const locked=session.meeting.web_mode!=='ask';
  const active=!locked&&$('#prompts').hasAttribute('data-web-on');
  const web=`<button class="prompt-choice" type="button" data-web role="switch" aria-checked="${active}" ${locked?'disabled':''}>
   ${icon('globe')}<strong>Allow web search<small>${locked?'Off in project settings':'For this question only'}</small></strong><i aria-hidden="true"></i></button>`;
  const contextual=['What should I ask next about this topic?','Explain this suggestion in plain language.','How does this suggestion affect our project?'];
- sheet('prompts','Quick prompts',web+shortcuts.map(([mark,label,prompt],index)=>
-  `<button class="prompt-choice" data-ask="${esc(topics.has(route)?contextual[index]:prompt)}">${icon(mark)}${label}</button>`).join(''));
+ const switches=[['meeting','clip'],['project','folder']].map(([scope,mark])=>
+   `<button class="prompt-choice" type="button" data-context="${scope}" role="switch"
+     aria-checked="${contextEnabled(scope)}" aria-describedby="context-help">
+    ${icon(mark)}<strong>Add ${scope} context<small></small></strong><i aria-hidden="true"></i></button>`).join('');
+ sheet('prompts','Quick prompts',`<div class="permissions">${web}${switches}
+   <p class="meta" id="context-help">File access is saved for this meeting.</p>
+   <p id="context-error" class="inline-error" role="alert" hidden></p></div>
+   <div class="shortcuts">${shortcuts.map(([mark,label,prompt],index)=>
+    `<button class="prompt-choice" data-ask="${esc(topics.has(route)?contextual[index]:prompt)}">${icon(mark)}${label}</button>`).join('')}</div>`);
+ syncContext();
 }
 function showPassages(id){
  const item=[...session.questions,...session.cards,...olderCards].find(x=>x.id===id);
@@ -477,15 +610,16 @@ function showPassages(id){
  }).join('');
  $('#passages').showModal();$('#passages').scrollTop=0;
 }
-async function showSource(id){
+async function showSource(id,fromFiles=false){
  const key=route,s=await api('source',{id});
- if(route!==key||!$('#passages').open)return;
+ if(route!==key||!fromFiles&&!$('#passages').open)return;
  pauseEvidence();
  $('#source-content').innerHTML=`<h2 id="source-title">${esc(s.source_title||'Recording passage')}</h2>
   <p class="meta">${esc(s.locator)} · ${s.role==='assistant'?'Earlier AI response · unverified':s.meeting_id?'Transcript':esc(s.role)}</p>
   ${s.audio_url?`<audio controls preload="none" src="${esc(s.audio_url)}"></audio>`:''}
   <div class="evidence-text">${esc(s.text)}</div>`;
  $('#source-dialog').showModal();
+ $('#source-dialog').scrollTop=0;
 }
 let undoTimer;
 async function changeCard(id,action){
@@ -553,6 +687,7 @@ for(const d of document.querySelectorAll('.sheet')){
 function refreshMeeting(next){
  const prev=session;
  session=next;meetingStatus();
+ syncContext();
  if(next.meeting.web_mode!=='ask')allowWeb(false);
  if(!savingTopic&&JSON.stringify(prev.meeting.focus)!==JSON.stringify(next.meeting.focus)){
   if(next.meeting.focus)topics.set(route,next.meeting.focus);else topics.delete(route);
@@ -577,9 +712,9 @@ function meetingStatus(){
  const m=session.meeting;
  if(!m.capture_active&&['done','paused','error','interrupted'].includes(m.status)&&['Finishing up…','Analysing recording…'].includes($('#notice span').textContent))notice('');
  const duration=m.capture_active?Math.max(m.duration,(Date.now()-m.created_at)/1000):m.duration;
- $('#live-meta').innerHTML=`<span class="sr">${esc(stateText(m))}</span>${m.capture_active?'<span class="live-dot"></span>':''}${clock(duration).padStart(5,'0')}`;
- $('#meeting-error').innerHTML=`${!m.capture_active&&!['ready','done'].includes(m.status)?`<p>${esc(stateText(m))}</p>`:''}${m.capture_error?`<p class="inline-error">Microphone: ${esc(m.capture_error)}</p>`:''}${m.capture_note?`<p class="source-note">${esc(m.capture_note)}</p>`:''}${m.error?`<p class="inline-error">${esc(m.error)}</p>`:''}`;
- const controls=m.capture_active?'<button class="danger" data-stop>Stop</button>':['processing','importing','starting'].includes(m.status)?'<button class="secondary" data-stop>Pause</button>':m.status!=='done'||session.pending?'<button data-resume aria-label="Analyse recording">Analyse</button>':'';
+ $('#live-meta').innerHTML=m.status==='draft'?'Draft':`<span class="sr">${esc(stateText(m))}</span>${m.capture_active?'<span class="live-dot"></span>':''}${clock(duration).padStart(5,'0')}`;
+ $('#meeting-error').innerHTML=`${!m.capture_active&&!['ready','done','draft'].includes(m.status)?`<p>${esc(stateText(m))}</p>`:''}${m.capture_error?`<p class="inline-error">Microphone: ${esc(m.capture_error)}</p>`:''}${m.capture_note?`<p class="source-note">${esc(m.capture_note)}</p>`:''}${m.error?`<p class="inline-error">${esc(m.error)}</p>`:''}`;
+ const controls=m.status==='draft'?'<button type="button" data-start-prepared aria-label="Start listening">Start</button>':m.capture_active?'<button class="danger" data-stop>Stop</button>':['processing','importing','starting'].includes(m.status)?'<button class="secondary" data-stop>Pause</button>':m.status!=='done'||session.pending?'<button data-resume aria-label="Analyse recording">Analyse</button>':'';
  if(controlsSignature!==controls){$('#meeting-controls').innerHTML=controls;controlsSignature=controls;}
 }
 
@@ -669,7 +804,7 @@ function settingsPage(){return `<section class="model-settings" aria-labelledby=
  </form>
  </section>
  <section class="panel panel-context usage-section" aria-labelledby="usage-heading"><h2 id="usage-heading">API usage</h2><div id="usage-panel">${usagePanel()}</div></section>
- <details class="panel panel-history app-info" id="data-info"><summary><h2>Data &amp; app info</h2></summary><div class="data-notes"><p>Projects and recordings stay on this phone. Audio and selected context go directly to OpenAI for transcription and replies. Web search sends only the query you review. Sources open in your browser. API calls use your OpenAI account.</p><p>Your API key is encrypted using Android Keystore.</p><p>PDFs are read on this phone. Google ML Kit may send diagnostic and usage metrics to Google. OCR can misread text; check important numbers in the original. Charts and diagrams aren’t interpreted.</p><p>Import limits: PDFs 50 MB / 300 pages; recordings 300 MB / 6 hours; conversation files 32 MB.</p>${home.key_present?'<button class="plain" data-clear-key>Remove API key</button>':''}</div></details><p class="meta app-version">The Quib · ${esc(home.version)}</p>`;}
+ <details class="panel panel-history app-info" id="data-info"><summary><h2>Data &amp; app info</h2></summary><div class="data-notes"><p>Projects and recordings stay on this phone. Audio and selected context go directly to OpenAI for transcription and replies. Web search sends only the query you review. Sources open in your browser. API calls use your OpenAI account.</p><p>Your API key is encrypted using Android Keystore.</p><p>Files are read on this phone. Google ML Kit may send diagnostic and usage metrics to Google. OCR can misread text; check important numbers in the original. Charts and diagrams aren’t interpreted.</p><p>Up to 20 unique files or chats per project, including meeting files. PDFs support up to 50 MB and 300 pages. Other files support up to 32 MB. Text extraction is limited to 500,000 characters per document. Recordings support up to 300 MB and 6 hours.</p>${home.key_present?'<button class="plain" data-clear-key>Remove API key</button>':''}</div></details><p class="meta app-version">The Quib · ${esc(home.version)}</p>`;}
 async function load(){if(loading)return;loading=true;const requestedRoute=location.hash;pauseEvidence();
  for(const d of document.querySelectorAll('dialog[open]'))d.close();
  clearTimeout(undoTimer);positions.clear();view='all';olderCards=[];olderSegments=[];feedSignature='';controlsSignature='';
@@ -679,6 +814,7 @@ async function load(){if(loading)return;loading=true;const requestedRoute=locati
   else if(/^#share\/[0-9a-f]{32}$/.test(route)){incoming=await api('shared_item',{id:route.split('/')[1]});html=sharedPage();}
   else if(/^#(project|edit)\/[0-9a-f]{32}$/.test(route)){project=await api('project',{id:route.split('/')[1]});html=route.startsWith('#edit/')?projectForm(project.project):projectPage();}
   else if(/^#meeting\/[0-9a-f]{32}$/.test(route)){session=await api('meeting',{id:route.split('/')[1]});
+   if(session.meeting.status==='draft')view='files';
    if(session.meeting.focus)topics.set(route,session.meeting.focus);else topics.delete(route);
    html=meetingPage();}
   else{route='';html=homePage();}
@@ -691,8 +827,8 @@ async function poll(){
  if(polling){pollAgain=true;return;}
  polling=true;
  try{if(route.startsWith('#meeting/')){
-   const key=route,next=await api('meeting',{id:key.split('/')[1]});
-   if(route===key&&!loading)refreshMeeting(next);
+   const key=route,revision=contextRevision,next=await api('meeting',{id:key.split('/')[1]});
+   if(route===key&&!loading&&revision===contextRevision&&!contextWrite)refreshMeeting(next);
   }else if(route.startsWith('#share/')){const current=route,value=await api('shared_item',{id:route.split('/')[1]});if(route===current){const changed=incoming.status!==value.status;incoming=value;if(changed)renderShared();else if($('#shared-progress'))$('#shared-progress').textContent=value.progress||'Preparing…';finishShared();}}
   else if(route==='#settings'&&(!usage||Date.now()-usage.updated_at>10000)){await refreshUsage();}else if(!route){home=await api('home');if($('#shared-inbox'))$('#shared-inbox').innerHTML=sharedInbox();}
  }catch(e){notice(e.message,true);}finally{polling=false;if(pollAgain){pollAgain=false;queueMicrotask(poll);}}}
@@ -711,7 +847,12 @@ document.addEventListener('submit',async e=>{e.preventDefault();const form=e.tar
  try{const v=Object.fromEntries(new FormData(form));
   if(formId==='project-form'){const r=await api('project_save',v);location.hash='#project/'+r.id;}
   else if(formId==='shared-project-form'){selectedChats();const id=incoming.id,current=route;const r=await api('project_save',{id:'',title:v.title,brief:''});home=await api('home');await beginShared(r.id,id,current);}
-  else if(formId==='listen-form'){$('#start-dialog').close();notice('Opening the microphone…');const r=await api('start',{project_id:project.project.id,title:v.title.trim()||'Meeting · '+new Date().toLocaleDateString()});notice('');location.hash='#meeting/'+r.meeting_id;}
+  else if(formId==='listen-form'){
+   const prepare=e.submitter?.id==='prepare-meeting';
+   $('#start-dialog').close();if(!prepare)notice('Opening the microphone…');
+   const r=await api(prepare?'prepare_meeting':'start',{project_id:project.project.id,title:v.title.trim()||'Meeting · '+new Date().toLocaleDateString()});
+   notice('');location.hash='#meeting/'+r.meeting_id;
+  }
   else if(formId==='settings-form'){home=await api('settings_save',v);$('#api-key').value='';toast('Settings saved.');await load();}
   else if(formId==='link-form'){notice('Reading the shared conversation…');const r=await api('chat_link',{project_id:project.project.id,url:v.url});toast(`${r.title||'Conversation'}${r.messages?' · '+r.messages+' messages':''} added.`);if(form.isConnected)await refreshProjectContext('link');}
   else if(formId==='paste-form'){await api('chat_paste',{project_id:project.project.id,text:v.text});toast('Text added.');if(form.isConnected)await refreshProjectContext('text');}
@@ -726,8 +867,9 @@ document.addEventListener('submit',async e=>{e.preventDefault();const form=e.tar
 document.addEventListener('click',async e=>{
  const b=e.target.closest('button');
  if(!b||b.disabled||b.type==='submit'&&b.form||b.hasAttribute('data-close'))return;
+ if(b.dataset.context){await changeContext(b.dataset.context);return;}
  const meetingAction=b.matches('#prompts,#meeting-menu,[data-web],[data-review-web],[data-skip-web],[data-web-source],[data-cancel-web],[data-clear-topic],[data-layout],[data-discuss],[data-refs],[data-history],[data-source],[data-card],[data-undo],[data-ask],[data-more-cards],[data-more-transcript]');
- if(!meetingAction&&!b.matches('[data-new-meeting],[data-share-project],[data-share-discard],[data-choose],[data-stop],[data-resume],[data-retry-question],[data-test-connection],[data-clear-key],[data-open-dashboard],[data-refresh-usage]'))return;
+ if(!meetingAction&&!b.matches('[data-start-prepared],[data-file],[data-new-meeting],[data-share-project],[data-share-discard],[data-choose],[data-stop],[data-resume],[data-retry-question],[data-test-connection],[data-clear-key],[data-open-dashboard],[data-refresh-usage]'))return;
  e.preventDefault();
  if(meetingAction&&!b.matches('[data-discuss],[data-clear-topic],[data-skip-web],[data-web-source],[data-card],[data-undo],[data-more-transcript],[data-more-cards],[data-source]')){
   handleMeetingClick(b);return;
@@ -739,17 +881,25 @@ document.addEventListener('click',async e=>{
   else if(b.hasAttribute('data-share-discard')){await api('shared_discard',{id:incoming.id});location.hash='';}
   else if(b.hasAttribute('data-new-meeting'))startDialog();
 
-  else if(b.dataset.choose){const importRoute=route;notice(b.dataset.choose==='recording'?'Choose a recording…':'Choose files…');const r=await api('choose',{kind:b.dataset.choose,project_id:project.project.id});
-   if(r.cancelled)notice('');else {const added=r.added||((r.source_id||r.meeting_id)?[r]:[]),errors=r.errors||[];
-    if(r.archives?.length){
-     if(route===importRoute)location.hash='#share/'+r.archives[0];
-     const pending=r.archives.length>1?'Other exports are in Shared imports.':'Choose a Claude conversation.';
-     notice([added.length?'Added '+added.length+' files.':'',pending,...errors.map(e=>e.name+': '+e.message)].filter(Boolean).join(' '),!!errors.length);
-     return;
-    }
-    if(route===importRoute){if(r.meeting_id)location.hash='#meeting/'+r.meeting_id;else if(added.length)await refreshProjectContext();}
-    if(errors.length)notice(`${added.length?`Added ${added.length} of ${r.selected} files. `:''}${errors.map(e=>`${e.name}: ${e.message}`).join('\n')}`,true);else toast(added.length===1?'Added.':`Added ${added.length} files.`);
-   }}
+  else if(b.dataset.file)await showSource(b.dataset.file,true);
+  else if(b.hasAttribute('data-start-prepared')){
+   const key=route,m=session.meeting;
+   if(contextWrite)await contextWrite;
+   if(route!==key||!b.isConnected)return;
+   notice('Opening the microphone…');
+   await api('start',{meeting_id:m.id,project_id:m.project_id,title:m.title});
+   notice('');
+   if(route===key){setLayout('all');await poll();}
+  }
+  else if(b.dataset.choose){
+   const importRoute=route,fromMeeting=route.startsWith('#meeting/');
+   const args={kind:b.dataset.choose,project_id:fromMeeting?session.meeting.project_id:project.project.id};
+   if(fromMeeting)args.meeting_id=session.meeting.id;
+   notice(b.dataset.choose==='recording'?'Choose a recording…':'Choose files…');
+   const existing=fromMeeting?session.files:project.contexts;
+   const known=new Set((existing||[]).map(file=>file.id));
+   await finishPicker(importRoute,await api('choose',args),known);
+  }
   else if(b.hasAttribute('data-stop')){await api('stop');notice('Finishing up…');await poll();}
   else if(b.hasAttribute('data-resume')){await api('resume',{id:session.meeting.id});notice('Analysing recording…');await poll();}
   else if(b.dataset.retryQuestion){await api('retry_question',{id:b.dataset.retryQuestion});await poll();}
@@ -759,4 +909,5 @@ document.addEventListener('click',async e=>{
   else if(b.hasAttribute('data-clear-key')){if(confirm('Remove the OpenAI API key from this phone?')){await api('settings_save',{clear_key:true});await load();toast('API key removed.');}}
  }catch(error){if(meetingAction)document.querySelectorAll('.sheet[open]').forEach(d=>d.close());notice(error.message,true);}finally{if(b.isConnected){if(b.hasAttribute('data-test-connection')){b.removeAttribute('aria-busy');syncSettings(b.form);}else b.disabled=false;}}});
 window.addEventListener('hashchange',load);document.addEventListener('visibilitychange',()=>{if(document.hidden)pauseEvidence();else poll();});
-setInterval(poll,2200);setInterval(()=>{if(route.startsWith('#meeting/')&&session&&!loading)meetingStatus();},1000);load();
+setInterval(poll,2200);setInterval(()=>{if(route.startsWith('#meeting/')&&session&&!loading)meetingStatus();},1000);
+const ready=load();

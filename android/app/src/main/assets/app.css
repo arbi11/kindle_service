@@ -61,6 +61,19 @@ header .plain{font-size:13px}
 #context-details>summary span{margin-left:auto;color:var(--muted);font-size:12px;font-weight:400}
 #context-details[open]>summary svg:last-child{transform:rotate(90deg)}
 .context-content{border-top:1px solid var(--line);padding:0 0 4px}
+.context-content .source-row,[data-view=files] .source-row{
+ width:100%;text-align:left;color:var(--ink);font-weight:400;align-items:center;
+ background:none;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:10px 0
+}
+.source-row>svg{color:var(--muted)}
+.source-row .meta,.source-row .source-alert{display:block;overflow-wrap:anywhere}
+.files-bar{display:grid;grid-template-columns:1fr auto;align-items:center;gap:6px 8px;font-size:14px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+.files-bar button{min-height:42px;padding:6px 12px;gap:4px}
+#file-access{font-weight:600}
+.file-help{grid-column:1/-1;margin:0}
+.no-files{display:grid;justify-items:center;gap:8px;margin:clamp(12px,10dvh,64px) auto 0;text-align:center;max-width:250px;color:var(--muted);font-size:13px}
+.no-files svg{color:var(--accent)}
+.no-files strong{font-size:15px;color:var(--ink)}
 .history-row.meeting-row{display:flex;align-items:center;border-bottom:1px solid var(--line);gap:6px;padding:11px 0;line-height:1.5}
 .history-row>span{flex:1;min-width:0}
 .history-row>svg{color:var(--muted)}
@@ -72,6 +85,7 @@ dialog h2{font-size:18px}dialog p{color:var(--muted);font-size:14px}
 dialog strong{color:var(--ink)}dialog .actions{margin:18px 0 0}
 dialog .actions button{padding:8px}
 #listen-form{margin:0}
+#prepare-meeting{margin-top:6px;min-height:44px}
 #meeting-controls .danger{background:var(--error-paper);border:none;color:var(--error)}
 button:active,a:active,summary:active{opacity:.67}
 
@@ -117,9 +131,9 @@ button.cite:before{inset:-10px -3px}
 .passages .plain{padding:0;min-height:40px}
 .sheet .prompt-choice{padding:5px 0;font-weight:600}
 #topic .tool{padding:0}
-#view-tools{gap:5px;padding:0 12px}
-#view-tools button{font-size:13.5px;line-height:1.3;color:var(--muted);min-height:44px;padding:0 12px;gap:7px;border-radius:0}
-#view-tools button:first-child{padding-left:6px}
+#view-tools{gap:3px;padding:0 8px;overflow-x:auto;scrollbar-width:none}
+#view-tools button{font-size:13.5px;line-height:1.3;color:var(--muted);min-height:44px;padding:0 6px;gap:5px;border-radius:0;flex:1 0 auto;max-width:144px}
+#file-count{font-size:11px;font-variant-numeric:tabular-nums;padding:2px 4px;line-height:1.25;min-width:18px;background:var(--soft);border-radius:9px}
 #view-tools button[aria-pressed=true]{color:var(--accent);box-shadow:inset 0 -2px var(--accent)}
 #assistant-feed{flex:1;min-height:0;padding:8px 16px 18px;overflow-y:auto;overscroll-behavior:contain;overflow-wrap:anywhere;scrollbar-width:thin;font-size:15px;line-height:1.45}
 .transcript{display:grid;align-items:baseline;grid-template-columns:max-content minmax(0,1fr);gap:14px;color:var(--speech);font-size:14.5px;line-height:1.5;padding:7px 0}
@@ -169,7 +183,7 @@ button.cite:before{inset:-10px -3px}
 @media(max-width:365px){
  #assistant-feed{padding-inline:12px}
  #view-tools{padding-inline:6px;gap:3px}
- #view-tools button{padding:0 9px;font-size:13px}
+ #view-tools button{padding:0 3px;font-size:13px;gap:3px}
  .note-bar{gap:0 6px}
  .category{font-size:12.5px;gap:4px}
  .note-bar button{font-size:12px}
@@ -219,7 +233,7 @@ main:has(.model-settings){padding-block-start:14px}
 }
 
 /* Keep research out of the main toolbar until explicitly requested. */
-.web-pref label,.web-pref svg,.prompt-choice[data-web]{color:var(--accent)}
+.web-pref label,.web-pref svg{color:var(--accent)}
 .web-pref label{display:flex;align-items:center;gap:6px;font-weight:600}
 #project-form{margin:0 auto;max-width:620px}
 #project-form .field:first-of-type{margin-top:0}
@@ -247,19 +261,18 @@ main:has(.model-settings){padding-block-start:14px}
 /* Per-question permission stays visible while the composer is active. */
 #ask-form #prompts[data-web-on]{color:var(--button-ink);background:var(--button);border-radius:12px}
 #prompts[data-web-on] svg{fill:currentColor}
-.sheet [data-web]{
- min-height:62px;padding:5px 0 12px;margin-bottom:4px;border-bottom:1px solid var(--line);
- color:var(--ink);gap:10px
-}
-[data-web] strong{font-weight:600;line-height:1.35}
-[data-web] small{display:block;color:var(--muted);font-weight:400;font-size:12px;margin-top:2px}
-[data-web] i{margin-left:auto;border-radius:16px;min-width:42px;height:25px;background:var(--muted);position:relative}
-[data-web] i:after{
+.permissions{border-bottom:1px solid var(--line);margin-bottom:4px}
+.permissions p{margin:4px 0 10px;font-size:12px}
+.permissions .prompt-choice{min-height:56px}
+.permissions strong{font-weight:600;line-height:1.35}
+.permissions small{display:block;color:var(--muted);font-weight:400;font-size:12px;margin-top:2px}
+.permissions i{margin-left:auto;border-radius:16px;min-width:42px;height:25px;background:var(--muted);position:relative}
+.permissions i:after{
  content:"";display:block;width:19px;height:19px;position:absolute;top:3px;left:3px;
  background:var(--field);border-radius:50%
 }
-[data-web][aria-checked=true] i{background:var(--button)}
-[data-web][aria-checked=true] i:after{left:20px;background:var(--button-ink)}
+.permissions [aria-checked=true] i{background:var(--button)}
+.permissions [aria-checked=true] i:after{left:20px;background:var(--button-ink)}
 .web-links,.search-actions,.search-used{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
 .web-links{padding-top:6px}
 .search-actions{margin-top:6px}
@@ -267,6 +280,18 @@ main:has(.model-settings){padding-block-start:14px}
 .search-used{color:var(--accent);font-size:12px;font-weight:600;margin-bottom:4px}
 .note-bar{flex-wrap:wrap}
 @media(max-height:410px){
- .sheet [data-web]{min-height:48px;padding-block:2px 6px}
  .sheet .prompt-choice{min-height:40px}
+ .permissions .prompt-choice{min-height:48px;padding-block:3px}
+}
+@media(min-width:490px) and (max-height:480px){
+ [data-page=prompts] #sheet-content{display:grid;grid-template-columns:minmax(0,1fr) 125px;gap:16px}
+ .permissions{border:none;margin:0}
+ .permissions p{margin-bottom:0}
+ .shortcuts{border-left:1px solid var(--line);padding-left:16px}
+}
+@media(min-width:620px) and (max-height:480px){
+ .files-bar{grid-template-columns:auto 1fr auto;gap:14px;padding-bottom:8px}
+ .file-help{grid-area:1/2/2/3}
+ .files-bar button{grid-column:3}
+ [data-view=files] .source-row{padding:6px 0}
 }

@@ -90,7 +90,9 @@ public final class ListeningService extends Service {
                 }
                 else{
                     if(id.equals(meetingId))paused=true;
-                    store.update("sessions",J.obj("capture_active",0,"status","error","error",app.keys.redact(e)),"id=?",id);
+                    // Preserve attachments and the Start button if the recorder never opened.
+                    String status=START.equals(action)&&!capturing&&store.session(id).optDouble("duration")==0?"draft":"error";
+                    store.update("sessions",J.obj("capture_active",0,"status",status,"error",app.keys.redact(e)),"id=?",id);
                 }
             }
             finishService();
@@ -249,14 +251,15 @@ public final class ListeningService extends Service {
         return discussionAgent;
     }
     private void review(String id,JSONObject segment)throws Exception {
-        JSONObject context=store.context(id,segment,null);
+        Store.Prompt prompt=store.context(id,segment,null);
+        JSONObject context=prompt.payload();
         AssistantSettings.Choice choice=store.assistant().suggestions();
         String model=choice.model();
         note("Listening · checking what matters to you");
         for(int attempt=0;attempt<2;attempt++){
             JSONObject result=J.obj();
-            try{result=engine(true).invoke("meeting_review",context,"",choice);store.apply(id,segment,context,result,model);return;}
-            catch(Exception e){String message=app.keys.redact(e);store.receipt(id,segment.optString("id"),model,result,false,message);if(attempt==1||paused||destroyed)throw e;J.put(context,"validation_feedback","The proposal was rejected: "+message+". Use valid fields, existing IDs and exact source quotes.");}
+            try{result=engine(true).invoke("meeting_review",prompt,"",choice);store.apply(id,segment,prompt,result,model);return;}
+            catch(Exception e){if(!store.stillAllowed(prompt))return;String message=app.keys.redact(e);store.receipt(id,segment.optString("id"),model,result,false,message);if(attempt==1||paused||destroyed)throw e;J.put(context,"validation_feedback","The proposal was rejected: "+message+". Use valid fields, existing IDs and exact source quotes.");}
         }
     }
     private void answer(JSONObject question)throws Exception {
@@ -267,7 +270,9 @@ public final class ListeningService extends Service {
         if(question.optLong("audio_until")>0)anchors=store.rows("SELECT * FROM evidence WHERE meeting_id=? AND transcribed=1 AND captured_at>=? ORDER BY ordinal LIMIT 1",id,String.valueOf(question.optLong("audio_until")));
         else anchors=store.rows("SELECT * FROM evidence WHERE meeting_id=? AND transcribed=1 AND end<=? ORDER BY ordinal DESC LIMIT 1",id,String.valueOf(question.optDouble("elapsed")+.001));
         if(anchors.isEmpty()&&question.optLong("audio_until")>0)anchors=store.rows("SELECT * FROM evidence WHERE meeting_id=? AND transcribed=1 ORDER BY ordinal DESC LIMIT 1",id);
-        JSONObject anchor=anchors.isEmpty()?J.obj("id","","ordinal",0,"end",0):anchors.get(0),context=store.context(id,anchor,question);
+        JSONObject anchor=anchors.isEmpty()?J.obj("id","","ordinal",0,"end",0):anchors.get(0);
+        Store.Prompt prompt=store.context(id,anchor,question);
+        JSONObject context=prompt.payload();
         JSONArray cards=new JSONArray();for(JSONObject c:J.list(context.optJSONArray("cards"))){List<JSONObject> saved=store.rows("SELECT updated_at FROM cards WHERE id=?",c.optString("id"));if(!saved.isEmpty()&&saved.get(0).optLong("updated_at")<=question.optLong("created_at"))cards.put(c);}
         J.put(context,"cards",cards);J.put(context,"archived_subject_keys",new JSONArray());
         store.update("questions",J.obj("elapsed",context.optDouble("elapsed_seconds")),"id=?",qid);
@@ -275,13 +280,14 @@ public final class ListeningService extends Service {
         if(question.optInt("web_approved")==1){
             String query=QuestionWeb.approvedQuery(question,permission);
             note("Checking web sources");
+            if(!store.stillAllowed(prompt))throw new IllegalStateException("File access changed. Ask again to search.");
             JSONObject lookup=WebResearch.search(api,choice,query);
             JSONObject combined=null;
             try{
                 // Synthesis runs through the ordinary discussion agent, without a
                 // search tool. No meeting data enters the public lookup.
                 J.put(context,"web_result",QuestionWeb.forDiscussion(lookup,query));
-                combined=discuss(question,context,choice,false);
+                combined=discuss(question,prompt,choice,false);
             }catch(Exception failure){
                 if(destroyed)throw failure;
                 // Keep the cited public answer if the synthesis call fails.
@@ -292,15 +298,16 @@ public final class ListeningService extends Service {
         }
         note("Thinking about your question");
         if(permission)J.put(context,"web_allowed",true);
-        JSONObject answer=discuss(question,context,choice,permission);
+        JSONObject answer=discuss(question,prompt,choice,permission);
         store.proposedAnswer(qid,id,answer);
     }
-    private JSONObject discuss(JSONObject question,JSONObject context,AssistantSettings.Choice choice,boolean permission)throws Exception {
+    private JSONObject discuss(JSONObject question,Store.Prompt prompt,AssistantSettings.Choice choice,boolean permission)throws Exception {
+        JSONObject context=prompt.payload();
         String id=question.optString("meeting_id"),qid=question.optString("id");
         for(int attempt=0;;attempt++){
             JSONObject result=J.obj();
             try{
-                result=engine(false).invoke("meeting_question",context,question.optString("question"),choice);
+                result=engine(false).invoke("meeting_question",prompt,question.optString("question"),choice);
                 JSONObject answer=EvidenceRules.answer(result,store.evidenceMap(context),permission);
                 store.receipt(id,qid,choice.model(),result,true,"");
                 return answer;

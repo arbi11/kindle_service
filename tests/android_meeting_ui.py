@@ -13,7 +13,7 @@ from playwright.sync_api import expect, sync_playwright
 
 BASE = 'https://appassets.androidplatform.net/assets/'
 MIME = {'html': 'text/html', 'js': 'application/javascript', 'css': 'text/css', 'svg': 'image/svg+xml'}
-VIEWS = ['all', 'transcript', 'assistant']
+VIEWS = ['all', 'transcript', 'assistant', 'files']
 SIZES = [(390, 690, 'dark'), (320, 650, 'light'), (740, 360, 'dark')]
 
 # NativeHost only supplies data and records operations. All rendering, interaction,
@@ -71,7 +71,8 @@ BRIDGE = r"""
          meetings:12, last_call:now-259200000}
       ]};
       case 'project': return {project, sessions:meetings, contexts:[
-        {kind:'chat', title:'Planning', detail:'{"format":"claude-json","messages":10}'}
+        {id:'8'.repeat(32),kind:'chat',title:'Planning',first_id:'ctx_plan',meetings:[],
+         detail:'{"format":"claude-json","messages":10}'}
       ]};
       case 'start':
         meetings.unshift({id:'0'.repeat(32), title:x.title, project_id:pid,
@@ -80,7 +81,8 @@ BRIDGE = r"""
       case 'meeting': {
         const shown = cards.filter(c => c.status !== 'dismissed');
         const waiting = segments.filter(s => !s.transcribed).length;
-        return {meeting:{focus:null,web_mode:project.web_mode,...meetings.find(m=>m.id===x.id)}, questions, cards:shown,
+        return {meeting:{focus:null,web_mode:project.web_mode,meeting_context:1,project_context:0,
+          ...meetings.find(m=>m.id===x.id)},files:[],project_file_count:1,questions,cards:shown,
           card_total:shown.length, segments:[...segments].reverse(),
           transcribed_through:waiting ? 567 : meetings[0].duration,
           transcription_pending:waiting, pending:waiting};
@@ -154,7 +156,7 @@ def exercise(page, screens, width):
             page.screenshot(path=str(screens / f'{width}-{stage}.png'))
 
     def view(name, stage):
-        expect(tools.locator('button')).to_have_count(3)
+        expect(tools.locator('button')).to_have_count(len(VIEWS))
         assert tools.locator('[data-layout]').evaluate_all('els=>els.map(e=>e.dataset.layout)') == VIEWS
         for tab in VIEWS:
             button = tools.locator(f'[data-layout="{tab}"]')
@@ -167,6 +169,11 @@ def exercise(page, screens, width):
         for removed in ('quib27', 'the quib', 'ai suggestion', 'supporting passages',
                         'earlier notes', 'when is the file due?', 'who maintains the inventory?'):
             assert removed not in text, (stage, removed)
+        if name == 'files':
+            expect(feed.locator('.transcript,.hint,.chat')).to_have_count(0)
+            expect(feed.locator('[data-choose=attachment]')).to_be_visible()
+            check(stage)
+            return
         if name == 'transcript':
             expect(feed.locator('.hint,.chat')).to_have_count(0)
         else:
@@ -221,6 +228,7 @@ def exercise(page, screens, width):
     for tab in VIEWS[1:]:
         tools.locator(f'[data-layout={tab}]').click()
         view(tab, tab)
+    tools.locator('[data-layout=assistant]').click()
     page.click('#meeting-menu')
     page.click('[data-history]')
     expect(page.locator('dialog[open]').last).to_contain_text('When is the file due?')
@@ -251,6 +259,7 @@ def exercise(page, screens, width):
     for tab in VIEWS:
         tools.locator(f'[data-layout={tab}]').click()
         expect(question).to_have_value(draft)
+    tools.locator('[data-layout=assistant]').click()
     feed.locator('[data-discuss]').click()
     expect(page.locator('#topic')).to_contain_text('Who signs off')
     expect(question).to_have_value(draft)
@@ -327,8 +336,8 @@ def exercise(page, screens, width):
     assert not errors, errors
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def run_ui(exercise, description):
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument('--apk', required=True, type=Path)
     parser.add_argument('--screens', type=Path)
     parser.add_argument('--chromium', default=shutil.which('chromium'))
@@ -354,4 +363,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    run_ui(exercise, __doc__)

@@ -18,9 +18,10 @@ import java.util.concurrent.*;
 public final class MainActivity extends Activity {
     private WebView web;private QuibApp app;private Store store;
     private final ExecutorService queries=Executors.newFixedThreadPool(2);
-    private String pickerRequest="",pickerKind="",pickerProject="",startRequest="";private volatile String route="";private JSONObject startValues;
+    private String pickerRequest="",pickerKind="",pickerProject="",pickerMeeting="",startRequest="";private volatile String route="";private JSONObject startValues;
     private volatile boolean visible;
-    private boolean importing;
+    private boolean importing,bridgeReady;
+    private final List<String> restoredReplies=new ArrayList<>();
     private volatile String incomingError="";
     @Override public void onCreate(Bundle saved){super.onCreate(saved);app=(QuibApp)getApplication();store=app.store;
         boolean dark=(getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
@@ -31,8 +32,22 @@ public final class MainActivity extends Activity {
         web=new WebView(this);web.setBackgroundColor(dark?Color.rgb(16,25,22):Color.rgb(248,251,249));LocalContent.configure(web);web.setWebViewClient(new LocalContent(this,store,true));
         web.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);web.setWebChromeClient(new WebChromeClient());
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG);web.addJavascriptInterface(new Bridge(),"NativeHost");root.addView(web,new FrameLayout.LayoutParams(-1,-1));setContentView(root);
-        if(saved!=null){pickerRequest=saved.getString("picker_request","");pickerKind=saved.getString("picker_kind","");pickerProject=saved.getString("picker_project","");route=saved.getString("route","");startRequest=saved.getString("start_request","");try{String v=saved.getString("start_values","");if(!v.isEmpty())startValues=new JSONObject(v);}catch(JSONException ignored){}}
         if(saved==null)receiveIntent(getIntent(),true);
+        else {
+            route=saved.getString("route","");
+            pickerKind=saved.getString("picker_kind","");
+            pickerProject=saved.getString("picker_project","");
+            pickerMeeting=saved.getString("picker_meeting","");
+            // A recreated WebView starts its request numbers from 1 again. A stale
+            // picker or permission result must not complete an unrelated request.
+            if(!saved.getString("picker_request","").isEmpty())
+                pickerRequest="restored-picker-"+destination(pickerProject,pickerMeeting);
+            String values=saved.getString("start_values","");
+            if(!values.isEmpty())try{
+                startValues=new JSONObject(values);
+                startRequest="restored-start-"+destination(startValues.optString("project_id"),startValues.optString("meeting_id"));
+            }catch(JSONException ignored){}
+        }
         web.loadUrl(LocalContent.ORIGIN+"/assets/index.html"+route);
         getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,()->{if(route.isEmpty())finish();else if(web!=null)web.evaluateJavascript("window.goBack?.()",null);});
     }
@@ -47,16 +62,39 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onResume(){super.onResume();visible=true;}
     @Override protected void onPause(){visible=false;if(web!=null)web.evaluateJavascript("window.pauseEvidence?.()",null);super.onPause();}
-    @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putString("picker_request",pickerRequest);out.putString("picker_kind",pickerKind);out.putString("picker_project",pickerProject);out.putString("route",route);out.putString("start_request",startRequest);if(startValues!=null)out.putString("start_values",startValues.toString());}
+    @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putString("picker_request",pickerRequest);out.putString("picker_kind",pickerKind);out.putString("picker_project",pickerProject);out.putString("picker_meeting",pickerMeeting);out.putString("route",route);out.putString("start_request",startRequest);if(startValues!=null)out.putString("start_values",startValues.toString());}
     @Override protected void onDestroy(){queries.shutdown();if(web!=null){web.removeJavascriptInterface("NativeHost");web.destroy();web=null;}super.onDestroy();}
-    private void reply(String id,Object result,Throwable error){JSONObject packet=error==null?J.obj("ok",true,"value",result):J.obj("ok",false,"error",app.keys.redact(error));
-        runOnUiThread(()->{if(web!=null&&!isDestroyed())web.evaluateJavascript("window.nativeReply("+JSONObject.quote(id)+","+packet.toString()+")",null);});}
-    private void progress(String id,String message){runOnUiThread(()->{if(web!=null&&!isDestroyed())web.evaluateJavascript("window.nativeProgress("+JSONObject.quote(id)+","+JSONObject.quote(message)+")",null);});}
+    private static String destination(String project,String meeting){
+        return meeting.isEmpty()?"#project/"+project:"#meeting/"+meeting;
+    }
+    private void reply(String id,Object result,Throwable error){
+        JSONObject packet=error==null?J.obj("ok",true,"value",result):J.obj("ok",false,"error",app.keys.redact(error));
+        String js="window.nativeReply("+JSONObject.quote(id)+","+packet.toString()+")";
+        runOnUiThread(()->{
+            if(web==null||isDestroyed())return;
+            if(!bridgeReady&&id.startsWith("restored-"))restoredReplies.add(js);
+            else web.evaluateJavascript(js,null);
+        });
+    }
+    private void progress(String id,String message){
+        runOnUiThread(()->{
+            if(web!=null&&!isDestroyed()&&bridgeReady)
+                web.evaluateJavascript("window.nativeProgress("+JSONObject.quote(id)+","+JSONObject.quote(message)+")",null);
+        });
+    }
     private void start(String request,JSONObject values){
         try {
             if(ListeningService.busy())throw new IllegalStateException("Finish or pause the current meeting first.");
             if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){startRequest=request;startValues=values;requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO,Manifest.permission.POST_NOTIFICATIONS},27);return;}
-            String id=store.newSession(values.optString("project_id"),J.text(values,"title",200,false),"microphone");ListeningService.command(this,ListeningService.START,id);reply(request,J.obj("meeting_id",id),null);
+            String project=values.getString("project_id"),prepared=values.optString("meeting_id","");
+            String id=prepared.isEmpty()?store.newSession(project,J.text(values,"title",200,false),"microphone")
+                :store.activatePrepared(project,prepared);
+            try{ListeningService.command(this,ListeningService.START,id);}
+            catch(Exception e){
+                store.restoreDraft(id);
+                throw e;
+            }
+            reply(request,J.obj("meeting_id",id),null);
             if(checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},28);
         }catch(Exception e){reply(request,null,e);}
     }
@@ -67,16 +105,29 @@ public final class MainActivity extends Activity {
     private void choose(String request,JSONObject values){
         if(importing||!pickerRequest.isEmpty()){reply(request,null,new IllegalStateException("Finish adding the current files first."));return;}
         try{
-        String kind=values.optString("kind");if(!List.of("pdf","conversation","recording").contains(kind))throw new IllegalArgumentException("Choose a PDF, conversation or recording.");
-        store.project(values.optString("project_id"));pickerRequest=request;pickerKind=kind;pickerProject=values.optString("project_id");
-        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("pdf".equals(kind)?"application/pdf":"*/*");
-        if("recording".equals(kind))intent.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"audio/*","video/*"});
-        if("conversation".equals(kind))intent.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"application/json","application/zip","application/x-zip-compressed","text/html","application/xhtml+xml","text/plain","text/markdown"});
-        if(!"recording".equals(kind))intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
-        startActivityForResult(intent,29);
-    }catch(Exception e){pickerRequest="";pickerKind="";pickerProject="";reply(request,null,e);}}
+            String kind=values.getString("kind"),project=values.getString("project_id");
+            String meeting=values.has("meeting_id")?values.getString("meeting_id"):"";
+            if(!List.of("attachment","pdf","conversation","recording").contains(kind))
+                throw new IllegalArgumentException("Choose a document, conversation or recording.");
+            store.project(project);
+            if(!meeting.isEmpty()&&(!"attachment".equals(kind)||!project.equals(store.session(meeting).getString("project_id"))))
+                throw new IllegalArgumentException("Choose a meeting in this project.");
+            Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("pdf".equals(kind)?"application/pdf":"*/*");
+            if("recording".equals(kind))intent.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"audio/*","video/*"});
+            if("attachment".equals(kind))intent.putExtra(Intent.EXTRA_MIME_TYPES,MeetingFile.mimeTypes());
+            if("conversation".equals(kind))intent.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"application/json","application/zip","application/x-zip-compressed","text/html","application/xhtml+xml","text/plain","text/markdown"});
+            if(!"recording".equals(kind))intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
+            pickerRequest=request;pickerKind=kind;pickerProject=project;pickerMeeting=meeting;
+            startActivityForResult(intent,29);
+        }catch(Exception e){clearPicker();reply(request,null,e);}
+    }
+    private void clearPicker(){pickerRequest="";pickerKind="";pickerProject="";pickerMeeting="";}
     @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request!=29)return;
-        String id=pickerRequest,kind=pickerKind,project=pickerProject;pickerRequest="";pickerKind="";pickerProject="";
+        // The recording may have stopped, or a notification may have changed the current route.
+        // The original picker destination remains fixed for every file in the batch.
+        String id=pickerRequest,kind=pickerKind,project=pickerProject,meeting=pickerMeeting;
+        clearPicker();
         if(id.isEmpty())return;if(result!=RESULT_OK||data==null){reply(id,J.obj("cancelled",true),null);return;}
         LinkedHashSet<Uri> selected=new LinkedHashSet<>();ClipData clips=data.getClipData();
         if(clips!=null)for(int i=0;i<clips.getItemCount();i++){Uri uri=clips.getItemAt(i).getUri();if(uri!=null)selected.add(uri);}
@@ -91,8 +142,11 @@ public final class MainActivity extends Activity {
                     final String prefix="Adding file "+(++index)+" of "+selected.size();
                     try {
                         progress(id,prefix+"…");file=Documents.copy(this,uri,kind);filename=file.title();String record;
-                        if("pdf".equals(kind)){
-                            record=Documents.pdf(store,project,file,value->progress(id,prefix+" · "+value));retained=true;
+                        if("attachment".equals(kind)||"pdf".equals(kind)){
+                            Documents.Progress report=value->progress(id,prefix+" · "+value);
+                            record="pdf".equals(kind)?Documents.pdf(store,project,file,report):
+                                Documents.attach(store,project,meeting,file,report);
+                            retained=true;
                             added.put(J.obj("name",filename,"source_id",record));
                         }else if("conversation".equals(kind)){
                             JSONArray choices=ClaudeArchive.choices(file.file(),file.title(),file.mimeType());
@@ -116,7 +170,15 @@ public final class MainActivity extends Activity {
         });
     }
     public final class Bridge {
-        @JavascriptInterface public void route(String value){if(value.length()<200)route=value;}
+        @JavascriptInterface public void route(String value){
+            if(value.length()<200)route=value;
+            runOnUiThread(()->{
+                if(bridgeReady||web==null||isDestroyed())return;
+                bridgeReady=true;
+                for(String js:restoredReplies)web.evaluateJavascript(js,null);
+                restoredReplies.clear();
+            });
+        }
         @JavascriptInterface public void request(String id,String raw){
             if(id.length()>100||raw.length()>1200000){reply(id,null,new IllegalArgumentException("The request is too large."));return;}
             try {
@@ -143,6 +205,8 @@ public final class MainActivity extends Activity {
                             case "usage" -> result=store.usage();
                             case "project" -> result=store.projectView(values.optString("id"));
                             case "project_save" -> result=J.obj("id",store.saveProject(values));
+                            case "prepare_meeting" -> result=J.obj("meeting_id",
+                                store.prepareMeeting(values.getString("project_id"),J.text(values,"title",200,false)));
                             case "meeting" -> result=store.sessionView(values.optString("id"));
                             case "source" -> result=store.source(values.optString("id"));
                             case "older_transcript" -> result=J.array(store.transcriptPage(values.optString("meeting_id"),values.optInt("before")));
@@ -164,6 +228,13 @@ public final class MainActivity extends Activity {
                             case "resume" -> {String mid=values.optString("id");if(ListeningService.busy()&&store.session(mid).optInt("capture_active")!=1)throw new IllegalArgumentException("Finish or pause the current meeting first.");
                                 runOnUiThread(()->{try{if(!visible)throw new IllegalStateException("Open the app to resume processing.");ListeningService.command(MainActivity.this,ListeningService.RESUME,mid);reply(id,J.obj(),null);}catch(Exception e){reply(id,null,e);}});return;}
                             case "stop" -> {ListeningService running=ListeningService.instance;if(running!=null)startService(new Intent(MainActivity.this,ListeningService.class).setAction(ListeningService.STOP));result=J.obj();}
+                            case "set_context" -> {
+                                if(!(values.opt("meeting_context") instanceof Boolean meeting)||
+                                   !(values.opt("project_context") instanceof Boolean project))
+                                    throw new IllegalArgumentException("Choose which files to include.");
+                                store.setContext(values.getString("meeting_id"),meeting,project);
+                                result=J.obj();
+                            }
                             case "set_topic" -> {
                                 store.setTopic(values.getString("meeting_id"),values.getString("discussion_id"));
                                 result=J.obj();

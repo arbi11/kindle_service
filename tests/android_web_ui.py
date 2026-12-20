@@ -18,7 +18,7 @@ BRIDGE = r"""
   const now=Date.now(), pid='1'.repeat(32), mid='2'.repeat(32), android='3'.repeat(32);
   const project={id:pid,title:'Mobile project',brief:'Internal planning notes',web_mode:'ask'};
   const meeting={id:mid,project_id:pid,title:'Release review',status:'listening',
-                 capture_active:1,created_at:now-118000,duration:118};
+                 capture_active:1,created_at:now-118000,duration:118,meeting_context:1,project_context:0};
   const archive={...meeting,id:'4'.repeat(32),title:'Past review',status:'done',capture_active:0};
   const segments=[{id:'seg_1',ordinal:1,start:60,end:75,captured_at:now-43000,transcribed:1,
                    text:'The internal Android build is on our test phone.'}];
@@ -61,12 +61,13 @@ BRIDGE = r"""
         return {id:pid};
       case 'meeting': {
         if(x.id===archive.id)return {meeting:{...archive,web_mode:project.web_mode,focus:null},
-          questions:[legacy],cards:[],segments:[],card_total:0,pending:0};
+          questions:[legacy],cards:[],segments:[],files:[],project_file_count:0,card_total:0,pending:0};
         if(x.id!==mid)throw Error('Wrong meeting');
         const card=focus();
         return {meeting:{...meeting,web_mode:project.web_mode,
             focus:card?{id:card.id,title:card.title}:null},
-          questions,cards,card_total:cards.length,segments,transcribed_through:segments.at(-1).end,
+          questions,cards,card_total:cards.length,segments,files:[],project_file_count:0,
+          transcribed_through:segments.at(-1).end,
           transcription_pending:0,pending:0};
       }
       case 'set_topic':
