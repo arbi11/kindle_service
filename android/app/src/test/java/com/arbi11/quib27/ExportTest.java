@@ -130,6 +130,19 @@ public class ExportTest {
             "1:02 Agam\nSFTP\n\nFriday\n\n",buffer.toString(StandardCharsets.UTF_8));
     }
 
+    @Test public void wholePassKeepsAudioIntervalsAndDoesNotInventTimes()throws Exception {
+        ByteArrayOutputStream buffer=new ByteArrayOutputStream();
+        ExportText text=new ExportText(false,buffer);
+        JSONObject timed=J.obj("transcribed",1,"text","Recovered","start",120.0,"end",210.0,"model","gpt-transcribe");
+        JSONObject untimed=J.obj("transcribed",1,"text","Unaligned","start",null,"end",260.0,"model","scribe_v3");
+        text.transcript(List.of(timed,untimed));
+        text.enhanced(J.obj("model","gpt-transcribe","turns",new JSONArray().put(timed)));
+        text.enhanced(J.obj("model","scribe_v3","turns",new JSONArray().put(untimed)));
+        text.finish();
+        assertEquals("2:00–3:30\nRecovered\n\nUnaligned\n\n".repeat(2),buffer.toString(StandardCharsets.UTF_8));
+        assertThrows(IllegalArgumentException.class,()->ExportText.transcriptRows("transcript; SELECT * FROM settings"));
+    }
+
     @Test public void discussionPreservesTopicAndAnswersWithoutRawMetadata()throws Exception {
         ByteArrayOutputStream buffer=new ByteArrayOutputStream();
         ExportText text=new ExportText(true,buffer);

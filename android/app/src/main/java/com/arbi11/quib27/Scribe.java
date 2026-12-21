@@ -33,13 +33,41 @@ final class Scribe {
         File audio = File.createTempFile("scribe-", ".m4a", store.app.getCacheDir());
         try {
             MeetingAudio.write(store, meetingId, audio, "m4a");
-            return upload((HttpsURLConnection) new URL(ENDPOINT).openConnection(), key, audio, diarize);
+            return request(store,key,audio,meeting.optDouble("duration"),diarize,false);
         } finally {
             Files.deleteIfExists(audio.toPath());
         }
     }
 
+    static String clip(Store store,KeyStore keys,MeetingAudio.Recording clip)throws Exception {
+        String key=keys.eleven();
+        KeyStore.validateEleven(key);
+        // The caller has checked the timeline, WAV header, file length and canonical path.
+        File audio=new File(clip.rows.get(0).getString("file"));
+        return request(store,key,audio,clip.duration,false,true).getString("text");
+    }
+
+    private static JSONObject request(Store store,String key,File file,double seconds,
+                                      boolean diarize,boolean wav)throws Exception {
+        String usage=store.startUsage("scribe",MODEL);
+        try{
+            JSONObject result=upload((HttpsURLConnection)new URL(ENDPOINT).openConnection(),key,file,diarize,wav);
+            store.finishUsage(usage,J.obj("status","reported","audio_seconds",seconds,
+                "usd",Math.ceil(seconds)*Enhancement.HOURLY_USD/3600.0,
+                "pricing_date","2026-12-20","note","ElevenLabs base rate estimate"));
+            return result;
+        }finally{
+            store.db().execSQL("UPDATE api_usage SET status='unreported',note='Check ElevenLabs for any charge.' "+
+                "WHERE id=? AND status='started'",new Object[]{usage});
+        }
+    }
+
     static JSONObject upload(HttpsURLConnection connection, String key, File audio, boolean diarize)
+            throws IOException {
+        return upload(connection,key,audio,diarize,false);
+    }
+
+    static JSONObject upload(HttpsURLConnection connection,String key,File audio,boolean diarize,boolean wav)
             throws IOException {
         if (!ENDPOINT.equals(connection.getURL().toExternalForm()))
             throw new IOException("The ElevenLabs address is invalid.");
@@ -53,8 +81,9 @@ final class Scribe {
                 + part(boundary, "diarize", Boolean.toString(diarize))
                 + part(boundary, "timestamps_granularity", "word")
                 + part(boundary, "tag_audio_events", "false");
+        String format=wav?"recording.wav\"\r\nContent-Type: audio/wav":"recording.m4a\"\r\nContent-Type: audio/mp4";
         byte[] head = (fields + "--" + boundary + "\r\nContent-Disposition: form-data; "
-                + "name=\"file\"; filename=\"recording.m4a\"\r\nContent-Type: audio/mp4\r\n\r\n")
+                + "name=\"file\"; filename=\""+format+"\r\n\r\n")
                 .getBytes(StandardCharsets.US_ASCII);
         byte[] tail = ("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.US_ASCII);
         try {
@@ -75,7 +104,7 @@ final class Scribe {
             int status = connection.getResponseCode();
             // Avoid echoing API responses, request headers or meeting text into diagnostics.
             if (status != 200) throw failure(status);
-            return ScribeResponse.read(connection.getInputStream(), diarize);
+            return ScribeResponse.read(connection.getInputStream(), diarize, wav);
         } catch (SocketTimeoutException e) {
             throw new IOException("ElevenLabs timed out. Check usage before trying again.");
         } finally {

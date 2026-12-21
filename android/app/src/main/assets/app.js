@@ -53,7 +53,11 @@ window.nativeReply=(id,packet)=>{
  }
  pending.delete(id);packet.ok?p.resolve(packet.value):p.reject(new Error(packet.error));
 };
-window.nativeProgress=(_id,message)=>notice(message);
+window.nativeProgress=(_id,message)=>{
+ if(!message.startsWith('Transcribing clip '))return notice(message);
+ const feedback=$('#meeting-sheet[open][data-page=tx-confirm] #tx-status');
+ if(feedback&&recovery.writing())feedback.textContent=message;
+};
 function api(op,values={}){return new Promise((resolve,reject)=>{const id=String(++seq);pending.set(id,{resolve,reject});try{NativeHost.request(id,JSON.stringify({op,...values}));}catch(e){pending.delete(id);reject(e);}});}
 function stateText(m){if(m.capture_active)return 'Listening';return ({draft:'Draft',ready:'Ready to analyse',processing:'Processing',importing:'Preparing audio',starting:'Starting microphone',paused:'Processing paused',done:'Meeting saved',error:'Needs attention',interrupted:'Interrupted'})[m.status]||m.status;}
 const date=v=>new Date(v).toLocaleDateString(undefined,{month:'short',day:'numeric'});
@@ -370,6 +374,7 @@ function meetingPage(){
  return `<div id="meeting-error"></div>
   <nav id="view-tools" aria-label="Meeting view">${Object.entries(views).map(([key,title])=>
    `<button data-layout="${key}" aria-controls="assistant-feed" aria-pressed="${key===view}">${key==='all'?icon('wave',17):''}${title}${key==='files'?` <span id="file-count" aria-live="polite">${session.files?.length||0}</span>`:''}</button>`).join('')}</nav>
+  <div id="gap-summary" hidden></div>
   <div id="version-tools" role="group" aria-label="Transcript version" hidden></div>
   <section id="assistant-feed" tabindex="0"></section>
   <div id="revert" hidden><span role="status">Suggestion dismissed</span><button id="undo">Undo</button></div>
@@ -455,22 +460,22 @@ function speechRows(parts){
  for(const s of parts){
   const text=s.text?.trim();
   const gap=text?'':s.transcribed?'silent':'pending';
-  if(gap==='silent'&&(view==='all'||s.end-s.start<.1))continue;
+  if(gap==='silent'&&(view==='all'||s.end-s.start<.09999999))continue;
   const last=rows.at(-1);
-  if(gap&&last?.gap===gap&&last.ordinal+1===s.ordinal){
+  if(gap&&last?.gap===gap&&last.reason===s.reason&&last.ordinal+1===s.ordinal){
    last.end=s.end;last.ordinal=s.ordinal;
   }else rows.push({...s,text,gap});
  }
  return rows.map(s=>{
-  const start=clock(s.start).padStart(5,'0');
-  const stamp=s.gap?start+'–'+clock(s.end).padStart(5,'0'):start;
-  const text=s.text||(s.gap==='pending'?'Awaiting transcription…':'No speech detected');
+  const start=s.start==null?'':clock(s.start).padStart(5,'0');
+  const stamp=s.gap&&start&&s.end!=null?start+'–'+clock(s.end).padStart(5,'0'):start;
+  const text=s.text||recovery.reason(s);
   return {time:s.captured_at||session.meeting.created_at+s.end*1000,
    html:`<div class="transcript ${s.gap}" data-feed-id="${esc(s.id)}"><time>${stamp}</time><span>${esc(text)}</span></div>`};
  });
 }
 function feed(){
- if(view==='transcript'&&enhancedCopy)return enhancedRows();
+ if(view==='transcript'&&recovery.available())return recovery.transcript();
  if(view==='files')return meetingFiles();
  const parts=view==='assistant'?[]:transcriptParts();
  const before=parts[0]?.ordinal;
@@ -493,7 +498,7 @@ function feed(){
  return loadMore+`<p class="empty">${message}</p>`;
 }
 function feedState(){
- if(view==='transcript')return JSON.stringify([session.meeting.enhanced_at,enhancedCopy?.revision,enhancedCopy?null:session.segments]);
+ if(view==='transcript')return JSON.stringify([session.meeting.status,session.meeting.transcript_revision,session.meeting.enhancing,session.segments]);
  if(view==='files')return JSON.stringify(session.files||[]);
  return JSON.stringify([session.cards,session.questions,session.meeting.capture_active,session.meeting.status,
   view==='assistant'?null:session.segments]);
@@ -507,6 +512,7 @@ function position(el){
 function renderFeed(saved){
  const el=$('#assistant-feed');if(!el)return;
  const target=saved||position(el);
+ recovery.summary();
  versionTools();
  el.dataset.view=view;
  el.setAttribute('aria-label',view==='all'?'Meeting timeline':views[view]);
@@ -521,12 +527,14 @@ function renderFeed(saved){
 function setLayout(mode){
  if(!Object.hasOwn(views,mode)||view===mode)return;
  positions.set(view,position($('#assistant-feed')));
+ recovery.stop();
  view=mode;
  document.querySelectorAll('#view-tools button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.layout===view));
  renderFeed(positions.get(view)||{follow:true});
 }
 
 function sheet(name,title,html){
+ recovery.stop();
  const d=$('#meeting-sheet');d.dataset.page=name;
  $('#sheet-title').textContent=title;
  $('#sheet-content').innerHTML=html;
@@ -618,7 +626,7 @@ function showPassages(id){
   const audio=c.id.startsWith('seg_');
   return `<article><blockquote>${esc(c.quote)}</blockquote>
    <button class="plain" data-source="${esc(c.id)}">${icon(audio?'wave':'file',15)}
-    ${audio?'Read or play recording passage':'View project passage'}${icon('next',14)}
+    ${audio?'Read or play recording passage':c.id.startsWith('segv_')?'Read transcript passage':'View project passage'}${icon('next',14)}
    </button></article>`;
  }).join('');
  $('#passages').showModal();$('#passages').scrollTop=0;
@@ -630,7 +638,9 @@ async function showSource(id,fromFiles=false){
  $('#source-content').innerHTML=`<h2 id="source-title">${esc(s.source_title||'Recording passage')}</h2>
   <p class="meta">${esc(s.locator)} · ${s.role==='assistant'?'Earlier AI response · unverified':s.meeting_id?'Transcript':esc(s.role)}</p>
   ${s.audio_url?`<audio controls preload="none" src="${esc(s.audio_url)}"></audio>`:''}
-  <div class="evidence-text">${esc(s.text)}</div>`;
+  <div class="evidence-text">${esc(s.text)}</div>
+  ${s.original_text!=null?`<details><summary>Original transcript</summary>
+    <div class="evidence-text">${esc(s.original_text||'No transcript')}</div></details>`:''}`;
  $('#source-dialog').showModal();
  $('#source-dialog').scrollTop=0;
 }
@@ -699,10 +709,15 @@ for(const d of document.querySelectorAll('.sheet')){
 }
 function refreshMeeting(next){
  const prev=session;
+ if(recovery.writing()||prev.meeting.transcript_revision>next.meeting.transcript_revision)return;
+ if(prev.meeting.transcript_revision!==next.meeting.transcript_revision||
+    prev.meeting.status!==next.meeting.status){
+  recovery.invalidate();
+  if(prev.meeting.transcript_revision!==next.meeting.transcript_revision)olderSegments=[];
+ }
  session=next;meetingStatus();
- if(enhancedCopy&&next.meeting.enhanced_at>enhancedCopy.revision)enhancedCopy=null;
  if($('#meeting-sheet[open][data-page=menu]')&&(prev.meeting.status!==next.meeting.status||
-    prev.meeting.enhancing!==next.meeting.enhancing||prev.meeting.enhanced_at!==next.meeting.enhanced_at))showMenu();
+    prev.meeting.enhancing!==next.meeting.enhancing||prev.meeting.transcript_revision!==next.meeting.transcript_revision))showMenu();
  syncContext();
  if(next.meeting.web_mode!=='ask')allowWeb(false);
  if(!savingTopic&&JSON.stringify(prev.meeting.focus)!==JSON.stringify(next.meeting.focus)){
@@ -822,10 +837,10 @@ function settingsPage(){return `<section class="model-settings" aria-labelledby=
  </section>
  ${librarySettings()}
  <section class="panel panel-context usage-section" aria-labelledby="usage-heading"><h2 id="usage-heading">API usage</h2><div id="usage-panel">${usagePanel()}</div></section>
- <details class="panel panel-history app-info" id="data-info"><summary><h2>Data &amp; app info</h2></summary><div class="data-notes"><p>Projects and recordings stay on this phone. Audio and selected context go directly to OpenAI for transcription and replies. Web search sends only the query you review. Sources open in your browser. Optional enhancement sends the recording to ElevenLabs only when you confirm. Exports stay local until you choose where to send them.</p><p>Your API keys are encrypted using Android Keystore.</p><p>Files are read on this phone. Google ML Kit may send diagnostic and usage metrics to Google. OCR can misread text; check important numbers in the original. Charts and diagrams aren’t interpreted.</p><p>Up to 20 unique files or chats per project, including meeting files. PDFs support up to 50 MB and 300 pages. Other files support up to 32 MB. Text extraction is limited to 500,000 characters per document. Recordings support up to 300 MB and 6 hours.</p>${home.key_present?'<button class="plain" data-clear-key>Remove API key</button>':''}</div></details><p class="meta app-version">The Quib · ${esc(home.version)}</p>`;}
+ <details class="panel panel-history app-info" id="data-info"><summary><h2>Data &amp; app info</h2></summary><div class="data-notes"><p>Projects and recordings stay on this phone. Audio and selected context go directly to OpenAI for transcription and replies. Web search sends only the query you review. Sources open in your browser. Manual retranscription sends only the audio you confirm to OpenAI or ElevenLabs. Exports stay local until you choose where to send them.</p><p>Your API keys are encrypted using Android Keystore.</p><p>Files are read on this phone. Google ML Kit may send diagnostic and usage metrics to Google. OCR can misread text; check important numbers in the original. Charts and diagrams aren’t interpreted.</p><p>Up to 20 unique files or chats per project, including meeting files. PDFs support up to 50 MB and 300 pages. Other files support up to 32 MB. Text extraction is limited to 500,000 characters per document. Recordings support up to 300 MB and 6 hours.</p>${home.key_present?'<button class="plain" data-clear-key>Remove API key</button>':''}</div></details><p class="meta app-version">The Quib · ${esc(home.version)}</p>`;}
 async function load(){if(loading)return;loading=true;const requestedRoute=location.hash;pauseEvidence();
  for(const d of document.querySelectorAll('dialog[open]'))d.close();
- clearTimeout(undoTimer);positions.clear();enhancedCopy=null;view='all';olderCards=[];olderSegments=[];feedSignature='';controlsSignature='';
+ recovery.reset();clearTimeout(undoTimer);positions.clear();view='all';olderCards=[];olderSegments=[];feedSignature='';controlsSignature='';
  try{home=await api('home');if(home.share_error)notice(home.share_error,true);route=requestedRoute;NativeHost.route(route);$('#back').hidden=!route;
   let html;
   if(route==='#settings'){try{usage=await api('usage');}catch{usage=null;}html=settingsPage();}else if(route==='#new')html=projectForm();
@@ -850,7 +865,7 @@ async function poll(){
   }else if(route.startsWith('#share/')){const current=route,value=await api('shared_item',{id:route.split('/')[1]});if(route===current){const changed=incoming.status!==value.status;incoming=value;if(changed)renderShared();else if($('#shared-progress'))$('#shared-progress').textContent=value.progress||'Preparing…';finishShared();}}
   else if(route==='#settings'&&(!usage||Date.now()-usage.updated_at>10000)){await refreshUsage();}else if(!route){home=await api('home');if($('#shared-inbox'))$('#shared-inbox').innerHTML=sharedInbox();}
  }catch(e){notice(e.message,true);}finally{polling=false;if(pollAgain){pollAgain=false;queueMicrotask(poll);}}}
-window.pauseEvidence=()=>{const audio=$('#source-dialog audio');if(audio){audio.pause();audio.removeAttribute('src');audio.load();}if($('#source-dialog').open)$('#source-dialog').close();};
+window.pauseEvidence=()=>{recovery.stop();const audio=$('#source-dialog audio');if(audio){audio.pause();audio.removeAttribute('src');audio.load();}if($('#source-dialog').open)$('#source-dialog').close();};
 window.goBack=()=>{
  if($('#source-dialog').open){pauseEvidence();return;}
  const dialog=$('#passages').open?$('#passages'):$('dialog[open]');

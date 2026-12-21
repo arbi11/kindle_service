@@ -54,6 +54,13 @@ BRIDGE = r"""
     if(window.empty)return result({items:[]});
     if(window.failCatalog)return result(null,'Finish recording first');
     const filtered=items.filter(i=>every||(one?i.meeting_ids.includes(x.id):i.project_id===x.id));
+    if(window.showVersions){
+     filtered[1]={...items[1],title:'Primary transcript · Scribe v3 · Dec 21 2026, 09:43:01'};
+     filtered[2]={...items[2],id:'enhanced:m:a:5',title:'GPT-Transcribe · Dec 21 2026, 09:42:12'};
+     filtered.push({...items[1],id:'original:m:5',kind:'original',title:'Original transcript'},
+                   {...items[1],id:'corrected:m:5',kind:'corrected',title:'Corrected transcript'},
+                   {...items[2],id:'enhanced:m:b:5',title:'Scribe v3 · Dec 21 2026, 09:41:00'});
+    }
     return result({projects:every?[project,other]:[project],
       meetings:meetings.slice(0,one?1:every?3:2),items:filtered,skipped:every?1:0,missing:every?2:0});
    }
@@ -193,6 +200,20 @@ def exercise(page, screens, width):
     save.click()
     assert page.evaluate('exportsSent.at(-1)') == dict(op='export_files', id='', scope='all',
             action='save', audio='m4a', text='txt', items=['2','8'])
+    page.evaluate("window.showVersions=true")
+    page.click('[data-export=all]')
+    sheet.locator('.export-types summary').click()
+    sheet.locator('.export-types label').filter(has_text='Transcript · Primary').click()
+    expect(status).to_contain_text('3 files')
+    sheet.locator('.export-types label').filter(has_text='Original transcript').click()
+    sheet.locator('.export-types label').filter(has_text='Corrected transcript').click()
+    sheet.locator('.export-types label').filter(has_text='Other full transcripts').click()
+    expect(status).to_contain_text('7 files')
+    check('versions')
+    save.click()
+    expect(sheet).to_be_hidden()
+    assert page.evaluate('exportsSent.at(-1).items') == [
+        '2', 'enhanced:m:a:5', '10', '13', 'original:m:5', 'corrected:m:5', 'enhanced:m:b:5']
     page.evaluate("window.failCatalog=true")
     page.click('[data-export=all]')
     expect(sheet).to_contain_text('Finish recording first')

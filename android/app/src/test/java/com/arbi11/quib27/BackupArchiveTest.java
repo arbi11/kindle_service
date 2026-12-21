@@ -3,6 +3,7 @@ package com.arbi11.quib27;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.security.MessageDigest;
 import java.util.*;
 import java.util.zip.*;
 import org.json.JSONObject;
@@ -50,6 +51,95 @@ public class BackupArchiveTest {
                 assertFalse(Set.of("settings","api_usage").contains(table));
                 if (data.containsKey(table)) emit.accept(new JSONObject(data.get(table).toString()));
             });
+        }
+    }
+
+    private void addRevisions(String model) throws Exception {
+        String id = J.id(), evidence = data.get("evidence").getString("id");
+        JSONObject copy = J.obj("model", model, "text", "Meeting retranscribed",
+                "diarize", false, "turns", new org.json.JSONArray());
+        data.put("transcript_versions", J.obj("id", id, "meeting_id", meeting,
+                "model", model, "payload", copy.toString(), "created_at", 8));
+        data.put("clip_fixes", J.obj("evidence_id", evidence, "text", "Clip corrected",
+                "model", "scribe_v3", "created_at", 9));
+        data.put("clip_outcomes", J.obj("evidence_id", evidence, "reason", "speech"));
+        data.put("transcript_state", J.obj("meeting_id", meeting, "active", id, "revision", 5000000000L));
+    }
+
+    @Test public void roundTripsCorrectionsAndWholeMeetingVersionsAlongsideLegacyCopy() throws Exception {
+        for (String model : List.of("gpt-transcribe","scribe_v3")) {
+            addRevisions(model);
+            save();
+            try (ZipFile zip = new ZipFile(archive)) {
+                assertEquals("the-quib-library-v2.bin",zip.entries().nextElement().getName());
+            }
+            Map<String,JSONObject> restored = new LinkedHashMap<>();
+            try (BackupArchive reader = new BackupArchive(tmp.newFolder())) {
+                reader.read(archive,restored::put);
+            }
+            assertEquals(data.keySet(),restored.keySet());
+            for (String table : List.of("enhanced","transcript_versions","clip_fixes","clip_outcomes","transcript_state")) {
+                JSONObject expected = data.get(table), actual = restored.get(table);
+                assertEquals(table, J.keys(expected), J.keys(actual));
+                for (String key : J.keys(expected))
+                    assertEquals(table + "." + key, expected.get(key).toString(), actual.get(key).toString());
+            }
+            assertEquals("Original",restored.get("evidence").getString("text"));
+        }
+    }
+
+    @Test public void rejectsInvalidRecoveryRows() throws Exception {
+        addRevisions("gpt-transcribe");
+        data.get("transcript_versions").put("model","scribe_v3");
+        assertThrows(IOException.class,this::save);
+        addRevisions("unrecognised-model");
+        assertThrows(IOException.class,this::save);
+        addRevisions("scribe_v3");
+        data.get("clip_fixes").put("text","   ");
+        assertThrows(IOException.class,this::save);
+        addRevisions("scribe_v3");
+        data.get("clip_fixes").put("text","a".repeat(12001));
+        assertThrows(IOException.class,this::save);
+        addRevisions("scribe_v3");
+        data.get("clip_outcomes").put("evidence_id","ctx_"+source+"_1");
+        assertThrows(IOException.class,this::save);
+        addRevisions("scribe_v3");
+        data.get("clip_outcomes").put("reason","invalid");
+        assertThrows(IOException.class,this::save);
+        addRevisions("scribe_v3");
+        data.get("transcript_state").put("active","arbitrary");
+        assertThrows(IOException.class,this::save);
+    }
+
+    @Test public void readsPreviousFormatWithAudioAndEnhancedTranscript() throws Exception {
+        save();
+        File legacy=tmp.newFile();
+        // 0.2.12 ended the row stream after enhanced, before the four new empty tables.
+        MessageDigest checks=MessageDigest.getInstance("SHA-256");
+        try (ZipFile zip=new ZipFile(archive); ZipOutputStream out=new ZipOutputStream(new FileOutputStream(legacy))) {
+            for (ZipEntry entry : Collections.list(zip.entries())) {
+                if ("checksum.sha256".equals(entry.getName())) break;
+                byte[] bytes=zip.getInputStream(entry).readAllBytes();
+                String name=entry.getName();
+                if ("the-quib-library-v2.bin".equals(name)) {
+                    name="the-quib-library-v1.bin";
+                    assertArrayEquals(new byte[16], Arrays.copyOfRange(bytes,bytes.length-16,bytes.length));
+                    bytes=Arrays.copyOf(bytes,bytes.length-16);
+                }
+                out.putNextEntry(new ZipEntry(name));
+                out.write(bytes);
+                out.closeEntry();
+                checks.update(MessageDigest.getInstance("SHA-256").digest(bytes));
+            }
+            out.putNextEntry(new ZipEntry("checksum.sha256"));
+            out.write(checks.digest());
+        }
+        Map<String,JSONObject> restored=new LinkedHashMap<>();
+        try (BackupArchive reader=new BackupArchive(tmp.newFolder())) {
+            assertEquals(2,reader.read(legacy,restored::put).getInt("files"));
+            assertEquals(data.keySet(),restored.keySet());
+            assertEquals(payload,restored.get("enhanced").getString("payload"));
+            assertEquals("Original",restored.get("evidence").getString("text"));
         }
     }
 

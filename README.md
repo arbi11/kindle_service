@@ -22,8 +22,10 @@ Add your own API key when you want summaries of articles or YouTube videos.
 
 ## Android meeting assistant
 
-**[Android 0.2.12 milestone](docs/android-v0.2.12.md)** closes the 0.2.x series.
-The next Android release is planned for **0.3.0**.
+The **0.2.13** development version adds transcript recovery to the
+[Android 0.2.12 milestone](docs/android-v0.2.12.md). Meeting-assistant updates
+stay on **0.2.x**. The combined app with Reading, Meeting and Library is
+planned for **0.3.x**.
 
 **The Quib for Android** provides microphone listening for in-person
 meetings, saved-recording imports and a personal live assistant on the phone.
@@ -43,9 +45,10 @@ before, during or after a meeting. Suggestions
 and chat use that meeting’s files by default. Other project imports require
 separate opt-in for each meeting.
 
-For important recordings, [run ElevenLabs Scribe v3 on demand](ANDROID.md#enhance-a-saved-transcript)
-to get a second transcript with optional speaker labels. The original stays
-available. [Export selected files](ANDROID.md#export-selected-data) from one
+After recording, [review gaps or retranscribe](ANDROID.md#enhance-a-saved-transcript)
+selected clips or the whole meeting with OpenAI GPT-Transcribe or ElevenLabs
+Scribe v3. Listen to the saved audio, accept individual corrections or choose
+a full transcript as primary for future answers. The original stays available. [Export selected files](ANDROID.md#export-selected-data) from one
 meeting, a project or the whole library. To move to another phone, make a
 [private library backup](ANDROID.md#back-up-and-restore-the-library).
 

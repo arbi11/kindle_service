@@ -16,19 +16,47 @@ final class OpenAI {
     }
     String transcribe(File file,String prompt,double seconds)throws Exception {
         String boundary="quib"+J.id();HttpsURLConnection c=connection("audio/transcriptions","multipart/form-data; boundary="+boundary);
-        String request=store.startUsage("transcription","gpt-transcribe");
-        byte[] before=("--"+boundary+"\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\ngpt-transcribe\r\n--"+boundary+
-            "\r\nContent-Disposition: form-data; name=\"prompt\"\r\n\r\n"+prompt.substring(0,Math.min(1500,prompt.length()))+"\r\n--"+boundary+
-            "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"segment.wav\"\r\nContent-Type: audio/wav\r\n\r\n").getBytes(StandardCharsets.UTF_8);
-        byte[] after=("\r\n--"+boundary+"--\r\n").getBytes(StandardCharsets.UTF_8);
-        c.setFixedLengthStreamingMode((long)before.length+file.length()+after.length);
+        String request="";
         try {
-            try(OutputStream out=c.getOutputStream();InputStream in=new FileInputStream(file)){out.write(before);in.transferTo(out);out.write(after);}
-            String text=read(c.getResponseCode()<300?c.getInputStream():c.getErrorStream(),1024*1024);
-            if(c.getResponseCode()>=300)throw new IOException(safeError(text,c.getResponseCode()));
-            JSONObject response=new JSONObject(text);store.finishUsage(request,Usage.transcription(response,seconds));
-            String result=response.optString("text",null);if(result==null||result.length()>12000)throw new IOException("The transcription was incomplete. Saved audio can be retried.");return result.trim();
+            if(prompt==null)c.setReadTimeout(300_000);
+            request=store.startUsage("transcription","gpt-transcribe");
+            JSONObject response=upload(c,boundary,file,prompt);
+            store.finishUsage(request,Usage.transcription(response,seconds));
+            if(!(response.opt("text") instanceof String result)||result.length()>12000)
+                throw new IOException("The transcription was incomplete. Saved audio can be retried.");
+            return result.trim();
         }finally{store.unreportedUsage(request);c.disconnect();}
+    }
+
+    // A manual second pass sends just the audio and the model. Never carry
+    // project context or the potentially incorrect prior transcript into it.
+    JSONObject upload(HttpsURLConnection c,String boundary,File file,String prompt)throws IOException {
+        if(!"https://api.openai.com/v1/audio/transcriptions".equals(c.getURL().toExternalForm()))
+            throw new IOException("The transcription address is invalid.");
+        String hints=prompt==null?"":"\r\nContent-Disposition: form-data; name=\"prompt\"\r\n\r\n"+
+            prompt.substring(0,Math.min(1500,prompt.length()))+"\r\n--"+boundary;
+        byte[] before=("--"+boundary+"\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\ngpt-transcribe\r\n--"+boundary+
+            hints+"\r\nContent-Disposition: form-data; name=\"file\"; filename=\"segment.wav\"\r\nContent-Type: audio/wav\r\n\r\n").getBytes(StandardCharsets.UTF_8);
+        byte[] after=("\r\n--"+boundary+"--\r\n").getBytes(StandardCharsets.UTF_8);
+        long length=before.length+file.length()+after.length;
+        if(prompt==null&&(file.length()<=44||length>25_000_000L))
+            throw new IOException("Choose a nonempty audio interval under 25 MB.");
+        c.setFixedLengthStreamingMode(length);
+        try(InputStream in=new FileInputStream(file);OutputStream out=c.getOutputStream()){
+            out.write(before);in.transferTo(out);out.write(after);
+        }
+        int status=c.getResponseCode();
+        if(status<200||status>=300){
+            if(prompt!=null)throw new IOException(safeError(read(c.getErrorStream(),1024*1024),status));
+            String hint=switch(status){
+                case 401,403 -> "Check the saved OpenAI key and transcription permissions.";
+                case 429 -> "Check the OpenAI usage limit before trying again.";
+                default -> "Could not transcribe this audio. Check usage before trying again.";
+            };
+            throw new IOException("OpenAI HTTP "+status+": "+hint);
+        }
+        try{return new JSONObject(read(c.getInputStream(),1024*1024));}
+        catch(JSONException malformed){throw new IOException("OpenAI returned an incomplete transcription. Check usage before retrying.");}
     }
     String safeError(String body,int status){String value=body;try{value=new JSONObject(body).getJSONObject("error").optString("message",body);}catch(Exception ignored){}
         try{String key=keys.get();if(!key.isEmpty())value=value.replace(key,"[credential hidden]");}catch(Exception ignored){}

@@ -8,7 +8,6 @@ import android.os.*;
 import org.json.*;
 import java.io.*;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 import com.arbi11.quib27.MeetingLanes.Lane;
 
 public final class ListeningService extends Service {
@@ -18,7 +17,7 @@ public final class ListeningService extends Service {
     private final Handler main=new Handler(Looper.getMainLooper());
     private final MeetingLanes lanes=new MeetingLanes(new MeetingLanes.Tasks(){
         @Override public boolean step(Lane lane)throws Exception{
-            if(destroyed||failures.containsKey(lane))return false;
+            if(destroyed||retries.blocked(lane))return false;
             if(lane==Lane.DISCUSSION)return answerNext();
             if(!processAudio||paused)return false;
             String id=meetingId;
@@ -27,7 +26,7 @@ public final class ListeningService extends Service {
         @Override public void failed(Lane lane,Exception problem){laneFailed(lane,problem);}
         @Override public void idle(){main.post(ListeningService.this::finishService);}
     });
-    private final Map<Lane,String> failures=new ConcurrentHashMap<>();
+    private final RetryPolicy retries=new RetryPolicy();
     private Store store;private QuibApp app;private OpenAI api;private AgentRuntime reviewAgent,discussionAgent;private PowerManager.WakeLock lock;
     private volatile boolean processAudio,capturing;
     private volatile String meetingId="";private volatile boolean paused=false,importing=false,stopCapture=false,destroyed=false,flushCapture=false;
@@ -51,7 +50,7 @@ public final class ListeningService extends Service {
             if(recorder!=null||capture!=null&&capture.isAlive()){stopCapture=true;try{recorder.stop();}catch(Exception ignored){}}
             else{
                 paused=true;
-                if(processAudio)store.update("sessions",J.obj("status","paused"),"id=?",meetingId);
+                if(processAudio)store.update("sessions",J.obj("status","paused","error",""),"id=?",meetingId);
                 schedule();
             }
             return START_NOT_STICKY;
@@ -62,12 +61,12 @@ public final class ListeningService extends Service {
             if(!asking&&!meetingId.isEmpty()&&!meetingId.equals(id)&&busy())
                 throw new IllegalArgumentException("Finish or pause the current meeting first.");
             if(!asking){
-                meetingId=id;paused=false;processAudio=true;failures.clear();
+                meetingId=id;paused=false;processAudio=true;retries.reset();
             }else{
                 // Questions about other saved meetings must not hijack a recording
                 // or unintentionally mark a pending import as analysed.
                 if(meetingId.isEmpty())meetingId=id;
-                failures.remove(Lane.DISCUSSION);
+                retries.clearDiscussion();
                 if(WAKE.equals(action)&&id.equals(meetingId)&&recorder!=null)flushCapture=true;
             }
             int type=ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC;
@@ -116,7 +115,7 @@ public final class ListeningService extends Service {
         recorder=new AudioRecord.Builder().setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
             .setAudioFormat(new AudioFormat.Builder().setSampleRate(16000).setChannelMask(AudioFormat.CHANNEL_IN_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build()).setBufferSizeInBytes(size).setPrivacySensitive(true).build();
         if(recorder.getState()!=AudioRecord.STATE_INITIALIZED){recorder.release();recorder=null;throw new IOException("The microphone could not be opened.");}
-        recorder.startRecording();store.update("sessions",J.obj("status","listening","capture_active",1,"capture_error",""),"id=?",id);
+        recorder.startRecording();store.update("sessions",J.obj("status","listening","capture_active",1,"capture_error","","error",""),"id=?",id);
         silenced=false;recordingCallback=new AudioManager.AudioRecordingCallback(){@Override public void onRecordingConfigChanged(List<AudioRecordingConfiguration> configs){
             AudioRecord audio=recorder;if(audio==null)return;boolean muted=configs.stream().anyMatch(c->c.getClientAudioSessionId()==audio.getAudioSessionId()&&c.isClientSilenced());
             if(muted==silenced)return;silenced=muted;
@@ -162,21 +161,26 @@ public final class ListeningService extends Service {
     }
     private void schedule(){if(!destroyed)lanes.wake();}
 
+    private void refreshError(String id){
+        // Serialize updates on the main thread so retrying one lane does not
+        // erase an outstanding failure in the other.
+        if(processAudio)store.update("sessions",J.obj("error",retries.status()),"id=? AND status IN ('processing','listening','importing')",id);
+    }
+
     private void laneFailed(Lane lane,Exception problem){
-        String id=meetingId,message=app.keys.redact(problem);
-        failures.put(lane,message);
+        String id=meetingId;
+        RetryPolicy.Failure failure=retries.failed(lane,problem,app.keys.redact(problem),capturing||importing);
         main.post(()->{
-            if(destroyed||!id.equals(meetingId)||!failures.containsKey(lane))return;
-            if(processAudio)store.update("sessions",J.obj("error",message),"id=?",id);
-            note("Audio saved locally · AI needs attention");
-            // A failing model cannot halt microphone capture or the other lanes.
-            // During capture back off only the failed lane. Saved audio can be
-            // resumed manually after the user corrects the reported problem.
-            if(capturing||importing)main.postDelayed(()->{
-                if(!destroyed&&!paused&&id.equals(meetingId)&&(capturing||importing)
-                    &&failures.remove(lane,message))schedule();
-            },15000);
-            if(lane==Lane.TRANSCRIBE)schedule(); // resolve questions waiting for failed audio
+            if(destroyed||paused||!id.equals(meetingId)||!retries.current(lane,failure))return;
+            refreshError(id);
+            note(failure.delaySeconds()>0?"Audio saved locally · Reconnecting":"Audio saved locally · AI needs attention");
+            if(failure.delaySeconds()>0)main.postDelayed(()->{
+                if(!destroyed&&!paused&&id.equals(meetingId)&&retries.retry(lane,failure,capturing||importing)){
+                    refreshError(id);
+                    schedule();
+                }
+            },failure.delaySeconds()*1000L);
+            else if(lane==Lane.TRANSCRIBE)schedule(); // release questions waiting for failed audio
         });
     }
 
@@ -191,10 +195,21 @@ public final class ListeningService extends Service {
         File audio=new File(segment.optString("file"));double seconds=segment.optDouble("end")-segment.optDouble("start");
         // A sub-100ms tail cannot provide intelligible speech on its own. Keep the
         // original clip locally without sending an invalid near-empty ASR request.
-        String transcript=seconds>=.1&&Wav.hasSignal(audio)?api.transcribe(audio,prompt,seconds):"";
+        String transcript="",reason;
+        try{
+            if(seconds<.09999999)reason="short";
+            else if(!Wav.hasSignal(audio))reason="signal";
+            else{
+                transcript=api.transcribe(audio,prompt,seconds);
+                reason=transcript.isBlank()?"empty":"speech";
+            }
+        }catch(Exception problem){
+            if(!destroyed)TranscriptStore.failed(store,segment.optString("id"));
+            throw problem;
+        }
         if(destroyed)return false;
-        store.update("evidence",J.obj("text",transcript,"transcribed",1),"id=?",segment.optString("id"));
-        if(failures.isEmpty())store.update("sessions",J.obj("error",""),"id=?",id);
+        TranscriptStore.record(store,segment.optString("id"),transcript,reason);
+        retries.transcribed();
         return true;
     }
 
@@ -223,7 +238,7 @@ public final class ListeningService extends Service {
                 if(required>heard){
                     boolean pending=!store.rows("SELECT id FROM evidence WHERE meeting_id=? AND transcribed=0 LIMIT 1",id).isEmpty();
                     if(id.equals(meetingId)&&processAudio&&!paused&&(capturing||pending)){
-                        if(!failures.containsKey(Lane.TRANSCRIBE))return false;
+                        if(!retries.transcriptionStopped())return false;
                         throw new IllegalStateException("Transcription failed. Retry your question when audio processing resumes.");
                     }
                     if(pending)throw new IllegalStateException("Finish transcribing the recording and retry your question.");
@@ -236,7 +251,7 @@ public final class ListeningService extends Service {
             if(store.db().update("questions",claim,"id=? AND status='queued'",new String[]{qid})!=1)return true;
             answer(q);
         }catch(Exception e){
-            store.questionError(qid,app.keys.redact(e));
+            store.questionError(qid,RetryPolicy.discussion(e,app.keys.redact(e)));
         }
         return true;
     }
@@ -259,7 +274,15 @@ public final class ListeningService extends Service {
         for(int attempt=0;attempt<2;attempt++){
             JSONObject result=J.obj();
             try{result=engine(true).invoke("meeting_review",prompt,"",choice);store.apply(id,segment,prompt,result,model);return;}
-            catch(Exception e){if(!store.stillAllowed(prompt))return;String message=app.keys.redact(e);store.receipt(id,segment.optString("id"),model,result,false,message);if(attempt==1||paused||destroyed)throw e;J.put(context,"validation_feedback","The proposal was rejected: "+message+". Use valid fields, existing IDs and exact source quotes.");}
+            catch(Exception e){
+                if(!store.stillAllowed(prompt))return;
+                String message=app.keys.redact(e);
+                store.receipt(id,segment.optString("id"),model,result,false,message);
+                // Only a rejected proposal needs model feedback. A transport
+                // failure goes through the lane’s backoff, never into a prompt.
+                if(attempt==1||paused||destroyed||!(e instanceof IllegalArgumentException))throw e;
+                J.put(context,"validation_feedback","The proposal was rejected: "+message+". Use valid fields, existing IDs and exact source quotes.");
+            }
         }
     }
     private void answer(JSONObject question)throws Exception {
@@ -267,9 +290,9 @@ public final class ListeningService extends Service {
         // Only retries of pre-0.2.9 standalone searches use the old path.
         if(question.optInt("web_search")==1){retryLegacySearch(question,choice);return;}
         String qid=question.optString("id"),id=question.optString("meeting_id");List<JSONObject> anchors;
-        if(question.optLong("audio_until")>0)anchors=store.rows("SELECT * FROM evidence WHERE meeting_id=? AND transcribed=1 AND captured_at>=? ORDER BY ordinal LIMIT 1",id,String.valueOf(question.optLong("audio_until")));
-        else anchors=store.rows("SELECT * FROM evidence WHERE meeting_id=? AND transcribed=1 AND end<=? ORDER BY ordinal DESC LIMIT 1",id,String.valueOf(question.optDouble("elapsed")+.001));
-        if(anchors.isEmpty()&&question.optLong("audio_until")>0)anchors=store.rows("SELECT * FROM evidence WHERE meeting_id=? AND transcribed=1 ORDER BY ordinal DESC LIMIT 1",id);
+        if(question.optLong("audio_until")>0)anchors=store.rows("SELECT * FROM current_evidence WHERE meeting_id=? AND transcribed=1 AND captured_at>=? ORDER BY ordinal LIMIT 1",id,String.valueOf(question.optLong("audio_until")));
+        else anchors=store.rows("SELECT * FROM current_evidence WHERE meeting_id=? AND transcribed=1 AND end<=? ORDER BY ordinal DESC LIMIT 1",id,String.valueOf(question.optDouble("elapsed")+.001));
+        if(anchors.isEmpty()&&question.optLong("audio_until")>0)anchors=store.rows("SELECT * FROM current_evidence WHERE meeting_id=? AND transcribed=1 ORDER BY ordinal DESC LIMIT 1",id);
         JSONObject anchor=anchors.isEmpty()?J.obj("id","","ordinal",0,"end",0):anchors.get(0);
         Store.Prompt prompt=store.context(id,anchor,question);
         JSONObject context=prompt.payload();
@@ -332,12 +355,15 @@ public final class ListeningService extends Service {
     private void finishService(){
         if(destroyed||capturing||importing||lanes.busy())return;
         if(processAudio&&!paused){
-            if(failures.isEmpty())store.update("sessions",J.obj("status","done","error",""),"id=?",meetingId);
-            else store.update("sessions",J.obj("status","error","error",failures.values().iterator().next()),"id=?",meetingId);
+            // A scheduled retry outlives recording and the current worker.
+            if(retries.waitingForTranscript())return;
+            boolean pending=!store.rows("SELECT id FROM evidence WHERE meeting_id=? AND (transcribed=0 OR reviewed=0) LIMIT 1",meetingId).isEmpty();
+            String message=retries.finish(pending);
+            store.update("sessions",J.obj("status",message.isEmpty()?"done":"error","error",message),"id=?",meetingId);
         }
         if(lock.isHeld())lock.release();
         stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();
     }
-    @Override public void onTimeout(int startId,int type){stopCapture=true;paused=true;try{if(recorder!=null)recorder.stop();}catch(Exception ignored){}if(processAudio)store.update("sessions",J.obj("error","Android stopped this long-running session. Resume saved audio from the app."),"id=?",meetingId);stopSelf();}
+    @Override public void onTimeout(int startId,int type){stopCapture=true;paused=true;try{if(recorder!=null)recorder.stop();}catch(Exception ignored){}if(processAudio)store.update("sessions",J.obj("status","interrupted","error","Android stopped this long-running session. Resume saved audio from the app."),"id=?",meetingId);stopSelf();}
     @Override public void onDestroy(){destroyed=true;instance=null;stopCapture=true;try{if(recorder!=null)recorder.stop();}catch(Exception ignored){}lanes.close();synchronized(this){if(reviewAgent!=null)reviewAgent.close();if(discussionAgent!=null)discussionAgent.close();}if(lock.isHeld())lock.release();super.onDestroy();}
 }

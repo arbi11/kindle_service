@@ -56,16 +56,30 @@ final class ExportText {
         doc.finish();
     }
 
-    static void document(Store store,String id,String kind,String label,String title,boolean md,OutputStream output)throws Exception {
+    // The chooser and renderer must agree about which clips are included, even
+    // when a formerly empty or failed clip now has an accepted correction.
+    static String transcriptRows(String kind) {
+        return switch(kind){
+            case "transcript" -> "SELECT e.ordinal,e.start,e.end,e.text,e.transcribed,v.model "+
+                "FROM current_evidence e LEFT JOIN transcript_state t ON t.meeting_id=e.meeting_id "+
+                "LEFT JOIN transcript_versions v ON v.id=t.active AND v.meeting_id=e.meeting_id WHERE e.meeting_id=?";
+            case "original" -> "SELECT ordinal,start,text,transcribed FROM evidence WHERE meeting_id=?";
+            case "corrected" -> "SELECT e.ordinal,e.start,coalesce(f.text,e.text) AS text,"+
+                "CASE WHEN f.evidence_id IS NULL THEN e.transcribed ELSE 1 END AS transcribed "+
+                "FROM evidence e LEFT JOIN clip_fixes f ON f.evidence_id=e.id WHERE e.meeting_id=?";
+            default -> throw new IllegalArgumentException("Unknown transcript.");
+        };
+    }
+
+    static void document(Store store,String id,String kind,String version,String label,String title,boolean md,OutputStream output)throws Exception {
         ExportText doc=new ExportText(md,output);
         doc.heading(title+" · "+label);
         // Store's meeting UI paginates results. Export reads every selected row in
         // chronological order, including questions older than the visible window.
         switch(kind){
-            case "transcript" -> doc.transcript(store.rows(
-                "SELECT start,text,transcribed FROM evidence WHERE meeting_id=? ORDER BY ordinal",id));
+            case "transcript","original","corrected" -> doc.transcript(store.rows(transcriptRows(kind)+" ORDER BY ordinal",id));
             case "enhanced" -> doc.enhanced(new JSONObject(
-                store.one("SELECT payload FROM enhanced WHERE meeting_id=?",id).getString("payload")));
+                store.one("SELECT payload FROM transcript_versions WHERE meeting_id=? AND id=?",id,version).getString("payload")));
             case "discussion" -> doc.discussion(store.rows(
                 "SELECT q.question,q.answer,q.elapsed,q.status,d.after_data AS discussion FROM questions q "+
                 "LEFT JOIN events d ON d.id=q.id AND d.origin='discussion' "+
@@ -85,10 +99,17 @@ final class ExportText {
         doc.finish();
     }
 
+    // An OpenAI full pass has an audio window, not a precise word timestamp.
+    private static String stamp(JSONObject row,String model){
+        if(row.isNull("start"))return "";
+        String start=J.clock(row.optDouble("start"));
+        return TranscriptStore.OPENAI.equals(model)&&!row.isNull("end")?start+"–"+J.clock(row.optDouble("end")):start;
+    }
+
     void transcript(List<JSONObject> rows)throws IOException {
         for(JSONObject row:rows){
             String body=row.optInt("transcribed")==1?row.optString("text"):"[Not transcribed]";
-            if(!body.isBlank())block(J.clock(row.optDouble("start",0)),body);
+            if(!body.isBlank())block(stamp(row,row.optString("model")),body);
         }
     }
 
@@ -96,7 +117,7 @@ final class ExportText {
         boolean wrote=false;
         for(JSONObject turn:J.list(payload.optJSONArray("turns"))){
             if(turn.optString("text").isBlank())continue;
-            String label=turn.isNull("start")?"":J.clock(turn.getDouble("start"))+" ";
+            String label=stamp(turn,payload.optString("model"))+" ";
             if(!turn.isNull("speaker"))label+=turn.optString("speaker");
             block(label,turn.getString("text"));
             wrote=true;
@@ -148,7 +169,9 @@ final class ExportText {
                         List<JSONObject> match=store.rows("SELECT e.locator,coalesce(s.title,c.title) AS title "+
                             "FROM evidence e LEFT JOIN sessions s ON s.id=e.meeting_id AND s.project_id=e.project_id "+
                             "LEFT JOIN sources c ON c.id=e.context_id AND c.project_id=e.project_id "+
-                            "WHERE e.project_id=? AND e.id=?",project,ref.optString("id"));
+                            "WHERE e.project_id=? AND e.id=? UNION ALL "+
+                            "SELECT l.locator,s.title FROM transcript_lines l JOIN sessions s ON s.id=l.meeting_id "+
+                            "WHERE s.project_id=? AND l.id=?",project,ref.optString("id"),project,ref.optString("id"));
                         String source=match.isEmpty()?"Saved citation":match.get(0).optString("title")+" · "+match.get(0).optString("locator");
                         block(label+" · "+source,ref.optString("quote"));
                     }

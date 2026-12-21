@@ -15,6 +15,7 @@ final class Backup {
             db.beginTransaction();
             try {
                 requireIdle(db);
+                validateTranscriptLinks(db);
                 BackupArchive archive = new BackupArchive(store.app.getFilesDir());
                 JSONObject summary = archive.write(target, (table, columns, emit) -> {
                     // Explicit columns stay stable across different ALTER TABLE histories.
@@ -64,6 +65,8 @@ final class Backup {
                         result = archive.read(copy, store::insert);
                         requireIdle(db);
                         validateLinks(db);
+                        validateTranscriptLinks(db);
+                        TranscriptStore.afterRestore(store);
                         db.setTransactionSuccessful();
                     } finally {
                         db.endTransaction();
@@ -90,6 +93,16 @@ final class Backup {
         if (any(db, "SELECT 1 FROM sessions WHERE capture_active!=0 OR status IN ('starting','processing','listening','importing')")
                 || any(db, "SELECT 1 FROM questions WHERE status IN ('thinking','queued')"))
             throw new IllegalStateException("Finish recording and processing questions before backing up.");
+    }
+
+    // The active selector also accepts two symbolic names, so a plain foreign key
+    // cannot rule out dangling versions or versions belonging to another meeting.
+    private static void validateTranscriptLinks(SQLiteDatabase db) throws IOException {
+        if (any(db, "SELECT 1 FROM transcript_state s WHERE s.active NOT IN ('original','corrected') " +
+                    "AND NOT EXISTS (SELECT 1 FROM transcript_versions v WHERE v.id=s.active AND v.meeting_id=s.meeting_id)")
+                || any(db, "SELECT 1 FROM transcript_state s WHERE s.active='corrected' AND NOT EXISTS " +
+                        "(SELECT 1 FROM evidence e JOIN clip_fixes f ON f.evidence_id=e.id WHERE e.meeting_id=s.meeting_id)"))
+            throw new IOException("The backup has inconsistent transcript versions.");
     }
 
     // Foreign keys alone cannot guarantee that linked documents and meetings belong to one project.

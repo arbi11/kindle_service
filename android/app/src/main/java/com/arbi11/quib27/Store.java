@@ -12,7 +12,7 @@ import java.util.regex.*;
 
 final class Store extends SQLiteOpenHelper {
     final Context app;
-    Store(Context context){super(context,"quib27.sqlite3",null,6);app=context.getApplicationContext();setWriteAheadLoggingEnabled(true);}
+    Store(Context context){super(context,"quib27.sqlite3",null,7);app=context.getApplicationContext();setWriteAheadLoggingEnabled(true);}
     @Override public void onConfigure(SQLiteDatabase db){db.setForeignKeyConstraintsEnabled(true);}
     @Override public void onCreate(SQLiteDatabase db){
         String[] schema={
@@ -35,6 +35,7 @@ final class Store extends SQLiteOpenHelper {
         addDiscussion(db);
         addMeetingFiles(db);
         addEnhancement(db);
+        TranscriptStore.create(db);
     }
     @Override public void onUpgrade(SQLiteDatabase db,int oldVersion,int newVersion){
         if(oldVersion<2)createUsage(db);
@@ -42,6 +43,7 @@ final class Store extends SQLiteOpenHelper {
         if(oldVersion<4)addDiscussion(db);
         if(oldVersion<5)addMeetingFiles(db);
         if(oldVersion<6)addEnhancement(db);
+        if(oldVersion<7)TranscriptStore.create(db);
     }
     private static void addEnhancement(SQLiteDatabase db){
         db.execSQL("CREATE INDEX question_meeting ON questions(meeting_id,created_at)");
@@ -299,7 +301,7 @@ final class Store extends SQLiteOpenHelper {
     synchronized JSONObject sessionView(String id){JSONObject s=session(id);s.remove("original_file");
         J.put(s,"web_mode",webMode(id));
         // Poll just the revision. Fetch the transcript only when the reader opens it.
-        J.put(s,"enhanced_at",one("SELECT coalesce(max(created_at),0) AS revision FROM enhanced WHERE meeting_id=?",id).optLong("revision"));
+        TranscriptStore.status(this,s);
         J.put(s,"enhancing",id.equals(((QuibApp)app).enhancing.get()));
         List<JSONObject> focus=rows("SELECT id,title FROM cards WHERE id=? AND meeting_id=? AND status!='dismissed'",s.optString("focus_card"),id);
         J.put(s,"focus",focus.isEmpty()?JSONObject.NULL:focus.get(0));
@@ -309,15 +311,15 @@ final class Store extends SQLiteOpenHelper {
         int total=one("SELECT count(*) AS n FROM sources WHERE project_id=? AND kind!='brief'",projectId).optInt("n");
         return J.obj("meeting",s,"files",J.array(files),"project_file_count",total-files.size(),"cards",J.array(visibleCards(id,0)),"card_total",one("SELECT count(*) AS n FROM cards WHERE meeting_id=? AND status!='dismissed'",id).optInt("n"),
             "segments",J.array(transcriptPage(id,Integer.MAX_VALUE)),
-            "questions",J.array(questionRows(id)),"transcribed_through",one("SELECT coalesce(max(end),0) AS n FROM evidence WHERE meeting_id=? AND transcribed=1",id).optDouble("n"),
+            "questions",J.array(questionRows(id)),"transcribed_through",one("SELECT coalesce(max(end),0) AS n FROM current_evidence WHERE meeting_id=? AND transcribed=1",id).optDouble("n"),
             "transcription_pending",one("SELECT count(*) AS n FROM evidence WHERE meeting_id=? AND transcribed=0",id).optInt("n"),"pending",one("SELECT count(*) AS n FROM evidence WHERE meeting_id=? AND reviewed=0",id).optInt("n"));}
     List<JSONObject> transcriptPage(String id,int before){
         // Imports are decoded faster than real time. Their segment end offsets
         // are recording positions, not wall-clock times later than the import.
-        return rows("SELECT e.id,e.ordinal,e.locator,e.text,e.start,e.end,e.transcribed,e.reviewed,"+
+        return rows("SELECT e.id,e.ordinal,e.locator,e.text,e.start,e.end,e.transcribed,e.reviewed,e.reason,"+
             "CASE WHEN e.captured_at>0 THEN e.captured_at WHEN s.mode='import' THEN s.created_at "+
             "ELSE s.created_at+CAST(e.end*1000 AS INTEGER) END AS captured_at "+
-            "FROM evidence e JOIN sessions s ON s.id=e.meeting_id WHERE e.meeting_id=? AND e.ordinal<? "+
+            "FROM current_evidence e JOIN sessions s ON s.id=e.meeting_id WHERE e.meeting_id=? AND e.ordinal<? "+
             "ORDER BY e.ordinal DESC LIMIT 50",id,String.valueOf(before));
     }
     private List<JSONObject> withCitations(List<JSONObject> list){
@@ -432,7 +434,7 @@ final class Store extends SQLiteOpenHelper {
             FileAccess scope=fileAccess(meeting,null);
             if(web)requireWeb(id);
             String qid=J.id();long now=System.currentTimeMillis();
-            double elapsed=one("SELECT coalesce(max(end),0) AS n FROM evidence WHERE meeting_id=? AND transcribed=1",id).optDouble("n");
+            double elapsed=one("SELECT coalesce(max(end),0) AS n FROM current_evidence WHERE meeting_id=? AND transcribed=1",id).optDouble("n");
             JSONObject row=J.obj("id",qid,"meeting_id",id,"question",question,"status","queued","elapsed",elapsed,
                 "audio_until",meeting.optInt("capture_active")==1?now:0,"created_at",now,"web_allowed",web?1:0,"file_scope",scope.snapshot());
             if(!discussionId.isEmpty()){
@@ -445,7 +447,20 @@ final class Store extends SQLiteOpenHelper {
             return qid;
         }finally{database.endTransaction();}
     }
-    JSONObject source(String id){JSONObject e=one("SELECT e.*,c.title AS source_title,c.kind AS source_kind FROM evidence e LEFT JOIN sources c ON c.id=e.context_id WHERE e.id=?",id);e.remove("file");
+    JSONObject source(String id){
+        if(id.startsWith("segv_")){
+            return one("SELECT l.id,l.text,l.locator,l.meeting_id,s.title AS source_title FROM transcript_lines l "+
+                "JOIN sessions s ON s.id=l.meeting_id WHERE l.id=?",id);
+        }
+        JSONObject e=one("SELECT e.*,c.title AS source_title,c.kind AS source_kind FROM evidence e LEFT JOIN sources c ON c.id=e.context_id WHERE e.id=?",id);e.remove("file");
+        if(id.startsWith("seg_")){
+            List<JSONObject> fixes=rows("SELECT f.text FROM clip_fixes f JOIN transcript_state t ON t.meeting_id=? "+
+                "WHERE f.evidence_id=? AND t.active='corrected'",e.optString("meeting_id"),id);
+            if(!fixes.isEmpty()){
+                J.put(e,"original_text",e.optString("text"));
+                J.put(e,"text",fixes.get(0).optString("text"));
+            }
+        }
         if(!e.optString("meeting_id").isEmpty()&&!e.isNull("meeting_id")){J.put(e,"source_title",session(e.optString("meeting_id")).optString("title"));J.put(e,"audio_url","https://appassets.androidplatform.net/audio/"+id);}
         return e;}
     static Set<String> tokens(String value){Set<String> result=new HashSet<>();Matcher m=Pattern.compile("\\p{N}+(?:[.,]\\p{N}+)*|[\\p{L}_][\\p{L}\\p{N}_]{1,}").matcher(value.toLowerCase(Locale.ROOT));while(m.find())result.add(m.group());return result;}
@@ -485,7 +500,7 @@ final class Store extends SQLiteOpenHelper {
         AttachmentRanking files=new AttachmentRanking(speech);
         scanFiles(access,files::consider);
         List<JSONObject> pool=rows("SELECT e.id,e.text,e.role,e.locator,e.meeting_id,c.title AS source_title,c.kind AS source_kind,c.id AS source_group FROM evidence e JOIN sources c ON c.id=e.context_id WHERE e.project_id=? AND c.kind='brief' AND c.id=(SELECT brief_source_id FROM projects WHERE id=?) ORDER BY c.created_at,e.ordinal",projectId,projectId);
-        pool.addAll(rows("SELECT e.id,e.text,e.role,e.locator,e.meeting_id,s.title AS source_title,'past_meeting' AS source_kind,s.id AS source_group FROM evidence e JOIN sessions s ON s.id=e.meeting_id WHERE e.project_id=? AND s.id!=? AND s.created_at<? AND e.transcribed=1 AND length(e.text)>0 ORDER BY s.created_at DESC,e.ordinal LIMIT 1500",projectId,meetingId,String.valueOf(meeting.optLong("created_at"))));
+        pool.addAll(rows("SELECT e.id,e.text,e.role,e.locator,e.meeting_id,s.title AS source_title,'past_meeting' AS source_kind,s.id AS source_group FROM current_evidence e JOIN sessions s ON s.id=e.meeting_id WHERE e.project_id=? AND s.id!=? AND s.created_at<? AND e.transcribed=1 AND length(e.text)>0 ORDER BY s.created_at DESC,e.ordinal LIMIT 1500",projectId,meetingId,String.valueOf(meeting.optLong("created_at"))));
         Map<String,Integer> frequency=new HashMap<>();for(JSONObject e:pool)for(String word:tokens(e.optString("text")))frequency.merge(word,1,Integer::sum);
         Map<String,Double> scores=new HashMap<>();for(JSONObject e:pool){double score=0;for(String word:tokens(e.optString("text")))if(query.contains(word))score+=1.0/frequency.get(word);scores.put(e.optString("id"),score);}
         List<JSONObject> ranked=new ArrayList<>(pool);ranked.sort((a,b)->Double.compare(scores.get(b.optString("id")),scores.get(a.optString("id"))));
@@ -516,8 +531,13 @@ final class Store extends SQLiteOpenHelper {
         JSONObject meeting=session(meetingId),project=project(meeting.optString("project_id"));
         String projectId=project.optString("id");
         double elapsed=anchor==null?request.optDouble("elapsed",0):anchor.optDouble("end");
+        // A saved pass can contain untimed speech followed by a timed line.
+        // Its final ordinal need not have the largest end time. Respect the
+        // cutoff captured at Ask without changing the live audio boundary.
+        if(anchor!=null&&anchor.optString("id").startsWith("segv_")&&request.optLong("audio_until")==0)
+            elapsed=request.optDouble("elapsed",elapsed);
         String cutoff=String.valueOf(elapsed+.001),ordinal=String.valueOf(anchor==null?Integer.MAX_VALUE:anchor.optInt("ordinal"));
-        String scope=" FROM evidence WHERE project_id=? AND meeting_id=? AND ordinal<=? AND end<=? "+
+        String scope=" FROM current_evidence WHERE project_id=? AND meeting_id=? AND ordinal<=? AND end<=? "+
             "AND transcribed=1 AND length(trim(text,char(9,10,11,12,13,32,160)))>0 ";
         List<JSONObject> recent=rows("SELECT id,ordinal,text,role,locator,meeting_id,start,end"+scope+
             "ORDER BY ordinal DESC LIMIT 6",projectId,meetingId,ordinal,cutoff);
@@ -538,9 +558,9 @@ final class Store extends SQLiteOpenHelper {
             "FROM evidence e JOIN sources c ON c.id=e.context_id AND c.project_id=e.project_id "+
             "WHERE e.project_id=? AND c.kind='brief' AND c.id=? ORDER BY e.rowid",projectId,project.optString("brief_source_id"));
         scanDiscussion(memory,false,"SELECT e.id,e.text,e.role,e.locator,e.meeting_id,s.title,'past_meeting',s.id "+
-            "FROM evidence e JOIN sessions s ON s.id=e.meeting_id AND s.project_id=e.project_id "+
+            "FROM current_evidence e JOIN sessions s ON s.id=e.meeting_id AND s.project_id=e.project_id "+
             "WHERE e.project_id=? AND s.id!=? AND s.created_at<? AND e.transcribed=1 AND length(e.text)>0 "+
-            "ORDER BY e.rowid DESC",projectId,meetingId,String.valueOf(meeting.optLong("created_at")));
+            "ORDER BY s.created_at DESC,e.ordinal DESC",projectId,meetingId,String.valueOf(meeting.optLong("created_at")));
 
         Set<String> query=memory.query();
         List<JSONObject> related=new ArrayList<>();
@@ -595,7 +615,8 @@ final class Store extends SQLiteOpenHelper {
                 JSONObject row=J.obj("id",cursor.getString(0),"text",cursor.getString(1),"role",cursor.getString(2),
                     "locator",cursor.getString(3),"meeting_id",cursor.getString(4));
                 if(here){
-                    J.put(row,"start",cursor.getDouble(5));J.put(row,"end",cursor.getDouble(6));J.put(row,"ordinal",cursor.getInt(7));
+                    J.put(row,"start",cursor.isNull(5)?JSONObject.NULL:cursor.getDouble(5));
+                    J.put(row,"end",cursor.getDouble(6));J.put(row,"ordinal",cursor.getInt(7));
                 }else{
                     J.put(row,"source_title",cursor.getString(5));J.put(row,"source_kind",cursor.getString(6));J.put(row,"source_group",cursor.getString(7));
                 }

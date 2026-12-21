@@ -3,6 +3,9 @@ package com.arbi11.quib27;
 import org.json.*;
 import java.io.*;
 import java.nio.file.Files;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 
 /** Each catalog item is exactly one selectable output. File paths stay in native code. */
@@ -178,23 +181,13 @@ final class ExportPlan {
             }else missing++;
         }else if("import".equals(m.optString("mode")))missing++;
 
-        // Aggregate without loading any transcript content for the chooser.
-        JSONObject speech=store.one("SELECT sum(CASE WHEN transcribed=1 AND length(trim(text))>0 "+
-            "THEN length(CAST(text AS BLOB))+10 ELSE 0 END) AS bytes,max(transcribed=0) AS pending "+
-            "FROM evidence WHERE meeting_id=?",mid);
-        JSONObject enhanced=store.one("SELECT sum(length(CAST(payload AS BLOB))) AS bytes FROM enhanced WHERE meeting_id=?",mid);
+        transcripts(m,folder);
         JSONObject questions=store.one("SELECT sum(length(CAST(question AS BLOB))+length(CAST(answer AS BLOB))+20) AS bytes,"+
             "sum(CASE WHEN citations!='[]' OR web_links!='[]' THEN length(citations)+length(web_links) ELSE 0 END) AS refs "+
             "FROM questions WHERE meeting_id=?",mid);
         JSONObject cards=store.one("SELECT sum(length(CAST(title AS BLOB))+length(CAST(text AS BLOB))+16) AS bytes,"+
             "sum(CASE WHEN citations!='[]' THEN length(citations) ELSE 0 END) AS refs "+
             "FROM cards WHERE meeting_id=? AND status!='dismissed'",mid);
-        if(speech.optLong("bytes")>0){
-            JSONObject transcript=document(m,folder,"transcript","Transcript",speech.optLong("bytes"));
-            J.put(transcript,"partial",speech.optInt("pending")!=0);
-        }
-        // The payload stores both the complete text and the same words in speaker turns.
-        if(enhanced.optLong("bytes")>0)document(m,folder,"enhanced","Enhanced transcript",enhanced.optLong("bytes")/2);
         if(questions.optLong("bytes")>0)document(m,folder,"discussion","Assistant discussion",questions.optLong("bytes"));
         if(cards.optLong("bytes")>0)document(m,folder,"insights","Suggestions & insights",cards.optLong("bytes"));
         long refs=cards.optLong("refs")+questions.optLong("refs");
@@ -204,10 +197,68 @@ final class ExportPlan {
                 out->ExportText.metadata(store.session(mid),out)));
     }
 
-    private JSONObject document(JSONObject m,String folder,String kind,String label,long bytes){
+    /** Publish each copy once. The Transcript group always follows the chosen primary. */
+    private void transcripts(JSONObject m,String folder)throws Exception {
+        String mid=m.getString("id");
+        JSONObject state=TranscriptStore.state(store,mid);
+        String active=state.getString("primary");
+        long revision=state.getLong("revision");
+        boolean fixes=TranscriptStore.hasFixes(store,mid);
+        List<JSONObject> versions=store.rows("SELECT id,model,created_at,length(CAST(payload AS BLOB)) AS bytes "+
+            "FROM transcript_versions WHERE meeting_id=? ORDER BY created_at DESC,id",mid);
+        Map<String,String> labels=new HashMap<>();
+        DateTimeFormatter date=DateTimeFormatter.ofPattern("MMM d yyyy, HH:mm:ss",Locale.getDefault())
+            .withZone(ZoneId.systemDefault());
+        Map<String,Integer> counts=new HashMap<>();
+        for(JSONObject v:versions){
+            String model=TranscriptStore.SCRIBE.equals(v.getString("model"))?"Scribe v3":"GPT-Transcribe";
+            String label=model+" · "+date.format(Instant.ofEpochMilli(v.getLong("created_at")));
+            int n=counts.merge(label,1,Integer::sum);
+            labels.put(v.getString("id"),n==1?label:label+" ("+n+")");
+        }
+        String name=switch(active){
+            case "original" -> "Original";
+            case "corrected" -> "Corrected";
+            default -> labels.get(active);
+        };
+        String title=fixes||!versions.isEmpty()?"Primary transcript · "+name:"Transcript";
+        transcript(m,folder,"transcript",title,revision);
+        if(!"original".equals(active))transcript(m,folder,"original","Original transcript",revision);
+        if(fixes&&!"corrected".equals(active))transcript(m,folder,"corrected","Corrected transcript",revision);
+        for(JSONObject v:versions){
+            String version=v.getString("id");
+            if(!active.equals(version))
+                document(m,folder,"enhanced",version,labels.get(version),v.getLong("bytes")/2,revision);
+        }
+    }
+
+    private void transcript(JSONObject m,String folder,String kind,String label,long revision){
+        JSONObject speech=store.one("SELECT sum(CASE WHEN transcribed=1 AND length(trim(text))>0 "+
+            "THEN length(CAST(text AS BLOB))+10 ELSE 0 END) AS bytes,max(transcribed=0) AS pending "+
+            "FROM ("+ExportText.transcriptRows(kind)+")",m.optString("id"));
+        if(speech.optLong("bytes")>0){
+            JSONObject item=document(m,folder,kind,"",label,speech.optLong("bytes"),revision);
+            J.put(item,"partial",speech.optInt("pending")!=0);
+        }
+    }
+
+    private void document(JSONObject m,String folder,String kind,String label,long bytes){
+        document(m,folder,kind,"",label,bytes,-1);
+    }
+
+    private JSONObject document(JSONObject m,String folder,String kind,String version,String label,long bytes,long revision){
         String mid=m.optString("id"),title=m.optString("title");
-        return add(kind+":"+mid,kind,label,m.optString("project_id"),new JSONArray().put(mid),bytes,true,
+        // If a correction or the primary changes, an old selection cannot silently
+        // export different words when the native catalog is rebuilt.
+        String key=kind+":"+mid+(version.isEmpty()?"":":"+version)+(revision<=0?"":":"+revision);
+        return add(key,kind,label,m.optString("project_id"),new JSONArray().put(mid),bytes,true,
             (dir,a,t)->new ExportFiles.Entry(folder,label,"."+t,title+" - "+label,
-                out->ExportText.document(store,mid,kind,label,title,"md".equals(t),out)));
+                out->{
+                    ExportText.document(store,mid,kind,version,label,title,"md".equals(t),out);
+                    // Long audio exports can leave time to switch versions after
+                    // selection. Discard the staged output if it changed mid-write.
+                    if(revision>=0&&TranscriptStore.state(store,mid).getLong("revision")!=revision)
+                        throw new IOException("The transcript changed. Reopen Export and select the version again.");
+                }));
     }
 }

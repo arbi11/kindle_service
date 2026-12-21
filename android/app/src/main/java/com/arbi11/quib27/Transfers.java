@@ -52,7 +52,7 @@ final class Transfers {
     static void cleanup(Context app){
         long before=System.currentTimeMillis()-24*60*60*1000L;
         File[] stale=app.getCacheDir().listFiles(file->file.isFile()&&file.lastModified()<before&&
-            file.getName().matches("(?:restore-[0-9]+[.]zip|scribe-[0-9]+[.]m4a)"));
+            file.getName().matches("(?:restore-[0-9]+[.]zip|scribe-[0-9]+[.]m4a|transcribe-[0-9]+[.]wav)"));
         if(stale!=null)for(File file:stale)clear(file);
         for(String location:List.of(SAVES,SHARES)){
             File[] folders=new File(app.getCacheDir(),location).listFiles();

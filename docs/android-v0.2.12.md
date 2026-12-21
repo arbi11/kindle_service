@@ -1,11 +1,11 @@
 # The Quib for Android 0.2.12
 
-**20 December 2026 · Final release of the Android 0.2.x series**
+**20 December 2026 · Android meeting-assistant milestone**
 
 The Quib can now produce a second transcript for a saved meeting, export
 selected material and move a library to a new phone. Existing recordings
-and original transcripts stay in place. The next Android release is planned
-for **0.3.0** (version code **15**).
+and original transcripts stay in place. Meeting-assistant updates continue
+on **0.2.x**. The combined app with Reading, Meeting and Library will use **0.3.x**.
 
 ## Working with saved meetings
 
@@ -83,9 +83,9 @@ build record. Require `source_dirty` to be false and compare
   The enhancement test used simulated ElevenLabs responses and a host audio
   encoder.
 
-## Before releasing 0.3.0
+## Checking the upgrade from 0.2.12
 
-1. Set version name `0.3.0` and code `15` in [the Android build](../android/app/build.gradle).
+1. Verify version name `0.2.13` and code `15` in [the Android build](../android/app/build.gradle).
    Keep the same package and publisher. Build from `main` using the
    [existing signing workflow](../ANDROID.md#signed-apk-through-github).
 2. On a phone, [update in place](../ANDROID.md#update-the-quib-on-your-samsung-s24)
@@ -97,6 +97,6 @@ build record. Require `source_dirty` to be false and compare
 4. Use an approved sample to check live transcription, web consent and links,
    speaker labels and actual ElevenLabs billing. These device and provider
    checks remain open.
-5. Tag the verified source `android-v0.3.0` when it ships.
+5. Tag the verified source `android-v0.2.13` when it ships.
 
 See the [development handoff](../HANDOFF.md) for source files and setup.

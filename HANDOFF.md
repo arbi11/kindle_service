@@ -27,11 +27,13 @@ recordings, API keys and installed app databases stay outside the repository.
 
 ## Current state
 
-**The Quib for Android 0.2.12 (version code 14)** closes the 0.2.x series.
+**The Quib for Android 0.2.12 (version code 14)** is the signed meeting-assistant milestone.
+Keep meeting-assistant updates on **0.2.x**. Reserve **0.3.x** for the combined
+app with Reading, Meeting and Library.
 The [milestone record](docs/android-v0.2.12.md) identifies the signed build,
 its checks and the remaining device tests. Keep `android-v0.2.12` on the
-shipped source. The next Android release starts at **0.3.0 (version code 15)**.
-Update `android/app/build.gradle` when preparing that release. The desktop
+shipped source. The current development version is **0.2.13 (version code 15)**.
+It still needs a signed release and on-device verification. The desktop
 reader has its own version history.
 
 - **Android updates** must install over the existing phone app. Keep
@@ -39,15 +41,20 @@ reader has its own version history.
   publisher certificate via the Android APK workflow on main. Do not create
   another app or send a separately installed build unless explicitly requested.
 
-- **SQLite schema 6** adds a separate enhanced transcript per meeting.
-  [Scribe v3](ANDROID.md#enhance-a-saved-transcript) runs only on request
-  for a saved recording. Preserve the original transcript as the evidence
-  for All, suggestions, answers and citations. A failed enhancement must
-  leave the previous copy and speaker names intact.
+- **SQLite schema 7** migrates the previous Scribe copy into version history.
+  Never modify recorded audio or rewrite original speech during [manual recovery](ANDROID.md#enhance-a-saved-transcript).
+  `current_evidence` exposes only the primary version for reading and future
+  questions. Whole passes are previews until activated. Corrections use a
+  reversible overlay. Keep past citations and their quotes intact.
+- **Network recovery** distinguishes a quiet clip, empty result, failed
+  request and older unclassified blank. Initial transcription can retry
+  temporary failures after Stop. Never repeat a confirmed manual request
+  automatically. Check the final partial clip as well as whole missing ranges.
 - **Selective export** works at meeting, project and library level. Count
   output files after deduplication. Save or share one or two separately
   and package three or more as a ZIP. Only a [library backup](ANDROID.md#back-up-and-restore-the-library)
-  can restore a library. Preserve support for backup format v1.
+  can restore a library. Write backup v2 and preserve v1 imports. Rebuild
+  the derived transcript lines on restore.
 
 ## Android behavior to preserve
 
@@ -99,7 +106,7 @@ reader has its own version history.
   by a question. Preserve the six-clip review limit and near-silence filter.
   Keep open questions and connections concise, with deeper detail via **Discuss**.
   Run the [packaged UI checks](ANDROID.md#check-the-packaged-meeting-screens)
-  for meeting, settings, web, files, export and library on local and signed
+  for meeting, settings, web, files, export, library and recovery on local and signed
   APKs. On a device, test an in-place upgrade from 0.2.12, the Android
   picker, OCR, audio encoding and sharing. Test restore on an empty install.
 
@@ -254,8 +261,8 @@ wrapper downloads its pinned distribution on first
 use. These commands build the emulator development APK. Use the signed GitHub
 build for updating the app on the S24. A debug APK has a different signing identity.
 
-The 0.2.12 local debug output is `dist/quib27-android-0.2.12-debug.apk`.
-A signed build of this version produces `dist/quib27-android-0.2.12.apk` with
+The 0.2.13 local debug output is `dist/quib27-android-0.2.13-debug.apk`.
+A signed build of this version produces `dist/quib27-android-0.2.13.apk` with
 `.apk.sha256` and `.build.json` files.
 Keep installers out of the source tree. Install the signed update over the
 current phone app without uninstalling.
@@ -287,7 +294,8 @@ installed or started to develop the Android app or reader.
 | Android native app, persistence and import | `android/app/src/main/java/com/arbi11/quib27/` |
 | Android UI in `android/app/src/main/assets/` | `index.html`, `app.js`, `app.css`, `exports.js`, `exports.css`, `library.js`, `library.css` |
 | Packaged Android UI checks | `tests/android_meeting_ui.py`, `tests/android_settings_ui.py`, `tests/android_web_ui.py`, `tests/android_files_ui.py`, `tests/android_export_ui.py`, `tests/android_library_ui.py` |
-| Optional transcript enhancement | `Enhancement.java`, `Scribe.java`, `ScribeResponse.java`, `KeyStore.java` |
+| Transcript recovery and history | `recovery.js`, `TranscriptStore.java`, `TranscriptRecovery.java`, `TranscriptionPass.java`, `RetryPolicy.java` |
+| Scribe and speaker labels | `Enhancement.java`, `Scribe.java`, `ScribeResponse.java`, `KeyStore.java` |
 | Recording assembly and encoding | `MeetingAudio.java`, `MeetingAac.java` |
 | Selective exports and sharing | `ExportPlan.java`, `ExportText.java`, `ExportFiles.java`, `Transfers.java` |
 | Library backup and restore | `Backup.java`, `BackupArchive.java`, `Store.java` |

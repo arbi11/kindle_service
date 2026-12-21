@@ -187,12 +187,12 @@ public final class MainActivity extends Activity {
                 JSONObject values=new JSONObject(raw);String op=values.optString("op");
                 if("start".equals(op)){runOnUiThread(()->start(id,values));return;}
                 if("choose".equals(op)){runOnUiThread(()->choose(id,values));return;}
-                if(Set.of("export_files","backup_library","restore_library","enhance").contains(op)){
+                if(Set.of("export_files","backup_library","restore_library","retranscribe").contains(op)){
                     runOnUiThread(()->{
                         if(!inForeground()||importing||!pickerRequest.isEmpty()||transfers.busy()){
                             reply(id,null,new IllegalStateException("Return to The Quib and finish the current file operation first."));return;
                         }
-                        if(!op.equals("enhance")){transfers.begin(id,op,values);return;}
+                        if(!op.equals("retranscribe")){transfers.begin(id,op,values);return;}
                         String mid=values.optString("id","");
                         if(!mid.matches("[0-9a-f]{32}")||!route.equals("#meeting/"+mid)){
                             reply(id,null,new IllegalArgumentException("Reopen this meeting before enhancing it."));return;
@@ -203,7 +203,10 @@ public final class MainActivity extends Activity {
                         app.files.execute(()->{
                             JSONObject response=null;
                             Exception error=null;
-                            try{response=Enhancement.run(app,values);}
+                            try{
+                                if(!visible||!route.equals("#meeting/"+mid))throw new IllegalStateException("Reopen the meeting to transcribe it.");
+                                response=TranscriptRecovery.run(app,values,status->progress(id,status));
+                            }
                             catch(Exception e){error=e;}
                             finally{app.enhancing.set("");}
                             reply(id,response,error);
@@ -230,10 +233,13 @@ public final class MainActivity extends Activity {
                             case "shared_discard" -> {app.shares.discard(values.optString("id"));result=J.obj();}
                             case "usage" -> result=store.usage();
                             case "export_catalog" -> result=ExportPlan.catalog(store,values.getString("scope"),values.optString("id",""));
-                            case "enhanced" -> result=Enhancement.read(store,values.getString("id"));
-                            case "speaker_names" -> {
-                                if(values.getString("id").equals(app.enhancing.get()))throw new IllegalStateException("Wait for enhancement to finish.");
-                                result=Enhancement.rename(store,values);
+                            case "transcripts" -> result=TranscriptStore.catalog(store,values.getString("id"));
+                            case "transcript_version" -> result=TranscriptStore.read(store,values.getString("id"),values.getString("version"));
+                            case "transcript_change" -> {
+                                String mid=values.getString("id");
+                                if(!visible||!route.equals("#meeting/"+mid))throw new IllegalStateException("Reopen this meeting to change the transcript.");
+                                if(mid.equals(app.enhancing.get()))throw new IllegalStateException("Wait for transcription to finish.");
+                                result=TranscriptStore.change(store,values);
                             }
                             case "eleven_save" -> {
                                 if(!app.enhancing.get().isEmpty())throw new IllegalStateException("Wait for enhancement to finish.");
@@ -262,7 +268,9 @@ public final class MainActivity extends Activity {
                                 new OpenAI(app.keys,store).test(store.assistant());
                                 result=J.obj("message","Connected. Both assistant settings are ready.");
                             }
-                            case "resume" -> {String mid=values.optString("id");if(ListeningService.busy()&&store.session(mid).optInt("capture_active")!=1)throw new IllegalArgumentException("Finish or pause the current meeting first.");
+                            case "resume" -> {String mid=values.optString("id");
+                                if(mid.equals(app.enhancing.get()))throw new IllegalStateException("Wait for transcription to finish.");
+                                if(ListeningService.busy()&&store.session(mid).optInt("capture_active")!=1)throw new IllegalArgumentException("Finish or pause the current meeting first.");
                                 runOnUiThread(()->{try{if(!visible)throw new IllegalStateException("Open the app to resume processing.");ListeningService.command(MainActivity.this,ListeningService.RESUME,mid);reply(id,J.obj(),null);}catch(Exception e){reply(id,null,e);}});return;}
                             case "stop" -> {ListeningService running=ListeningService.instance;if(running!=null)startService(new Intent(MainActivity.this,ListeningService.class).setAction(ListeningService.STOP));result=J.obj();}
                             case "set_context" -> {

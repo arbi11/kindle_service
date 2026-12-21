@@ -17,8 +17,6 @@
 #version-tools[hidden]{display:none}
 #version-tools{flex:none;gap:3px;border-bottom:1px solid var(--line);padding:3px 10px;flex-wrap:wrap}
 #version-tools button{border:0;border-radius:9px;background:transparent;min-height:39px;padding:5px 10px;font-size:13px;color:var(--muted);gap:5px}
-#version-tools [aria-pressed=true]{background:var(--soft);color:var(--accent);font-weight:650}
-#version-tools [data-names]{margin-left:auto;color:var(--accent)}
 .enhanced-turn strong{display:block;color:var(--accent);font-size:13px;margin-bottom:3px}
 .enhanced-turn div,.enhanced-text{white-space:pre-wrap;overflow-wrap:anywhere}
 .speaker-name{display:block;margin:13px 0;overflow-wrap:anywhere}

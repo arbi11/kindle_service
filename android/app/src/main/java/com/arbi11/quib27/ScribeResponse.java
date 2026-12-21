@@ -30,6 +30,7 @@ final class ScribeResponse {
     }
 
     private final boolean diarize;
+    private final boolean allowEmpty;
     private final Map<String,String> speakers = new HashMap<>();
     private final List<Span> spans = new ArrayList<>();
     private final StringBuilder spoken = new StringBuilder();
@@ -38,9 +39,16 @@ final class ScribeResponse {
     private Double start, end;
     private int last;
 
-    private ScribeResponse(boolean diarize) { this.diarize = diarize; }
+    private ScribeResponse(boolean diarize, boolean allowEmpty) {
+        this.diarize = diarize;
+        this.allowEmpty = allowEmpty;
+    }
 
     static JSONObject read(InputStream response, boolean diarize) throws IOException {
+        return read(response,diarize,false);
+    }
+
+    static JSONObject read(InputStream response, boolean diarize, boolean allowEmpty) throws IOException {
         // Apply the limit to actual response bytes, including decompressed content.
         InputStream limited = new FilterInputStream(response) {
             int remaining = MAX_RESPONSE;
@@ -58,7 +66,7 @@ final class ScribeResponse {
         try (JsonReader in = new JsonReader(new InputStreamReader(limited, StandardCharsets.UTF_8.newDecoder()))) {
             in.setStrictness(Strictness.STRICT);
             in.setNestingLimit(32);
-            return new ScribeResponse(diarize).parse(in);
+            return new ScribeResponse(diarize,allowEmpty).parse(in);
         } catch (TooLarge | SocketTimeoutException e) {
             throw e;
         } catch (IOException | IllegalStateException | NumberFormatException e) {
@@ -91,7 +99,8 @@ final class ScribeResponse {
             }
         }
         in.endObject();
-        if (in.peek() != JsonToken.END_DOCUMENT || text == null || text.isEmpty()) throw new IOException(INVALID);
+        if (in.peek() != JsonToken.END_DOCUMENT || text == null || (text.isEmpty() && !allowEmpty))
+            throw new IOException(INVALID);
         JSONArray turns = align(text);
         JSONObject result = J.obj("model", Scribe.MODEL, "diarize", diarize, "text", text, "turns", turns);
         if (result.toString().getBytes(StandardCharsets.UTF_8).length > MAX_SAVED) throw new TooLarge();

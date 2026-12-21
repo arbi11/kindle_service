@@ -3,7 +3,8 @@
 // IDs and membership come from one native catalog. A document linked to two
 // meetings keeps one selection, one estimated size and one output file.
 (()=>{
- const kinds={audio:'Audio recording',transcript:'Transcript',enhanced:'Enhanced transcript',
+ const kinds={audio:'Audio recording',transcript:'Transcript · Primary',original:'Original transcript',
+  corrected:'Corrected transcript',enhanced:'Other full transcripts',
   discussion:'Assistant discussion',insights:'Suggestions & insights',references:'References & citations',
   metadata:'Meeting information',attachment:'Meeting files',context:'Project context'};
  function size(bytes){

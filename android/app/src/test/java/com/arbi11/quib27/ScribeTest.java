@@ -117,9 +117,10 @@ public final class ScribeTest {
             assertThrows(IllegalArgumentException.class, () -> KeyStore.validateEleven(value));
     }
 
-    private static final class LocalConnection extends HttpsURLConnection {
+    static final class LocalConnection extends HttpsURLConnection {
         final ByteArrayOutputStream body = new ByteArrayOutputStream();
         final int status;
+        String response=SAMPLE;
         boolean disconnected;
         LocalConnection(int status) throws Exception {this(Scribe.ENDPOINT,status);}
         LocalConnection(String address,int status) throws Exception {super(new URL(address));this.status=status;}
@@ -133,7 +134,7 @@ public final class ScribeTest {
         @Override public OutputStream getOutputStream(){return body;}
         @Override public InputStream getInputStream(){
             if(status!=200)throw new AssertionError("Do not read private error responses");
-            return new ByteArrayInputStream(SAMPLE.getBytes(StandardCharsets.UTF_8));
+            return new ByteArrayInputStream(response.getBytes(StandardCharsets.UTF_8));
         }
         long length(){return fixedContentLengthLong;}
     }
@@ -165,6 +166,20 @@ public final class ScribeTest {
             assertTrue(body.contains("Content-Type: audio/mp4\r\n\r\n\u0000\u0001\u0002\u00ff\r\n--"));
             assertEquals(diarize,out.getBoolean("diarize"));
         }
+    }
+
+    @Test public void manualClipAcceptsAnEmptyTextResultAndSendsOnlyAWav() throws Exception {
+        LocalConnection c=new LocalConnection(200);
+        c.response="{\"text\":\"\",\"words\":[]}";
+        JSONObject result=Scribe.upload(c,"test",audio(),false,true);
+        assertEquals("",result.getString("text"));
+        assertTrue(c.disconnected);
+        String body=c.body.toString(StandardCharsets.ISO_8859_1);
+        assertTrue(body.contains("filename=\"recording.wav\"\r\nContent-Type: audio/wav"));
+        assertTrue(body.contains("name=\"diarize\"\r\n\r\nfalse\r\n"));
+        assertFalse(body.contains("prompt"));
+        assertFalse(body.contains("private-meeting"));
+        assertThrows(IOException.class,()->read(c.response,false));
     }
 
     @Test public void refusesWrongDestinationOrEmptyRecordingBeforeWritingCredentialsOrAudio() throws Exception {

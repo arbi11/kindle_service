@@ -15,7 +15,7 @@ import java.util.zip.*;
 import org.json.JSONObject;
 
 /**
- * Quib library v1. The first ZIP member is a bounded typed stream of rows, followed by
+ * Quib library. The first ZIP member is a bounded typed stream of rows, followed by
  * consecutively numbered media and a SHA-256 checksum over the ordered member digests.
  * No SQLite file, executable SQL, arbitrary object graph or destination paths are imported.
  */
@@ -24,15 +24,18 @@ final class BackupArchive implements AutoCloseable {
     interface Source { void read(String table, String[] columns, Row emit) throws Exception; }
     interface Sink { void insert(String table, JSONObject row) throws Exception; }
 
-    private static final String VERSION = "the-quib-library-v1.bin";
+    private static final String V1 = "the-quib-library-v1.bin", V2 = "the-quib-library-v2.bin";
     private static final long MIB = 1024L * 1024, MAX_DATA = 32 * 1024 * MIB;
     static final long MAX_ZIP = MAX_DATA + 256 * MIB;
     private static final int MAX_FILES = 100_000, MAX_ROWS = 1_000_000, MAX_ROW = 2 * 1024 * 1024;
     private static final Pattern ID = Pattern.compile("[a-f0-9]{32}");
+    private static final Pattern CLIP = Pattern.compile("seg_[a-f0-9]{32}_[1-9][0-9]{0,6}");
+    private static final Set<String> MODELS = Set.of("scribe_v3", "gpt-transcribe");
+    private static final Set<String> OUTCOMES = Set.of("speech", "signal", "short", "empty", "failed");
     private static final Pattern ATTACHMENT = Pattern.compile("[a-f0-9]{32}\\.[a-z0-9]{1,8}");
 
     // Frozen v1 order, independent of SQLite column order. Only library tables belong here.
-    private static final String[] TABLES = {
+    private static final List<String> V1_TABLES = List.of(
         "projects id title brief brief_source_id created_at web_mode",
         "sources id project_id kind title url file digest detail created_at",
         "sessions id project_id title mode status capture_active prepared duration processed error capture_error capture_note original_file created_at focus_card meeting_context project_context",
@@ -43,10 +46,20 @@ final class BackupArchive implements AutoCloseable {
         "events id card_id origin before_data after_data elapsed created_at",
         "runs id meeting_id evidence_id model receipt created_at",
         "enhanced meeting_id payload created_at"
-    };
+    );
+    // Restore derived lines from the validated version payloads, never from the archive.
+    private static final List<String> V2_TABLES;
+    static {
+        List<String> tables = new ArrayList<>(V1_TABLES);
+        tables.add("transcript_versions id meeting_id model payload created_at");
+        tables.add("clip_fixes evidence_id text model created_at");
+        tables.add("clip_outcomes evidence_id reason");
+        tables.add("transcript_state meeting_id active revision");
+        V2_TABLES = List.copyOf(tables);
+    }
     private static final Set<String> INTEGER = Set.of("created_at","added_at","updated_at","captured_at","capture_active",
         "prepared","meeting_context","project_context","ordinal","transcribed","reviewed","human_confirmed","audio_until",
-        "web_search","web_allowed","web_approved");
+        "web_search","web_allowed","web_approved","revision");
     private static final Set<String> REAL = Set.of("duration","processed","start","end","elapsed");
     private static final Set<String> OPTIONAL = Set.of("context_id","meeting_id","start","end","elapsed","evidence_id");
 
@@ -64,9 +77,9 @@ final class BackupArchive implements AutoCloseable {
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
         try (ZipOutputStream zip = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(target)))) {
             zip.setLevel(Deflater.BEST_SPEED);
-            zip.putNextEntry(new ZipEntry(VERSION));
+            zip.putNextEntry(new ZipEntry(V2));
             DataOutputStream out = new DataOutputStream(new BufferedOutputStream(new DigestOutputStream(zip, digest)));
-            for (String spec : TABLES) {
+            for (String spec : V2_TABLES) {
                 String[] names = spec.split(" ");
                 String table = names[0];
                 String[] columns = Arrays.copyOfRange(names, 1, names.length);
@@ -123,12 +136,13 @@ final class BackupArchive implements AutoCloseable {
         try (ZipFile zip = new ZipFile(copy)) {
             require(zip.size() >= 2 && zip.size() <= MAX_FILES + 2);
             Enumeration<? extends ZipEntry> entries = zip.entries();
-            ZipEntry database = next(entries, VERSION);
+            boolean legacy = zip.getEntry(V1) != null;
+            ZipEntry database = next(entries, legacy ? V1 : V2);
             count(database.getSize());
             try (DataInputStream in = new DataInputStream(new BufferedInputStream(
                     new DigestInputStream(zip.getInputStream(database),digest)))) {
                 long remaining = database.getSize();
-                for (String spec : TABLES) {
+                for (String spec : legacy ? V1_TABLES : V2_TABLES) {
                     String[] columns = spec.split(" ");
                     while (true) {
                         int size = in.readInt();
@@ -221,12 +235,30 @@ final class BackupArchive implements AutoCloseable {
                 checkJson(row.getString("before_data"),JsonToken.BEGIN_OBJECT);
                 checkJson(row.getString("after_data"),JsonToken.BEGIN_OBJECT);
             }
-            case "enhanced" -> {
+            case "clip_fixes" -> {
+                require(CLIP.matcher(row.optString("evidence_id")).matches());
+                require(MODELS.contains(row.getString("model")) && row.getLong("created_at") > 0);
+                String text = row.getString("text");
+                require(!text.isBlank() && text.length() <= 12000);
+            }
+            case "clip_outcomes" -> {
+                require(CLIP.matcher(row.optString("evidence_id")).matches());
+                require(OUTCOMES.contains(row.getString("reason")));
+            }
+            case "transcript_state" -> {
+                String active = row.getString("active");
+                require(row.getLong("revision") >= 0 && ("original".equals(active) ||
+                        "corrected".equals(active) || ID.matcher(active).matches()));
+            }
+            case "enhanced", "transcript_versions" -> {
                 String payload=row.getString("payload");
                 require(payload.getBytes(StandardCharsets.UTF_8).length<=1500000 && row.getLong("created_at")>0);
                 checkJson(payload,JsonToken.BEGIN_OBJECT);
                 JSONObject copy=new JSONObject(payload);
-                require("scribe_v3".equals(copy.optString("model")) && copy.opt("text") instanceof String &&
+                String model = "enhanced".equals(table) ? "scribe_v3" : row.getString("model");
+                require(MODELS.contains(model) && model.equals(copy.optString("model")) &&
+                        (!copy.has("diarize") || copy.opt("diarize") instanceof Boolean) &&
+                        copy.opt("text") instanceof String &&
                         !copy.getString("text").isBlank() && copy.optJSONArray("turns")!=null);
                 Set<String> speakers=new HashSet<>();
                 org.json.JSONArray turns=copy.getJSONArray("turns");

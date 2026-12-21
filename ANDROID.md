@@ -4,26 +4,26 @@ A personal assistant for in-person meetings and saved recordings. The Quib
 stores your library on this phone. It uses your OpenAI API account for the
 original transcript and assistant.
 
-**v0.2.12 (version code 14)** adds [optional Scribe v3 enhancement](#enhance-a-saved-transcript),
-[selective exports](#export-selected-data) and [library migration](#back-up-and-restore-the-library).
-You can export and back up saved data without either provider's API key.
+**v0.2.13 (version code 15)** is in development. It adds [transcript recovery](#enhance-a-saved-transcript)
+for individual clips, missing sections and full recordings. [Selective exports](#export-selected-data)
+and [library backups](#back-up-and-restore-the-library) work without an API key.
 
-This is the final **0.2.x** release. The [milestone record](docs/android-v0.2.12.md)
-includes the signed APK checksum, tagged source, verification results and
-upgrade checks for the planned **0.3.0** release.
+The latest signed meeting-assistant release is [v0.2.12](docs/android-v0.2.12.md).
+The milestone record includes its checksum, tagged source and upgrade checks.
+The instructions below describe the 0.2.13 source.
 
 ## Update The Quib on your Samsung S24
 
-1. Finish any active meeting. Keep the existing app installed and open
-   the signed v0.2.12 APK (version code 14) from My Files. The Android name
+1. When the signed 0.2.13 update is available, finish any active meeting.
+   Keep the existing app installed and open the signed APK from My Files. The Android name
    changed from **quib27** to **The Quib** in v0.2.6.
 2. Choose **Update**. The signed build uses the original package ID
    `com.arbi11.quib27` and publisher certificate. If Android offers a new
    installation when the app is already installed, cancel and verify the APK.
    Do not uninstall the app or clear storage to resolve a conflict.
-3. Your projects, recordings and settings should carry over. This update
-   adds separate storage for enhanced transcripts and keeps the original
-   recording and transcription workflow. For a first installation, open
+3. Your projects, recordings and settings should carry over. The upgrade
+   keeps saved audio and migrates any previous Scribe copy into transcript
+   history. The original remains primary until you change it. For a first installation, open
    **The Quib → Settings**, paste your OpenAI **API** key,
    save and tap **Test connection**. ChatGPT subscriptions and API billing are
    separate. New installations use **GPT-6.2 Sol** with **Instant** effort
@@ -44,8 +44,8 @@ Live and saved meetings open on **All**. Switching tabs keeps your draft.
 
 | Tab | Contents |
 | --- | --- |
-| **All** (default) | Speech, questions, replies and suggestions in time order. Silent clips are skipped. |
-| **Transcript** | Timestamped speech. Consecutive clips without speech share one time range. After enhancement, switch between **Original** and **Enhanced** here. |
+| **All** (default) | Speech, questions, replies and suggestions in time order. **Review gaps** opens missing clips after recording. |
+| **Transcript** | Read versions, listen to saved clips and correct text. Tap a grouped gap to see individual clips. |
 | **Assistant** | Your questions, replies and suggestions. Answers follow your question directly. |
 | **Files** (v0.2.10) | This meeting’s attachments and file count. Tap a file to read its first extracted passage. |
 
@@ -83,42 +83,64 @@ meeting deletion.
 
 ## Enhance a saved transcript
 
-Use this when a meeting warrants a second transcription. Enhancement runs
-only when you request it for one saved recording. Live meetings and imports
-continue to use OpenAI `gpt-transcribe` for the original transcript.
+Once the recording is saved or an import is prepared and paused or finished,
+open **Transcript**. Play the audio first. If the missing speech is audible,
+try a new transcription. No model can recover sound the microphone never captured.
 
-1. Open **Settings → ElevenLabs Scribe v3**, enter an ElevenLabs API key
-   with speech-to-text access and tap **Save key**. You can also enter it
-   the first time you enhance a meeting. To remove it later, use
-   **Remove ElevenLabs key** in the same settings section.
-2. Finish recording or analysing an import. Open that meeting and tap
-   **⋯ → Enhance transcript**. Review the duration and estimated charge.
-   **Identify speakers** is on by default. Turn it off for plain speech.
-3. Tap **Enhance transcript** or **Save key & enhance**. Keep The Quib
-   open. It combines the saved clips into one temporary M4A and sends
-   that recording in a single request to [ElevenLabs Scribe v3](https://elevenlabs.io/docs/api-reference/speech-to-text/convert).
-   Project files, discussion and the original transcript stay out of the request.
-   ElevenLabs [retains audio by default](https://elevenlabs.io/docs/eleven-api/resources/zero-retention-mode).
-   Check that you can share the recording before confirming.
-4. In **Transcript**, compare **Original** and **Enhanced**. When labels
-   are available, tap **Speakers**, give each speaker a distinct name of
-   up to 60 characters and tap **Save names**. Check the assignments
-   against the audio. Labels such as *Speaker A* distinguish voices within
-   this meeting. The app does not establish anyone's identity.
+| What you want to check | Where to tap |
+| --- | --- |
+| One passage, even if it already has text | Tap a row under **Original** or **Corrected**, then **Retranscribe**. |
+| Several clips | Tap a row and **Select multiple**, check the desired clips, then **Retranscribe**. |
+| A gap | Tap **Review gaps** on **All**, or expand a time range on **Transcript**. Play individual clips, check any subset or choose **Retranscribe group**. |
+| Every remaining gap | **Enhance → Missing sections**. This skips clips with accepted corrections. |
+| The whole recording | **Enhance → Entire meeting**, also available from **⋯ → Enhance transcript**. |
 
-The enhanced copy is for reading and export. **All**, the assistant,
-suggestions and their citations continue to use the original transcript.
-If word timings or speaker labels are unavailable, some lines may have no
-time or name. If the words cannot be aligned, the app keeps the returned
-text without assigning speakers.
+Live clips normally last 15 seconds. Imports and interrupted or final clips can
+have different lengths. Clips shorter than 0.1 seconds can only be processed
+as part of a longer recording. A gap means the saved clip lacks text.
+**Quiet audio skipped** means the local filter skipped it. **No words returned**
+means the provider returned empty text. **Transcription failed** marks a failed
+attempt. Older blanks show **No transcript** because their cause was not recorded.
 
-Each successful rerun replaces only the enhanced copy, including its speaker
-names. A failed run leaves the previous copy intact. The app never retries
-automatically. Check ElevenLabs usage before retrying a timeout. Enhancement
-requires complete audio of at least 0.1 seconds, free space for the temporary
-M4A and a working Android AAC encoder. Run one enhancement at a time.
-The app accepts up to 32 speaker labels and responses up to
-32 MiB and stores up to 1,500,000 bytes of enhanced text and turn data.
+### Choose the service and confirm
+
+Review the duration, selection, destination and estimated cost. Tap
+**Retranscribe** to send the audio. Keep The Quib open during processing and
+review. Playback is local. A manual pass bypasses the quiet-audio filter and
+sends no project files, chat, brief or earlier transcript. Each selected clip
+is a separate request. Manual requests never retry or change providers automatically.
+
+- **ElevenLabs Scribe v3** requires an ElevenLabs speech-to-text key saved
+  in **Settings** or at confirmation. For the whole meeting, the app encodes
+  one temporary M4A and sends it to [Scribe](https://elevenlabs.io/docs/api-reference/speech-to-text/convert).
+  Leave **Identify speakers** on to separate voices. Use **Speakers** to
+  rename labels when available. Check the assignments against the recording.
+  [ElevenLabs retains audio by default](https://elevenlabs.io/docs/eleven-api/resources/zero-retention-mode).
+- **OpenAI GPT-Transcribe** uses your saved OpenAI key and the same speech
+  model used for the first pass. A full pass gives the model longer audio
+  intervals, up to about five minutes each, shortened for higher sample rates
+  to keep each upload below 25 MB. Timestamps cover the submitted intervals.
+  The discussion model's reasoning effort does not apply to audio transcription.
+
+### Review, apply or undo
+
+- **Selected clips and gaps** show the original and proposed text. Check
+  only the changes to keep and tap **Apply** to make **Corrected** primary,
+  or **Keep current** to discard the proposals. A failed request stops the
+  batch so you can review any earlier successes. Pending clip results are
+  temporary. Finish review before leaving the meeting. Tap a corrected row
+  and **Undo correction** to restore the original wording for that clip.
+- **Entire meeting** saves a new version for preview. Open the version menu
+  at the top of **Transcript** to compare it with earlier passes. **Use as
+  primary** selects the preview for **All**, future answers and primary
+  transcript exports. You can switch back to **Original** at any time.
+  Past answers and citation quotes stay as written.
+
+The original audio stays on the phone. Check provider usage before retrying
+a timeout. A full pass needs complete audio, free temporary storage and,
+for Scribe, Android AAC encoding. The app can save up to 1,500,000 bytes of
+text and turn data per version. Scribe responses support up to 32 speaker
+labels and 32 MiB. Missing speaker names or timestamps stay unassigned.
 
 ## Export selected data
 
@@ -139,7 +161,7 @@ the picker to include those meetings.
 | Selection | Output |
 | --- | --- |
 | Audio recording | One M4A by default, or a WAV assembled from the saved clips |
-| Transcript, Enhanced transcript | Separate files for the versions you select |
+| Transcript | Choose the primary transcript, original, corrections or saved full passes. Each selected version is a separate file. |
 | Assistant discussion, Suggestions & insights | Saved questions and answers, or suggestions excluding dismissed items |
 | References & citations | Saved quotes, source locations and eligible web links |
 | Meeting information | JSON with the title, creation time, duration, recording source and status |
@@ -172,8 +194,9 @@ Finish recording and processing first. Save the ZIP somewhere accessible
 from the destination phone. **The backup is unencrypted.** Keep it private.
 
 The backup contains projects, briefs, context, meeting links, recordings,
-files, original and enhanced transcripts, speaker names, discussions and
-suggestion history. API keys, app preferences, usage counters and pending
+files, original transcripts, accepted corrections, saved versions, the primary
+selection, speaker names, discussions and suggestion history. Version 0.2.13
+writes backup format v2 and also reads v1 backups from 0.2.12. API keys, app preferences, usage counters and pending
 shared imports stay on the source device. A missing referenced file stops
 the backup. The archive supports up to 32 GiB of uncompressed library
 data, 100,000 media files and 1,000,000 database rows.
@@ -495,6 +518,12 @@ Do not uninstall the previous app to update it.
   microphone and import clips. It measures signal energy. Quiet speech may
   be missed and background noise can still reach transcription. The original
   clips remain on the phone. Blank transcripts skip automatic review.
+- A temporary network interruption during initial transcription leaves the
+  audio queued locally. Live processing can retry after 15 seconds. Once
+  stopped, an affected clip has a budget of two automatic retries. A fresh
+  failure after stopping uses delays of 3 and 10 seconds. Check the error
+  and tap **Analyse** to resume any remaining backlog. Certificate errors
+  require attention. Manual enhancement has no automatic retries.
 - **Import** copies the recording into private app storage first.
   Tap **Analyse** to begin. Android decodes it into 90-second clips.
   Processing can be paused and resumed. Supported formats depend on Android's
@@ -517,8 +546,9 @@ app storage. The app encrypts API keys using Android Keystore and keeps saved
 keys out of the reading UI and Pi agent. Automatic Android backup and device
 transfer are disabled. There is no Quib27 account, hosted database or desktop sync.
 
-Audio clips go directly to OpenAI for the original transcription. Only an
-explicit enhancement sends the full recording to ElevenLabs. Selected transcript, project
+Audio clips go directly to OpenAI for the original transcription. Manual
+retranscription sends only the confirmed audio to the provider you choose.
+Selected transcript, project
 context and chat history go directly to OpenAI for assistance, using the saved API
 key. Model requests set `store: false`. The provider's own API data policies still
 apply. PDF and image OCR run locally. Google's ML Kit SDK may send device/app
@@ -571,10 +601,10 @@ python3 build_android.py --debug
 ```
 
 The builder runs the signing checks, agent tests, Android unit tests and release
-lint, then creates `dist/quib27-android-0.2.12-debug.apk`, its SHA-256 file and a build
+lint, then creates `dist/quib27-android-0.2.13-debug.apk`, its SHA-256 file and a build
 record. This development APK is intended for an emulator. Use the signed GitHub
 APK to update the existing phone app. A local signed build with the original
-publisher credentials omits `--debug` and produces `dist/quib27-android-0.2.12.apk`.
+publisher credentials omits `--debug` and produces `dist/quib27-android-0.2.13.apk`.
 The Gradle wrapper is pinned to Gradle 8.13 with its distribution checksum. Build
 products, generated agent assets, API keys and signing files are excluded from Git.
 
@@ -592,8 +622,8 @@ local development APK, then repeat on any signed build before delivery.
 Use the actual APK path and your Chromium executable.
 
 ```sh
-apk=dist/quib27-android-0.2.12-debug.apk
-for screen in meeting settings web files export library; do
+apk=dist/quib27-android-0.2.13-debug.apk
+for screen in meeting settings web files export library recovery; do
   python3 "tests/android_${screen}_ui.py" --apk "$apk" \
     --chromium /usr/bin/chromium --screens "artifacts/android-${screen}" || exit 1
 done
@@ -602,7 +632,8 @@ done
 These checks load the packaged interface in Chromium with sample data and
 a simulated Android bridge. They cover the meeting tabs, model and effort
 controls, search confirmation, draft preparation, attachments, file
-switches, export selection, speaker renaming and backup controls.
+switches, export selection, speaker renaming, backup controls, gap selection,
+partial failure, applying or undoing corrections and version switching.
 On Android, separately check upgrade retention,
 file selection, OCR, microphone capture, playback, live API access and
 opening citations. Verify M4A encoding and a two-file save and share on the
