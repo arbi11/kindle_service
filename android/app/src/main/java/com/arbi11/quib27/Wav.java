@@ -8,14 +8,41 @@ import java.util.*;
 
 final class Wav {
     interface Progress { void segment(); void message(String value); }
+    private static File clip(File folder,int ordinal){
+        return new File(folder,String.format(Locale.ROOT,"clip-%06d.wav",ordinal));
+    }
     static final class Writer implements Closeable {
         final File partial,complete;final RandomAccessFile stream;final int rate;long bytes;
+        private boolean saved;
         Writer(File folder,int ordinal,int rate) throws IOException {
-            this.rate=rate;String name=String.format(Locale.ROOT,"clip-%06d.wav",ordinal);complete=new File(folder,name);partial=new File(folder,name+".partial");
-            stream=new RandomAccessFile(partial,"rw");stream.setLength(0);header(stream,rate,0);
+            this.rate=rate;complete=clip(folder,ordinal);partial=new File(folder,complete.getName()+".partial");
+            if(complete.exists()||!partial.createNewFile())throw new IOException("A saved clip needs recovery first.");
+            stream=new RandomAccessFile(partial,"rw");
+            try{header(stream,rate,0);}catch(IOException e){stream.close();throw e;}
         }
         void write(byte[] data,int offset,int length)throws IOException {stream.write(data,offset,length);bytes+=length;}
-        @Override public void close() throws IOException {header(stream,rate,bytes);stream.getFD().sync();stream.close();if(bytes>0){if(!partial.renameTo(complete))throw new IOException("Audio could not be saved.");}else partial.delete();}
+        @Override public void close() throws IOException {
+            if(saved)return;
+            try{
+                // write() can fail after writing some frames. The file length is
+                // authoritative for the PCM that made it to local storage.
+                bytes=Math.max(0,stream.length()-44)&~1L;
+                stream.setLength(bytes+44);
+                header(stream,rate,bytes);
+                stream.getFD().sync();
+            }finally{stream.close();}
+            if(bytes>0){
+                if(complete.exists()||!partial.renameTo(complete))throw new IOException("Audio could not be saved.");
+            }else partial.delete();
+            saved=true;
+        }
+        void save(Store store,String meetingId)throws IOException {
+            // A retry from finally may follow a database error after rename.
+            // Consult the last committed ordinal instead of inserting twice.
+            if(saved){recover(store,meetingId);return;}
+            close();
+            if(bytes>0)store.addSegment(meetingId,complete,rate,1,bytes);
+        }
     }
     static void header(RandomAccessFile f,int rate,long bytes)throws IOException {
         ByteBuffer b=ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN);
@@ -23,14 +50,52 @@ final class Wav {
         b.putInt(16).putShort((short)1).putShort((short)1).putInt(rate).putInt(rate*2).putShort((short)2).putShort((short)16);b.put("data".getBytes(java.nio.charset.StandardCharsets.US_ASCII)).putInt((int)bytes);
         f.seek(0);f.write(b.array());f.seek(44+bytes);
     }
-    static void recover(Store store,String meetingId)throws IOException {
-        File[] files=store.folder(meetingId).listFiles((dir,name)->name.matches("clip-\\d+\\.wav(?:\\.partial)?"));if(files==null)return;Arrays.sort(files);
-        for(File file:files) {
-            if(!store.rows("SELECT id FROM evidence WHERE meeting_id=? AND file=?",meetingId,file.getAbsolutePath()).isEmpty())continue;
-            long bytes=(file.length()-44)&~1L;if(bytes<=0){file.delete();continue;}
-            int rate;try(RandomAccessFile f=new RandomAccessFile(file,"rw")){f.seek(24);rate=Integer.reverseBytes(f.readInt());if(rate<8000||rate>192000){file.delete();continue;}f.setLength(bytes+44);header(f,rate,bytes);}
-            File complete=new File(file.getParentFile(),file.getName().replace(".partial",""));
-            if((file.equals(complete)||file.renameTo(complete))&&store.rows("SELECT id FROM evidence WHERE meeting_id=? AND file=?",meetingId,complete.getAbsolutePath()).isEmpty())store.addSegment(meetingId,complete,rate,1,bytes);
+    record Tail(File file,int rate,long bytes,long capturedAt) {}
+
+    // A producer commits its row and duration together before opening the next
+    // clip. Only the next ordinal can be uncommitted. Never rewrite indexed
+    // files, reassemble a gap out of order, or replace a WAV with a stale partial.
+    static Tail recoverNext(File folder,int ordinal,boolean microphone)throws IOException {
+        File complete=clip(folder,ordinal),partial=new File(folder,complete.getName()+".partial");
+        boolean unfinished=!complete.exists();
+        File file=unfinished?partial:complete;
+        if(!file.exists())return null;
+        if(!file.isFile()||!file.getCanonicalFile().equals(new File(folder.getCanonicalFile(),file.getName())))
+            throw new IOException("Invalid saved clip path.");
+        long capturedAt=file.lastModified();
+        long bytes=(file.length()-44)&~1L;
+        if(unfinished&&file.length()<=44){
+            if(!file.delete())throw new IOException("An empty recording could not be cleared.");
+            return null;
+        }
+        byte[] buf=new byte[44];
+        try(DataInputStream in=new DataInputStream(new FileInputStream(file))){in.readFully(buf);}
+        ByteBuffer h=ByteBuffer.wrap(buf).order(ByteOrder.LITTLE_ENDIAN);
+        int rate=h.getInt(24);
+        if(h.getInt(0)!=0x46464952||h.getInt(8)!=0x45564157||h.getInt(12)!=0x20746d66||
+           h.getInt(36)!=0x61746164||h.getInt(16)!=16||h.getShort(20)!=1||h.getShort(22)!=1||
+           rate<8000||rate>192000||h.getInt(28)!=rate*2||h.getShort(32)!=2||h.getShort(34)!=16||
+           bytes<=0||bytes>rate*2L*(microphone?15:90)||microphone&&rate!=16000||
+           !unfinished&&(h.getInt(4)!=bytes+36||h.getInt(40)!=bytes||file.length()!=bytes+44))
+            throw new IOException("The final clip has an invalid WAV header or length.");
+        if(unfinished){
+            // A killed writer leaves the header at zero length. Keep each whole
+            // PCM sample, even when the last storage write ended halfway through one.
+            try(RandomAccessFile f=new RandomAccessFile(partial,"rw")){
+                f.setLength(bytes+44);header(f,rate,bytes);f.getFD().sync();
+            }
+            if(complete.exists()||!partial.renameTo(complete))throw new IOException("Could not finish saving the last clip.");
+        }
+        return new Tail(complete,rate,bytes,capturedAt);
+    }
+    static boolean recover(Store store,String meetingId)throws IOException {
+        synchronized(store){
+            JSONObject meeting=store.session(meetingId);
+            int next=store.one("SELECT coalesce(max(ordinal),0)+1 AS n FROM evidence WHERE meeting_id=?",meetingId).optInt("n");
+            Tail tail=recoverNext(store.folder(meetingId),next,"microphone".equals(meeting.optString("mode")));
+            if(tail==null)return false;
+            store.addSegment(meetingId,tail.file,tail.rate,1,tail.bytes,tail.capturedAt);
+            return true;
         }
     }
     static boolean hasSignal(File file)throws IOException {return PcmActivity.hasSignal(file);}
@@ -67,14 +132,14 @@ final class Wav {
                     for(int i=0;i<count;i++){double sample=0;for(int ch=0;ch<channels;ch++)sample+=size==4?Math.max(-1,Math.min(1,pcm.getFloat()))*32767:pcm.getShort();sample/=channels;
                         if(frames++<skip)continue;int value=(int)sample;mono[used++]=(byte)value;mono[used++]=(byte)(value>>8);}
                     int offset=0;while(offset<used){if(writer==null)writer=new Writer(store.folder(meetingId),ordinal,rate);int amount=(int)Math.min(used-offset,rate*2L*90-writer.bytes);writer.write(mono,offset,amount);offset+=amount;
-                        if(writer.bytes>=rate*2L*90){writer.close();store.addSegment(meetingId,writer.complete,rate,1,writer.bytes);writer=null;ordinal++;progress.segment();}}
+                        if(writer.bytes>=rate*2L*90){writer.save(store,meetingId);writer=null;ordinal++;progress.segment();}}
                 }
                 if(!raw&&outputIndex>=0)codec.releaseOutputBuffer(outputIndex,false);
             }
-            if(writer!=null){writer.close();store.addSegment(meetingId,writer.complete,writer.rate,1,writer.bytes);writer=null;progress.segment();}
+            if(writer!=null){writer.save(store,meetingId);writer=null;progress.segment();}
             if(store.session(meetingId).optDouble("duration")<1)throw new IllegalArgumentException("The file contains no readable audio.");
         } finally {
-            if(writer!=null){try{writer.close();if(writer.bytes>0)store.addSegment(meetingId,writer.complete,writer.rate,1,writer.bytes);}catch(Exception ignored){}}
+            if(writer!=null){try{writer.save(store,meetingId);}catch(Exception ignored){}}
             if(codec!=null){try{codec.stop();}catch(Exception ignored){}codec.release();}extractor.release();
         }
     }

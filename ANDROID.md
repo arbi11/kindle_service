@@ -4,15 +4,17 @@ A personal assistant for in-person meetings and saved recordings. The Quib
 stores your library on this phone. It uses your OpenAI API account for the
 original transcript and assistant.
 
-**v0.2.14 (version code 16)** is in development. It adds [live advice](#live-advice)
-and [review of questionable text](#enhance-a-saved-transcript) to 0.2.13.
+**v0.2.15 (version code 17)** is in development. It adds
+[searchable meeting history and renaming](#find-and-name-a-meeting),
+[conversation links under Files](#meeting-files) and [meeting costs](#meeting-costs).
+It retains [live advice](#live-advice) and [transcript review](#enhance-a-saved-transcript).
 The [0.2.12 milestone](docs/android-v0.2.12.md) documents the original upgrade path.
 [Selective exports](#export-selected-data) and [library backups](#back-up-and-restore-the-library)
 work without an API key.
 
 ## Update The Quib on your Samsung S24
 
-1. When the signed 0.2.14 update is available, finish any active meeting.
+1. When the signed 0.2.15 update is available, finish any active meeting.
    Keep the existing app installed and open the signed APK from My Files. The Android name
    changed from **quib27** to **The Quib** in v0.2.6.
 2. Choose **Update**. The signed build uses the original package ID
@@ -45,11 +47,34 @@ Live and saved meetings open on **All**. Switching tabs keeps your draft.
 | **All** (default) | Speech, questions, replies and suggestions in time order. **Review gaps** opens missing clips after recording. |
 | **Transcript** | Read versions, listen to saved clips and correct text. Tap a grouped gap to see individual clips. |
 | **Assistant** | Your questions, replies and suggestions. Answers follow your question directly. |
-| **Files** (v0.2.10) | This meeting’s attachments and file count. Tap a file to read its first extracted passage. |
+| **Files** | Attach files or a ChatGPT or Claude conversation. Tap an item to read its first extracted passage. |
 
 Tap the source count beside a suggestion or at the end of a reply to see
 supporting quotes. Open a passage to inspect the project text or play a
 recording clip.
+
+### Find and name a meeting
+
+On **Projects**, tap the history clock next to **New** to open **All meetings**.
+Search by name, project, date (including YYYY-MM-DD) or duration. Search
+includes earlier pages. Each result shows its project, date, local time and
+recorded length. Imported files show when you added them. **Show older meetings**
+loads the next page in either a project or All meetings.
+
+Open any meeting and choose **⋯ → Rename meeting**. A name you enter takes
+priority. If you leave a microphone recording unnamed, its start time appears
+immediately. After capture the app looks locally for a short, explicitly
+stated topic in the first twelve segments of the selected transcript.
+It recognizes a few English introductions such as “Let's review the launch
+schedule.” Marking a clip unreliable removes it from consideration. This costs
+no API calls. Older default date labels also get a time or topic. Imported
+filenames stay intact. Automatic topic labels appear in the app only. Use
+**Rename meeting** to include the name in exports.
+
+Leaving a meeting does not stop capture. While recording or processing,
+tap the active row on **Projects** to return. **Stop** ends recording for
+that meeting. **Pause** pauses processing. An interrupted meeting remains
+in its project. Tap **Analyse** to continue processing the saved audio.
 
 ## Live advice
 
@@ -225,8 +250,8 @@ from the destination phone. **The backup is unencrypted.** Keep it private.
 The backup contains projects, briefs, context, meeting links, recordings,
 files, original transcripts, accepted corrections, saved versions, the primary
 selection, speaker names, discussions, suggestion history, role and goal,
-and held or manually marked clips. Version 0.2.14 writes backup format v3,
-reads v2 from 0.2.13 and reads v1 from 0.2.12. Temporary assistant notes
+and held or manually marked clips. Versions 0.2.14 and 0.2.15 write backup format v3,
+read v2 from 0.2.13 and read v1 from 0.2.12. Temporary assistant notes
 are discarded on restore. API keys, app preferences, usage counters and pending
 shared imports stay on the source device. A missing referenced file stops
 the backup. The archive supports up to 32 GiB of uncompressed library
@@ -254,6 +279,14 @@ record. You can also use **Files → Add files** during a meeting or in a saved
 or imported meeting. Each attachment also appears under **Project context**
 with its meeting name. Use **Project context → Add files** for project-wide
 material.
+
+Choose **Files → ChatGPT link** in a draft, live or saved meeting.
+Paste the public URL from **Share → Copy link** in ChatGPT or Claude, then
+choose **Add to meeting**. Anyone with that URL may be able to read the chat.
+For private conversations choose **Paste text instead** and include only what
+you need. A private chat address cannot grant the app access. The app saves
+a copy at import time and lists it under **Project context**. A conversation
+already stored in the same project can be linked without copying its text again.
 
 Tap **⚡** to control what automatic suggestions and chat can use. Both
 file switches are saved separately for each meeting. The defaults also
@@ -494,12 +527,26 @@ only a test prompt. These requests can incur charges. The test checks text
 generation only. Transcription, web search and Scribe enhancement require
 their own requests.
 
+## Meeting costs
+
+Choose **⋯ → Meeting costs** in a live or saved meeting. The estimate covers
+requests made for this meeting on this phone since the 0.2.15 update. It
+refreshes while open. Rows appear after use and separate original transcription,
+OpenAI retranscription, Scribe, live suggestions, discussion and web research.
+Audio rows show minutes submitted. Text rows show input and output tokens.
+Pending and unpriced requests are flagged. The estimate includes priced
+requests only. Connection tests stay in Settings.
+
+Earlier requests lack a meeting ID. Their amounts remain in Settings.
+Older meetings show only new activity, with a partial estimate when applicable.
+Library backups omit billing records. Check the providers for final charges.
+
 ## API usage in Settings
 
 **Settings → API usage** shows estimated spending on this phone for the current
 month and since tracking began. Monthly rows separate **Transcription**,
 **Live suggestions**, **Discussion**, **Web research** and **Connection tests**.
-**Scribe v3 · ElevenLabs** appears after use. Its estimate uses the
+**OpenAI retranscription** and **Scribe v3 · ElevenLabs** appear after use. Its estimate uses the
 [ElevenLabs base rate](https://elevenlabs.io/pricing/api) of $0.20 per
 audio hour, rounded up to whole seconds before credits. A 43-minute,
 40-second recording adds about $0.15 on top of the original transcription.
@@ -594,8 +641,11 @@ import contacts ChatGPT or Claude, depending on the link.
 
 If AI/network access fails, microphone capture continues and the backlog remains
 available. If Android silences the microphone, the app reports the gap. If the app
-process stops, completed and partial microphone clips are recovered on next launch;
-resume analysis from the saved meeting. It does not restart recording secretly.
+process stops mid-save, the app looks for the next unindexed clip of an
+interrupted meeting at launch or on **Analyse**. It can finish a valid partial
+WAV or link a completed WAV. Invalid data stays on the phone with a warning.
+Recovery requires the meeting record and a usable audio file. The microphone
+stays off until you explicitly start another recording.
 
 For an S24 audit, also test a real room, screen locking for a long meeting, an
 incoming call, the microphone privacy switch and Samsung battery management.
@@ -637,10 +687,10 @@ python3 build_android.py --debug
 ```
 
 The builder runs the signing checks, agent tests, Android unit tests and release
-lint, then creates `dist/quib27-android-0.2.14-debug.apk`, its SHA-256 file and a build
+lint, then creates `dist/quib27-android-0.2.15-debug.apk`, its SHA-256 file and a build
 record. This development APK is intended for an emulator. Use the signed GitHub
 APK to update the existing phone app. A local signed build with the original
-publisher credentials omits `--debug` and produces `dist/quib27-android-0.2.14.apk`.
+publisher credentials omits `--debug` and produces `dist/quib27-android-0.2.15.apk`.
 The Gradle wrapper is pinned to Gradle 8.13 with its distribution checksum. Build
 products, generated agent assets, API keys and signing files are excluded from Git.
 
@@ -658,15 +708,16 @@ local development APK, then repeat on any signed build before delivery.
 Use the actual APK path and your Chromium executable.
 
 ```sh
-apk=dist/quib27-android-0.2.14-debug.apk
-for screen in meeting settings web files export library recovery; do
+apk=dist/quib27-android-0.2.15-debug.apk
+for screen in meeting history settings web files export library recovery; do
   python3 "tests/android_${screen}_ui.py" --apk "$apk" \
     --chromium /usr/bin/chromium --screens "artifacts/android-${screen}" || exit 1
 done
 ```
 
 These checks load the packaged interface in Chromium with sample data and
-a simulated Android bridge. They cover the meeting tabs, model and effort
+a simulated Android bridge. They cover cross-project history, delayed Stop,
+renaming, cost estimates, chat links, meeting tabs, model and effort
 controls, search confirmation, draft preparation, attachments, file
 switches, export selection, speaker renaming, backup controls, gap selection,
 partial failure, applying or undoing corrections and version switching.
@@ -703,6 +754,15 @@ before publishing a live suggestion. These checks cannot prove whether a questio
 adds value. See the [offline replay and review protocol](scripts/assistant_eval/README.md).
 
 ## Validation history
+
+For 0.2.15, the local unsigned build passed 243 Android unit tests and
+release lint with three warnings. Eight offline UI suites ran at three
+screen sizes. Synthetic SQLite tests covered upgrades from schemas 6, 7
+and 8, backup formats 1–3, 128 meetings with tied timestamps, recovery of
+the final clip in a simulated six-hour recording, chat permissions and
+cost attribution. These tests used a simulated Android environment.
+The signed update, physical microphone and live provider links still need
+verification on a device.
 
 The 0.2.14 development checks include synthetic agent and Android tests, an
 unsigned release build, release lint, SQLite upgrades from schemas 6 and 7,

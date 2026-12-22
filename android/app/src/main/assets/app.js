@@ -1,6 +1,7 @@
 'use strict';
 const $=s=>document.querySelector(s),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const marks={
+ cost:'<circle cx="12" cy="12" r="9.5"/><path d="M15 8.5c-1.6-1.2-6-1.4-6 1.2 0 3 6 1.6 6 4.6 0 2.5-4.4 2.5-6 1.2M12 6v1.6m0 8.8V18"/>',
  download:'<path d="M4 15v4c0 1 .8 2 2 2h12c1 0 2-1 2-2v-4M12 3v12m-5-5 5 5 5-5"/>',
  folder:'<path d="M2.5 6V5a2 2 0 0 1 2-2H10l2 3h7.5a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2ZM3 10h18"/>',
  external:'<path d="M6 18 18 6M7 6h11v11" stroke-width="2.25"/>',
@@ -26,6 +27,7 @@ const marks={
  upload:'<path d="M4 15v4c0 1 .8 2 2 2h12c1 0 2-1 2-2v-4M12 15V3m-5 5 5-5 5 5"/>',
  edit:'<path d="m5 15 12-12a2.1 2.1 0 0 1 3 3L8 18l-5 2 2-5Zm10-10 3 3"/>',
  clip:'<path d="m20.6 11.2-8.7 8.6a5.8 5.8 0 0 1-8.2-8.2L13 2.8a3.9 3.9 0 0 1 5.6 5.5l-9.1 9a2 2 0 0 1-2.8-2.8L15 6.3"/>',
+ link:'<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.8 1.8M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.8-1.8"/>',
  file:'<path d="M6 2h8l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2ZM14 2v6h5M8 12h7m-7 4h5"/>',
  settings:'<circle cx="12" cy="12" r="3"/><path d="m9.6 3 .6-1h3.6l.7 2.1 2 .9 2.2-.9 2.2 2.5-.9 2 .9 2 2 .7v2.4l-2 .7-.9 2 .9 2-2.2 2.3-2.2-.9-2 .8-.7 1.7h-3.6l-.7-1.8-2-.8-2 .9L3 18.3l.9-2-1-2-1.8-.7v-3l2-.7.8-2-.9-2L5.4 4l2 .8 1.8-.7Z" transform="translate(1.2 1.1) scale(.9)"/>',
  play:'<path d="m8 5 11 7-11 7Z" fill="currentColor" stroke-width="1.2"/>',
@@ -57,13 +59,15 @@ window.nativeReply=(id,packet)=>{
  }
  pending.delete(id);packet.ok?p.resolve(packet.value):p.reject(new Error(packet.error));
 };
-window.nativeProgress=(_id,message)=>{
+window.nativeProgress=(id,message)=>{
+ const report=pending.get(id)?.progress;
+ if(report)return report(message);
  if(!message.startsWith('Transcribing clip '))return notice(message);
  const feedback=$('#meeting-sheet[open][data-page=tx-confirm] #tx-status');
  if(feedback&&recovery.writing())feedback.textContent=message;
 };
-function api(op,values={}){return new Promise((resolve,reject)=>{const id=String(++seq);pending.set(id,{resolve,reject});try{NativeHost.request(id,JSON.stringify({op,...values}));}catch(e){pending.delete(id);reject(e);}});}
-function stateText(m){if(m.capture_active)return 'Listening';return ({draft:'Draft',ready:'Ready to analyse',processing:'Processing',importing:'Preparing audio',starting:'Starting microphone',paused:'Processing paused',done:'Meeting saved',error:'Needs attention',interrupted:'Interrupted'})[m.status]||m.status;}
+function api(op,values={},progress){return new Promise((resolve,reject)=>{const id=String(++seq);pending.set(id,{resolve,reject,progress});try{NativeHost.request(id,JSON.stringify({op,...values}));}catch(e){pending.delete(id);reject(e);}});}
+function stateText(m){if(m.status==='starting')return 'Starting microphone';if(m.capture_active)return 'Listening';return ({draft:'Draft',ready:'Ready to analyse',processing:'Processing',importing:'Preparing audio',starting:'Starting microphone',paused:'Processing paused',done:'Meeting saved',error:'Needs attention',interrupted:'Interrupted'})[m.status]||m.status;}
 const date=v=>new Date(v).toLocaleDateString(undefined,{month:'short',day:'numeric'});
 // Drafts and follow-up targets belong to one meeting, independently of its view.
 const topics=new Map();
@@ -210,31 +214,106 @@ async function askQuestion(text){
 function sharedInbox(){return home.shared?.length?`<section class="panel panel-context"><h2>Shared imports</h2>${home.shared.map(s=>`<a class="meeting-row" href="#share/${s.id}"><strong>${esc(s.title)}</strong><span class="meta">${esc(s.status==='error'?'Needs attention':s.status==='ready'?'Choose a project':s.progress||'Importing…')}</span></a>`).join('')}</section>`:'';}
 function renderBar(){
  const projectOpen=route.startsWith('#project/'),meetingOpen=route.startsWith('#meeting/');
- const title=!route?'Projects':projectOpen?project.project.title:meetingOpen?session.meeting.title:route==='#settings'?'Settings':route==='#new'?'New project':route.startsWith('#edit/')?'Project settings':'Shared imports';
+ const title=!route?'Projects':projectOpen?project.project.title:meetingOpen?meetingLabel(session.meeting):route==='#meetings'?'All meetings':route==='#settings'?'Settings':route==='#new'?'New project':route.startsWith('#edit/')?'Project settings':'Shared imports';
  $('#back').innerHTML=icon('back',25);
  $('#bar-content').innerHTML=`${!route?`<img class="q-mark" src="icon.svg" alt="The Quib">`:''}<h1>${esc(title)}</h1>`+
- (!route?`<a class="plain" href="#new" aria-label="New project">${icon('plus')}New</a><a class="tool" href="#settings" aria-label="Settings">${icon('settings',22)}</a>`:
+ (!route?`<a class="plain" href="#new" aria-label="New project">${icon('plus')}New</a><a class="tool all-calls" href="#meetings" aria-label="All meetings" title="All meetings">${icon('history',20)}<span>Meetings</span></a><a class="tool" href="#settings" aria-label="Settings">${icon('settings',22)}</a>`:
  projectOpen?`<a class="plain" href="#edit/${project.project.id}" aria-label="Project settings and brief">${icon('edit',16)}Edit</a><button class="tool" id="project-menu" aria-label="Project menu" aria-haspopup="dialog">${icon('menu',20)}</button>`:
  meetingOpen?`<div id="live-meta"></div><div id="meeting-controls"></div><button class="tool" id="meeting-menu" aria-label="Meeting menu" aria-haspopup="dialog">${icon('menu',20)}</button>`:'');
 }
 function homePage(){
  return `<div id="shared-inbox">${sharedInbox()}</div>
- ${home.active.length?`<div class="callout">${home.active.map(m=>`<a href="#meeting/${m.id}">${esc(m.title)}</a> · ${esc(stateText(m))}`).join('<br>')}</div>`:''}
+ <div id="active-meetings">${activeMeetings()}</div>
  ${home.projects.length?`<div class="directory">
   <div class="columns"><span>Name</span><span>Calls</span><span>Last call</span></div>
   ${home.projects.map(p=>`<a class="project" href="#project/${p.id}"><strong>${esc(p.title)}</strong><span>${p.meetings||0}</span><span>${p.last_call?date(p.last_call):'—'}</span></a>`).join('')}
  </div>`:'<div class="empty"><p>What are you working on?</p><a href="#new" class="button">Create a project</a></div>'}`;
 }
-function meetingRow(m){
- const meta=[date(m.created_at),m.status!=='done'?esc(stateText(m)):'',m.duration?clock(m.duration):''].filter(Boolean);
- return `<a href="#meeting/${m.id}" class="history-row meeting-row"><span><strong>${esc(m.title)}</strong><span class="meta">${meta.join(' · ')}</span></span>${icon('next',15)}</a>`;
+const meetingTime=v=>new Date(v).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'});
+function calendarDate(v){
+ const d=new Date(v);
+ return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
 }
+const meetingDate=v=>new Date(v).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'});
+function meetingDuration(v){
+ const t=Math.max(0,Math.floor(v)),h=Math.floor(t/3600),m=Math.floor(t/60)%60,s=t%60;
+ return [h?h+'h':'',m||h?m+'m':'',s||!t?s+'s':''].filter(Boolean).join(' ');
+}
+function meetingLabel(m){
+ return m.timed_title?'Meeting · '+meetingTime(m.created_at):m.title;
+}
+function meetingDetails(m,showProject=true,showTime=true){
+ const status=m.capture_issue?'Check audio':m.status!=='done'?stateText(m):'';
+ const time=showTime?((m.mode==='import'?'Imported ':'')+meetingTime(m.created_at)):'';
+ return [showProject?m.project_title:'',meetingDate(m.created_at),time,status].filter(Boolean).join(' · ');
+}
+function activeMeetings(){
+ return home.active.map(m=>`<a class="callout active-call" href="#meeting/${m.id}">${icon('wave')}
+  <strong>${esc(home.projects.find(p=>p.id===m.project_id)?.title||m.title)}</strong>
+  <span>${esc(stateText(m))} · ${clock(m.duration)}</span>${icon('next',15)}</a>`).join('');
+}
+function meetingRow(m,all){
+ return `<a href="#meeting/${m.id}" class="history-row meeting-row">
+   <span><strong>${esc(meetingLabel(m))}</strong>
+    <span class="meta">${esc(meetingDetails(m,all,!m.timed_title))}</span></span>
+   ${m.duration?`<time class="duration" aria-label="Duration ${meetingDuration(m.duration)}">${meetingDuration(m.duration)}</time>`:''}
+   ${icon('next',15)}</a>`;
+}
+let allMeetings,backToAll=false,historyFilter='';
 function meetingHistory(){
- return `<h2 class="section-line">Meetings<span>${project.sessions.length}</span></h2>
- ${project.sessions.length?project.sessions.map(meetingRow).join(''):'<p class="empty-history">No meetings yet.</p>'}`;
+ const all=route==='#meetings',page=all?allMeetings:project;
+ const query=all?historyFilter.trim().toLocaleLowerCase():'';
+ const rows=query?page.sessions.filter(m=>[m.title,meetingLabel(m),meetingDetails(m),calendarDate(m.created_at),meetingDuration(m.duration),clock(m.duration)]
+   .join(' ').toLocaleLowerCase().includes(query)):page.sessions;
+ return `<h2 class="section-line">${query?'Matches':all?'All projects':'Meetings'}<span>${query?rows.length:page.session_count??rows.length}</span></h2>
+ ${rows.length?rows.map(m=>meetingRow(m,all)).join(''):`<p class="empty-history">${query?(page.has_more?'Searching older meetings…':'No matching meetings.'):'No meetings yet.'}</p>`}
+ ${page.has_more?`<button type="button" class="plain wide" data-more-meetings>${page.requesting?'Loading…':'Show older meetings'}</button>`:''}`;
 }
+function allMeetingsPage(){
+ return `<input type="search" id="history-filter" aria-label="Search all meetings" placeholder="Search by meeting, project or date" value="${esc(historyFilter)}">
+   <section id="meeting-history" aria-label="All meetings">${meetingHistory()}</section>`;
+}
+function updateHistory(){
+ const target=$('#meeting-history');
+ if(target)target.innerHTML=meetingHistory();
+}
+function processingMeeting(m){return m.capture_active||['processing','starting','importing','listening'].includes(m.status);}
+async function historyPage(older){
+ const key=route,all=key==='#meetings',page=all?allMeetings:project;
+ if(!page||page.requesting||loading||!$('#meeting-history'))return;
+ page.requesting=true;
+ const current=()=>key===route&&!loading&&page===(all?allMeetings:project);
+ try{
+  do{
+   const cursor=older?page.sessions.at(-1):null;
+   const data=await api('meeting_history',{project_id:all?'':page.project.id,
+     before_id:cursor?.id||'',before_start:cursor?.created_at||0});
+   if(!current())return;
+   // Preserve loaded pages while the head changes (including a started draft).
+   const known=new Map((older?page.sessions:data.sessions).map(m=>[m.id,m]));
+   for(const m of (older?data.sessions:page.sessions))if(!known.has(m.id))known.set(m.id,m);
+   const rows=[...known.values()];
+   const changed=JSON.stringify(page.sessions)!==JSON.stringify(rows)||page.session_count!==data.session_count;
+   page.sessions=rows;page.session_count=data.session_count;
+   page.has_more=older?data.has_more:rows.length<data.session_count;
+   if(changed)updateHistory();
+   if(older&&data.has_more&&cursor?.id===rows.at(-1)?.id)throw new Error('Could not load more meetings. Try again.');
+   older=true;
+  }while(all&&historyFilter.trim()&&page.has_more);
+ }catch(error){if(current())notice(error.message,true);}
+ finally{
+  page.requesting=false;
+  if(current()&&$('[data-more-meetings]'))$('[data-more-meetings]').textContent='Show older meetings';
+ }
+}
+document.addEventListener('input',e=>{
+ if(e.target.id!=='history-filter')return;
+ historyFilter=e.target.value;
+ updateHistory();
+ if(historyFilter.trim()&&allMeetings.has_more)historyPage(true);
+});
 function startDialog(){
- $('#meeting-title').placeholder='Meeting · '+new Date().toLocaleDateString();
+ $('#meeting-title').placeholder='Automatic · '+meetingTime(Date.now());
  $('#start-dialog').showModal();
 }
 
@@ -305,22 +384,85 @@ function contextFile(c,showOrigin=false){
  const summary=d.pages?`${d.pages} page${d.pages===1?'':'s'}`:d.messages?`${d.messages} messages`:'';
  const origins=showOrigin?c.meetings?.map(m=>m.title).join(' · '):'';
  const locator=origins||c.first_locator||(d.passages?`${d.passages} passage${d.passages===1?'':'s'}`:'');
- const meta=[d.format?.startsWith('claude-')?'Claude':'',summary,locator].filter(Boolean).join(' · ');
+ const provider=d.format?.startsWith('claude-')?'Claude':d.import_method==='share_link'?'ChatGPT':'';
+ const meta=[provider,summary,locator].filter(Boolean).join(' · ');
  const warning=d.warning&&d.warning!==routineOcrNote?`<span class="source-alert">${esc(d.warning)}</span>`:'';
  const info=`<span class="file-kind">${esc(type.toUpperCase())}</span>
   <span class="file-info"><strong dir="auto">${esc(c.title)}</strong><span class="meta">${esc(meta)}</span>${warning}</span>`;
  return c.first_id?`<button type="button" class="source-row" aria-haspopup="dialog" data-file="${esc(c.first_id)}">${info}${icon('next',15)}</button>`:
   `<div class="source-row">${info}</div>`;
 }
+const chatImports=new Set();
 function meetingFiles(){
  const files=[...(session.files||[])].sort((a,b)=>(b.added_at??b.created_at)-(a.added_at??a.created_at));
  return `<div class="files-bar">
-   <span id="file-access">${fileAccessLabel()}</span>
-   <button type="button" data-choose="attachment">${icon('plus',16)}Add files</button>
-   <p class="meta file-help">Files added here also appear in Project context.</p>
+   <div class="file-actions">
+    <button type="button" data-choose="attachment">${icon('plus',16)}Add files</button>
+    <button type="button" class="secondary" data-meeting-chat aria-haspopup="dialog">${icon('link',16)}ChatGPT link</button>
+   </div>
+   <p class="meta file-help"><span id="file-access">${fileAccessLabel()}</span> · Listed in Project context</p>
   </div>
   ${files.length?files.map(c=>contextFile(c)).join(''):
     '<div class="no-files">'+icon('clip',26)+'<strong>No meeting files yet</strong><span>PDF, Word, PowerPoint, Excel, CSV, text, Markdown or images</span></div>'}`;
+}
+function showMeetingChat(){
+ if(chatImports.has(route)){toast('Adding this conversation…');return;}
+ sheet('meeting-chat','Add a conversation',`<form id="meeting-chat-form" autocomplete="off">
+   <div>
+    <label for="meeting-chat-url">ChatGPT or Claude share link</label>
+    <input id="meeting-chat-url" name="url" type="url" maxlength="2000" required spellcheck="false"
+      autocapitalize="off" placeholder="https://chatgpt.com/share/…" aria-describedby="link-help">
+    <p class="meta" id="link-help">Use Share → Copy link. Anyone with the link can read the shared conversation.</p>
+   </div>
+   <div hidden>
+    <label for="meeting-chat-text">Conversation text</label>
+    <textarea id="meeting-chat-text" name="text" rows="4" maxlength="1000000" required disabled
+      placeholder="Paste the parts you want to include…"></textarea>
+   </div>
+   <p class="inline-error" role="alert" hidden></p>
+   <p class="meta" role="status" hidden></p>
+   <button class="wide" type="submit">Add to meeting</button>
+   <button class="plain wide" type="button" data-chat-mode>Paste text instead</button>
+  </form>`);
+}
+function toggleChatMode(button){
+ const {url,text}=button.form.elements,paste=text.disabled;
+ url.disabled=url.parentElement.hidden=paste;
+ text.disabled=text.parentElement.hidden=!paste;
+ button.textContent=paste?'Use a share link':'Paste text instead';
+ button.form.querySelector('[role=alert]').hidden=true;
+ (paste?text:url).focus();
+}
+async function addMeetingChat(form,values){
+ const key=route,m=session.meeting;
+ if(chatImports.has(key))return;
+ const open=()=>key===route&&!loading&&form.isConnected&&$('#meeting-sheet').open;
+ const error=form.querySelector('[role=alert]'),status=form.querySelector('[role=status]');
+ const input=form.querySelector(':is(input,textarea):enabled'),toggle=form.querySelector('[data-chat-mode]');
+ const known=new Set((session.files||[]).map(file=>file.id));
+ chatImports.add(key);
+ input.readOnly=toggle.disabled=true;
+ status.hidden=false;
+ error.hidden=true;
+ status.textContent=values.url?'Reading the conversation…':'Adding text…';
+ try{
+  const result=await api(values.url?'chat_link':'chat_paste',
+   {project_id:m.project_id,meeting_id:m.id,...values},message=>{if(open())status.textContent=message;});
+  if(key!==route||loading)return;
+  if(open())$('#meeting-sheet').close();
+  if(view==='files')$('#assistant-feed').scrollTop=0;
+  contextRevision++;
+  await poll();
+  if(key===route&&!loading)toast(known.has(result.id)?'Already attached.':
+    result.messages?`Added ${result.messages} messages.`:'Text added.');
+ }catch(e){
+  if(open()){error.textContent=e.message;error.hidden=false;}
+  else if(key===route&&!loading)notice(e.message,true);
+ }finally{
+  chatImports.delete(key);
+  status.hidden=true;
+  input.readOnly=toggle.disabled=false;
+ }
 }
 async function refreshProjectContext(clear=''){
  const current=route,url=$('#chat-link')?.value||'',text=$('#chat-paste')?.value||'',open=$('#paste-details')?.open;
@@ -556,10 +698,77 @@ function sheet(name,title,html){
  d.scrollTop=0;
 }
 function showMenu(){
- const {earlier,more}=notes();
+ const {earlier,more}=notes(),m=session.meeting;
+ sheet('menu',meetingLabel(m),`<p class="meta menu-details">${esc(meetingDetails(m,true,!m.timed_title))}</p>
+  <button class="prompt-choice" data-rename-meeting>${icon('edit')}Rename meeting</button>
+  <button class="prompt-choice" data-intent>${icon('person')}My role and goal<span>${m.user_role||m.user_goal?'Edit':'Set'}</span></button>
+  ${meetingTools()}<button class="prompt-choice" data-meeting-costs>${icon('cost')}Meeting costs<span>${icon('next',16)}</span></button>
+  <button class="prompt-choice" data-history>${icon('history')}Earlier suggestions<span>${earlier.length+more}</span></button>`);
+}
+function renameMeeting(){
  const m=session.meeting;
- sheet('menu',m.title,`<button class="prompt-choice" data-intent>${icon('person')}My role and goal<span>${m.user_role||m.user_goal?'Edit':'Set'}</span></button>
-  ${meetingTools()}<button class="prompt-choice" data-history>${icon('history')}Earlier suggestions<span>${earlier.length+more}</span></button>`);
+ sheet('rename','Rename meeting',`<form id="rename-form" autocomplete="off">
+  <label for="new-title">${esc(meetingDetails(m))}</label>
+  <input id="new-title" required name="title" maxlength="200" aria-label="Meeting name" placeholder="Meeting name" value="${esc(meetingLabel(m))}">
+  <p class="inline-error" role="alert" hidden></p>
+  <div class="actions"><button type="button" class="secondary" data-menu-back>Cancel</button><button type="submit">Save</button></div>
+ </form>`);
+ $('#new-title').select();
+}
+async function saveName(form,values){
+ const id=session.meeting.id;
+ try{
+  const title=values.title.trim();
+  if(!title)throw new Error('Enter a meeting name.');
+  const result=await api('meeting_rename',{meeting_id:id,title});
+  if(route!=='#meeting/'+id||session.meeting.id!==id)return;
+  contextRevision++;
+  Object.assign(session.meeting,{title:result.title,timed_title:false,auto_title:0});
+  $('#bar-content h1').textContent=result.title;
+  if(form.isConnected)$('#meeting-sheet').close();
+ }catch(e){
+  if(!form.isConnected)return;
+  const field=form.querySelector('[role=alert]');
+  field.hidden=false;field.textContent=e.message;
+ }
+}
+function costPanel(data){
+ const t=data.total,unknown=t.unreported+t.unpriced;
+ const partial=data.older||unknown||t.pending;
+ const count=t.requests,priced=t.priced_requests;
+ const amount=priced?money(t.estimated_usd):'—';
+ const since=new Date(data.tracking_since).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'});
+ const description=!count?(data.older?'No earlier cost records':'No tracked requests yet'):
+  !priced?'Estimate unavailable':partial?'Partial estimate · USD':'Estimated total · USD';
+ return `<div class="usage-amount">${amount}<span>${description}</span></div>
+  ${count?`<dl class="usage-breakdown">${usageRows(data)}</dl>`:''}
+  ${unknown?`<p class="meta">${number(unknown)} request${unknown===1?' has':'s have'} no price estimate.</p>`:''}
+  ${t.pending?`<p class="meta">${number(t.pending)} request${t.pending===1?'':'s'} pending.</p>`:''}
+  ${data.older?'<p class="meta">This meeting predates cost tracking. Earlier charges can’t be assigned to it.</p>':''}
+  <p class="meta">This phone only, since ${esc(since)}. Restored backups exclude costs. Provider charges may differ.</p>
+  ${data.by_kind.some(row=>row.kind==='scribe')?'<p class="meta">Scribe uses $0.20 per hour before credits.</p>':''}`;
+}
+function showCosts(){
+ const m=session.meeting;
+ sheet('costs','Meeting costs',`<p class="meta cost-name">${esc(meetingLabel(m))} · ${esc(meetingDate(m.created_at))}</p>
+   <div id="cost-panel" role="status">Loading…</div>
+   <div class="usage-actions"><button class="plain" data-menu-back>${icon('back',16)}Meeting menu</button>
+   <button class="plain" data-refresh-costs>Refresh</button></div>`);
+ refreshCosts();
+}
+async function refreshCosts(){
+ const el=$('#meeting-sheet[open] #cost-panel'),id=session.meeting.id;
+ if(!el||el.hasAttribute('aria-busy'))return;
+ el.setAttribute('aria-busy','true');
+ try{
+  const data=await api('meeting_usage',{meeting_id:id});
+  if(data.meeting_id!==id)throw new Error('Reopen the meeting to check costs.');
+  if(el.isConnected&&route==='#meeting/'+id){
+   const html=costPanel(data);
+   if(el.innerHTML!==html)el.innerHTML=html;
+  }
+ }catch(e){el.textContent=e.message||'Could not load costs. Tap Refresh to retry.';}
+ finally{el.removeAttribute('aria-busy');el.dataset.checked=String(Date.now());}
 }
 function showIntent(){
  const m=session.meeting;
@@ -742,7 +951,10 @@ async function loadCards(){
 }
 function handleMeetingClick(b){
  if(b.dataset.layout)return setLayout(b.dataset.layout);
- if(b.id==='meeting-menu')return showMenu();
+ if(b.id==='meeting-menu'||b.hasAttribute('data-menu-back'))return showMenu();
+ if(b.hasAttribute('data-rename-meeting'))return renameMeeting();
+ if(b.hasAttribute('data-meeting-costs'))return showCosts();
+ if(b.hasAttribute('data-refresh-costs'))return refreshCosts();
  if(b.hasAttribute('data-intent'))return showIntent();
  if(b.dataset.followUp)return showFollowUp(b.dataset.followUp);
  if(b.id==='prompts')return showPrompts();
@@ -798,6 +1010,7 @@ function refreshMeeting(next){
  const revised=prev.meeting.transcript_revision!==next.meeting.transcript_revision;
  if(revised||prev.meeting.status!==next.meeting.status)recovery.invalidate();
  adoptMeeting(next);meetingStatus();
+ if(meetingLabel(next.meeting)!==meetingLabel(prev.meeting))$('#bar-content h1').textContent=meetingLabel(next.meeting);
  if($('#meeting-sheet[open][data-page=menu]')&&(prev.meeting.status!==next.meeting.status||
     prev.meeting.enhancing!==next.meeting.enhancing||revised))showMenu();
  syncContext();
@@ -819,7 +1032,9 @@ function refreshMeeting(next){
 function meetingStatus(){
  if(!session||!$('#live-meta')||!$('#meeting-error'))return;
  const m=session.meeting;
- if(!m.capture_active&&['done','paused','error','interrupted'].includes(m.status)&&['Finishing up…','Analysing recording…'].includes($('#notice span').textContent))notice('');
+ const message=$('#notice span').textContent;
+ if(!m.capture_active&&(message==='Stopping recording…'||
+    !processingMeeting(m)&&['Pausing…','Analysing recording…'].includes(message)))notice('');
  const duration=m.capture_active?Math.max(m.duration,(Date.now()-m.created_at)/1000):m.duration;
  $('#live-meta').innerHTML=m.status==='draft'?'Draft':`<span class="sr">${esc(stateText(m))}</span>${m.capture_active?'<span class="live-dot"></span>':''}${clock(duration).padStart(5,'0')}`;
  $('#meeting-error').innerHTML=`${!m.capture_active&&!['ready','done','draft'].includes(m.status)?`<p>${esc(stateText(m))}</p>`:''}${m.capture_error?`<p class="inline-error">Microphone: ${esc(m.capture_error)}</p>`:''}${m.capture_note?`<p class="source-note">${esc(m.capture_note)}</p>`:''}${m.error?`<p class="inline-error">${esc(m.error)}</p>`:''}`;
@@ -830,20 +1045,20 @@ function meetingStatus(){
 const money=n=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',minimumFractionDigits:2,maximumFractionDigits:4}).format(n||0);
 const number=n=>new Intl.NumberFormat().format(n||0);
 function usageAmount(row){return row.requests>0&&!row.priced_requests?'—':money(row.estimated_usd);}
-function usageRows(){
+function usageRows(meetingUsage=null){
  const groups=[
-  ['transcription','Transcription'],['scribe','Scribe v3 · ElevenLabs'],['suggestions','Live suggestions'],['discussion','Discussion'],
+  ['transcription','Transcription'],['retranscription','OpenAI retranscription'],['scribe','Scribe v3 · ElevenLabs'],['suggestions','Live suggestions'],['discussion','Discussion'],
   ['web_search','Web research'],['connection_test','Connection tests'],['assistant','Earlier assistant']
  ];
  return groups.map(([kind,label])=>{
-  const row=usage.by_kind.find(g=>g.kind===kind);
-  if(!row&&['assistant','connection_test','scribe'].includes(kind))return '';
+  const row=(meetingUsage||usage).by_kind.find(g=>g.kind===kind);
+  if(!row&&(meetingUsage||['assistant','connection_test','scribe','retranscription'].includes(kind)))return '';
   const count=row?.requests||0;
   const requests=number(count)+(count===1?' request':' requests');
-  const info=['transcription','scribe'].includes(kind)?((row?.audio_seconds||0)/60).toLocaleString(undefined,{maximumFractionDigits:1})+' min':
+  const info=meetingUsage&&row.unreported+row.pending===count?'':['transcription','retranscription','scribe'].includes(kind)?((row?.audio_seconds||0)/60).toLocaleString(undefined,{maximumFractionDigits:1})+' min':
     number(row?.input_tokens)+' in · '+number(row?.output_tokens)+' out';
   const partial=row&&row.priced_requests>0&&row.priced_requests<count;
-  return `<div><dt>${label}<span>${requests}${count?' · '+info:''}${partial?' · Partial':''}</span></dt>
+  return `<div><dt>${label}<span>${requests}${count&&info?' · '+info:''}${partial?' · Partial':''}</span></dt>
    <dd>${row?usageAmount(row):money(0)}</dd></div>`;
  }).join('');
 }
@@ -917,20 +1132,27 @@ function settingsPage(){return `<section class="model-settings" aria-labelledby=
  <section class="panel panel-context usage-section" aria-labelledby="usage-heading"><h2 id="usage-heading">API usage</h2><div id="usage-panel">${usagePanel()}</div></section>
  <details class="panel panel-history app-info" id="data-info"><summary><h2>Data &amp; app info</h2></summary><div class="data-notes"><p>Projects and recordings stay on this phone. Audio and selected context go directly to OpenAI for transcription and replies. Web search sends only the query you review. Sources open in your browser. Manual retranscription sends only the audio you confirm to OpenAI or ElevenLabs. Exports stay local until you choose where to send them.</p><p>Your API keys are encrypted using Android Keystore.</p><p>Files are read on this phone. Google ML Kit may send diagnostic and usage metrics to Google. OCR can misread text; check important numbers in the original. Charts and diagrams aren’t interpreted.</p><p>Up to 20 unique files or chats per project, including meeting files. PDFs support up to 50 MB and 300 pages. Other files support up to 32 MB. Text extraction is limited to 500,000 characters per document. Recordings support up to 300 MB and 6 hours.</p>${home.key_present?'<button class="plain" data-clear-key>Remove API key</button>':''}</div></details><p class="meta app-version">The Quib · ${esc(home.version)}</p>`;}
 async function load(){if(loading)return;loading=true;const requestedRoute=location.hash;pauseEvidence();
+ if(requestedRoute!==route){
+  if(requestedRoute.startsWith('#meeting/'))backToAll=route==='#meetings';
+  if(!requestedRoute)historyFilter='';
+  if(['Stopping recording…','Pausing…','Analysing recording…','Opening the microphone…'].includes($('#notice span').textContent))notice('');
+ }
  for(const d of document.querySelectorAll('dialog[open]'))d.close();
  recovery.reset();clearTimeout(undoTimer);positions.clear();view='all';olderCards=[];olderSegments=[];feedSignature='';controlsSignature='';
  try{home=await api('home');if(home.share_error)notice(home.share_error,true);route=requestedRoute;NativeHost.route(route);$('#back').hidden=!route;
   let html;
   if(route==='#settings'){try{usage=await api('usage');}catch{usage=null;}html=settingsPage();}else if(route==='#new')html=projectForm();
+  else if(route==='#meetings'){allMeetings=await api('meeting_history');html=allMeetingsPage();}
   else if(/^#share\/[0-9a-f]{32}$/.test(route)){incoming=await api('shared_item',{id:route.split('/')[1]});html=sharedPage();}
   else if(/^#(project|edit)\/[0-9a-f]{32}$/.test(route)){project=await api('project',{id:route.split('/')[1]});html=route.startsWith('#edit/')?projectForm(project.project):projectPage();}
   else if(/^#meeting\/[0-9a-f]{32}$/.test(route)){adoptMeeting(await api('meeting',{id:route.split('/')[1]}),true);
    if(session.meeting.status==='draft')view='files';
    html=meetingPage();}
   else{route='';html=homePage();}
-  renderBar();$('#main').className=route.startsWith('#meeting/')?'meeting-main':route.startsWith('#project/')?'project-main':!route?'home-main':'';$('#main').innerHTML=html;$('#main').scrollTop=0;if(route==='#settings')syncSettings($('#settings-form'));setComposer();if(route===openSharedProject&&$('#context-details')){$('#context-details').open=true;openSharedProject='';}if(route.startsWith('#share/'))finishShared();if(route.startsWith('#meeting/')){meetingStatus();renderFeed({follow:true});}
+  renderBar();$('#main').className=route.startsWith('#meeting/')?'meeting-main':(route.startsWith('#project/')||route==='#meetings')?'project-main':!route?'home-main':'';$('#main').innerHTML=html;$('#main').scrollTop=0;if(route==='#settings')syncSettings($('#settings-form'));setComposer();if(route===openSharedProject&&$('#context-details')){$('#context-details').open=true;openSharedProject='';}if(route.startsWith('#share/'))finishShared();if(route.startsWith('#meeting/')){meetingStatus();renderFeed({follow:true});}
  }catch(e){notice(e.message,true);$('#main').classList.remove('meeting-main');$('#main').innerHTML='<p>The page could not be loaded. <a href="#">Return to projects</a>.</p>';}
- finally{loading=false;if(location.hash!==requestedRoute)queueMicrotask(load);}}
+ finally{loading=false;if(location.hash!==requestedRoute)queueMicrotask(load);
+  else if(route==='#meetings'&&historyFilter.trim()&&allMeetings?.has_more)historyPage(true);}}
 let pollAgain=false;
 async function poll(){
  if(loading||document.hidden)return;
@@ -938,9 +1160,25 @@ async function poll(){
  polling=true;
  try{if(route.startsWith('#meeting/')){
    const key=route,revision=contextRevision,next=await api('meeting',{id:key.split('/')[1]});
-   if(route===key&&!loading&&revision===contextRevision&&!contextWrite)refreshMeeting(next);
+   if(route===key&&!loading&&revision===contextRevision&&!contextWrite){
+    refreshMeeting(next);
+    const costs=$('#meeting-sheet[open] #cost-panel');
+    if(costs&&Date.now()-Number(costs.dataset.checked||0)>5000)refreshCosts();
+   }
   }else if(route.startsWith('#share/')){const current=route,value=await api('shared_item',{id:route.split('/')[1]});if(route===current){const changed=incoming.status!==value.status;incoming=value;if(changed)renderShared();else if($('#shared-progress'))$('#shared-progress').textContent=value.progress||'Preparing…';finishShared();}}
-  else if(route==='#settings'&&(!usage||Date.now()-usage.updated_at>10000)){await refreshUsage();}else if(!route){home=await api('home');if($('#shared-inbox'))$('#shared-inbox').innerHTML=sharedInbox();}
+  else if(route.startsWith('#project/')||route==='#meetings'){
+   const page=route==='#meetings'?allMeetings:project;
+   if(page?.sessions.some(processingMeeting))await historyPage(false);
+  }
+  else if(route==='#settings'&&(!usage||Date.now()-usage.updated_at>10000)){await refreshUsage();}else if(!route){
+   const next=await api('home');
+   if(!route&&!loading&&$('#shared-inbox')){
+    const changed=JSON.stringify(home.projects)!==JSON.stringify(next.projects);
+    home=next;
+    if(changed)$('#main').innerHTML=homePage();
+    else{$('#shared-inbox').innerHTML=sharedInbox();$('#active-meetings').innerHTML=activeMeetings();}
+   }
+  }
  }catch(e){notice(e.message,true);}finally{polling=false;if(pollAgain){pollAgain=false;queueMicrotask(poll);}}}
 window.pauseEvidence=()=>{recovery.stop();const audio=$('#source-dialog audio');if(audio){audio.pause();audio.removeAttribute('src');audio.load();}if($('#source-dialog').open)$('#source-dialog').close();};
 window.goBack=()=>{
@@ -948,7 +1186,7 @@ window.goBack=()=>{
  const dialog=$('#passages').open?$('#passages'):$('dialog[open]');
  if(dialog){dialog.close();return;}
 
-if(route.startsWith('#meeting/')&&session)location.hash='#project/'+session.meeting.project_id;else if(route.startsWith('#edit/'))location.hash='#project/'+project.project.id;else if(route==='#settings'&&history.length>1)history.back();else location.hash='';};
+if(route.startsWith('#meeting/')&&session)location.hash=backToAll?'#meetings':'#project/'+session.meeting.project_id;else if(route.startsWith('#edit/'))location.hash='#project/'+project.project.id;else if(route==='#settings'&&history.length>1)history.back();else location.hash='';};
 $('#back').onclick=goBack;$('#clear-notice').onclick=()=>notice('');$('#close-source').onclick=pauseEvidence;$('#source-dialog').addEventListener('close',()=>{$('#source-dialog audio')?.pause();});
 $('#cancel-start').onclick=()=>$('#start-dialog').close();
 $('#start-dialog').addEventListener('close',()=>$('#listen-form').reset());
@@ -960,13 +1198,15 @@ document.addEventListener('submit',async e=>{e.preventDefault();const form=e.tar
   else if(formId==='listen-form'){
    const prepare=e.submitter?.id==='prepare-meeting';
    $('#start-dialog').close();if(!prepare)notice('Opening the microphone…');
-   const r=await api(prepare?'prepare_meeting':'start',{project_id:project.project.id,title:v.title.trim()||'Meeting · '+new Date().toLocaleDateString()});
+   const r=await api(prepare?'prepare_meeting':'start',{project_id:project.project.id,title:v.title.trim()});
    notice('');location.hash='#meeting/'+r.meeting_id;
   }
   else if(formId==='settings-form'){home=await api('settings_save',v);$('#api-key').value='';toast('Settings saved.');await load();}
+  else if(formId==='meeting-chat-form')await addMeetingChat(form,v);
   else if(formId==='link-form'){notice('Reading the shared conversation…');const r=await api('chat_link',{project_id:project.project.id,url:v.url});toast(`${r.title||'Conversation'}${r.messages?' · '+r.messages+' messages':''} added.`);if(form.isConnected)await refreshProjectContext('link');}
   else if(formId==='paste-form'){await api('chat_paste',{project_id:project.project.id,text:v.text});toast('Text added.');if(form.isConnected)await refreshProjectContext('text');}
   else if(formId==='ask-form')await askQuestion(v.question);
+  else if(formId==='rename-form')await saveName(form,v);
   else if(formId==='intent-form')await saveIntent(form,v);
   else if(formId==='web-form'){
    if(!v.query.trim())return;
@@ -978,8 +1218,11 @@ document.addEventListener('submit',async e=>{e.preventDefault();const form=e.tar
 document.addEventListener('click',async e=>{
  const b=e.target.closest('button');
  if(!b||b.disabled||b.type==='submit'&&b.form||b.hasAttribute('data-close'))return;
+ if(b.hasAttribute('data-more-meetings'))return historyPage(true);
  if(b.dataset.context){await changeContext(b.dataset.context);return;}
- const meetingAction=b.matches('#prompts,#meeting-menu,[data-intent],[data-follow-up],[data-web],[data-review-web],[data-skip-web],[data-web-source],[data-cancel-web],[data-clear-topic],[data-layout],[data-discuss],[data-refs],[data-history],[data-source],[data-card],[data-undo],[data-ask],[data-more-cards],[data-more-transcript]');
+ if(b.hasAttribute('data-meeting-chat'))return showMeetingChat();
+ if(b.hasAttribute('data-chat-mode'))return toggleChatMode(b);
+ const meetingAction=b.matches('#prompts,#meeting-menu,[data-menu-back],[data-rename-meeting],[data-meeting-costs],[data-refresh-costs],[data-intent],[data-follow-up],[data-web],[data-review-web],[data-skip-web],[data-web-source],[data-cancel-web],[data-clear-topic],[data-layout],[data-discuss],[data-refs],[data-history],[data-source],[data-card],[data-undo],[data-ask],[data-more-cards],[data-more-transcript]');
  if(!meetingAction&&!b.matches('[data-start-prepared],[data-file],[data-new-meeting],[data-share-project],[data-share-discard],[data-choose],[data-stop],[data-resume],[data-retry-question],[data-test-connection],[data-clear-key],[data-open-dashboard],[data-refresh-usage]'))return;
  e.preventDefault();
  if(meetingAction&&!b.matches('[data-discuss],[data-clear-topic],[data-skip-web],[data-web-source],[data-card],[data-undo],[data-more-transcript],[data-more-cards],[data-source]')){
@@ -1011,8 +1254,15 @@ document.addEventListener('click',async e=>{
    const known=new Set((existing||[]).map(file=>file.id));
    await finishPicker(importRoute,await api('choose',args),known);
   }
-  else if(b.hasAttribute('data-stop')){await api('stop');notice('Finishing up…');await poll();}
-  else if(b.hasAttribute('data-resume')){await api('resume',{id:session.meeting.id});notice('Analysing recording…');await poll();}
+  else if(b.hasAttribute('data-stop')){
+   const key=route,m=session.meeting;
+   await api('stop',{id:m.id,capture:!!m.capture_active});
+   if(route===key&&!loading){toast(m.capture_active?'Stopping recording…':'Pausing…');await poll();}
+  }
+  else if(b.hasAttribute('data-resume')){
+   const key=route;await api('resume',{id:session.meeting.id});
+   if(route===key&&!loading){toast('Analysing recording…');await poll();}
+  }
   else if(b.dataset.retryQuestion){await api('retry_question',{id:b.dataset.retryQuestion});await poll();}
   else if(b.hasAttribute('data-test-connection')){b.setAttribute('aria-busy','true');notice('Checking your API connection…');try{const r=await api('test_connection');toast(r.message);}finally{await refreshUsage();}}
   else if(b.dataset.openDashboard){await api('open_dashboard',{target:b.dataset.openDashboard});}

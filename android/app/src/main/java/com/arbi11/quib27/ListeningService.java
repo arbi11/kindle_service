@@ -39,6 +39,13 @@ public final class ListeningService extends Service {
     }
     @Override public IBinder onBind(Intent intent){return null;}
     static void command(Context context,String action,String meetingId){Intent i=new Intent(context,ListeningService.class).setAction(action).putExtra("meeting_id",meetingId);context.startForegroundService(i);}
+    static Intent stopIntent(Context context,String id,boolean capture){
+        // PendingIntent identity ignores extras. A delayed action must stay
+        // bound to the recording and operation the user actually saw.
+        return new Intent(context,ListeningService.class).setAction(STOP)
+            .setIdentifier(STOP+":"+id+":"+capture)
+            .putExtra("meeting_id",id).putExtra("capture",capture);
+    }
     static boolean busy(){
         ListeningService service=instance;
         return service!=null&&(service.importing||service.capturing||service.lanes.busy()||
@@ -48,10 +55,19 @@ public final class ListeningService extends Service {
         if(intent==null){stopSelf();return START_NOT_STICKY;}
         String action=intent.getAction(),id=intent.getStringExtra("meeting_id");
         if(STOP.equals(action)){
-            if(recorder!=null||capture!=null&&capture.isAlive()){stopCapture=true;try{recorder.stop();}catch(Exception ignored){}}
-            else{
+            if(meetingId.isEmpty()){stopSelf(startId);return START_NOT_STICKY;}
+            if(!meetingId.equals(id)||!processAudio)return START_NOT_STICKY;
+            if(intent.getBooleanExtra("capture",false)){
+                // Repeating Stop while the final clip commits must never pause
+                // analysis, or stop a subsequent recording in another project.
+                if(capturing&&!stopCapture){
+                    stopCapture=true;
+                    AudioRecord audio=recorder;
+                    if(audio!=null)try{audio.stop();}catch(IllegalStateException ignored){}
+                }
+            }else if(!capturing&&!paused){
                 paused=true;
-                if(processAudio)store.update("sessions",J.obj("status","paused","error",""),"id=?",meetingId);
+                store.update("sessions",J.obj("status","paused","error",""),"id=? AND status IN ('processing','importing')",meetingId);
                 schedule();
             }
             return START_NOT_STICKY;
@@ -72,8 +88,11 @@ public final class ListeningService extends Service {
             }
             int type=ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC;
             if(START.equals(action)||recorder!=null)type|=ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
-            startForeground(NOTICE,notification(START.equals(action)?"Listening through the microphone":"Preparing your assistant"),type);
+            startForeground(NOTICE,notification(START.equals(action)?"Listening through the microphone":"Preparing your assistant",START.equals(action)||capturing),type);
             lock.acquire(6*60*60*1000L+60000);
+            if(RESUME.equals(action)&&!capturing&&session.optInt("capture_active")==0){
+                try{Wav.recover(store,id);}catch(Exception failure){throw new IOException(Store.UNSAVED_TAIL);}
+            }
             if(START.equals(action))startCapture(id);
             else if(IMPORT.equals(action)||RESUME.equals(action)&&"import".equals(session.optString("mode"))&&session.optInt("prepared")==0&&!session.optString("original_file").isEmpty())prepareImport(id);
             else if(!asking)store.update("sessions",J.obj("status","processing","error",""),"id=?",id);
@@ -99,13 +118,17 @@ public final class ListeningService extends Service {
         }
         return START_NOT_STICKY;
     }
-    private Notification notification(String message){
-        Intent open=new Intent(this,MainActivity.class).putExtra("meeting_id",meetingId).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP|Intent.FLAG_ACTIVITY_CLEAR_TOP);
+    private Notification notification(String message){return notification(message,capturing);}
+    private Notification notification(String message,boolean recording){
+        Intent open=new Intent(this,MainActivity.class).setIdentifier("meeting:"+meetingId).putExtra("meeting_id",meetingId).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP|Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent content=PendingIntent.getActivity(this,27,open,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
-        PendingIntent stop=PendingIntent.getService(this,28,new Intent(this,ListeningService.class).setAction(STOP),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
-        return new Notification.Builder(this,CHANNEL).setSmallIcon(com.arbi11.quib27.R.drawable.ic_quib).setContentTitle(getString(R.string.app_name))
-            .setContentText(message).setContentIntent(content).setOngoing(true).setOnlyAlertOnce(true)
-            .addAction(new Notification.Action.Builder(null,recorder!=null?"Stop listening":"Pause processing",stop).build()).build();
+        Notification.Builder builder=new Notification.Builder(this,CHANNEL).setSmallIcon(com.arbi11.quib27.R.drawable.ic_quib).setContentTitle(getString(R.string.app_name))
+            .setContentText(message).setContentIntent(content).setOngoing(true).setOnlyAlertOnce(true);
+        if(processAudio){
+            PendingIntent stop=PendingIntent.getService(this,28,stopIntent(this,meetingId,recording),PendingIntent.FLAG_IMMUTABLE);
+            builder.addAction(new Notification.Action.Builder(null,recording?"Stop listening":"Pause processing",stop).build());
+        }
+        return builder.build();
     }
     private void note(String message){main.post(()->{if(!destroyed)getSystemService(NotificationManager.class).notify(NOTICE,notification(message));});}
     private void startCapture(String id)throws Exception {
@@ -116,7 +139,9 @@ public final class ListeningService extends Service {
         recorder=new AudioRecord.Builder().setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
             .setAudioFormat(new AudioFormat.Builder().setSampleRate(16000).setChannelMask(AudioFormat.CHANNEL_IN_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build()).setBufferSizeInBytes(size).setPrivacySensitive(true).build();
         if(recorder.getState()!=AudioRecord.STATE_INITIALIZED){recorder.release();recorder=null;throw new IOException("The microphone could not be opened.");}
-        recorder.startRecording();store.update("sessions",J.obj("status","listening","capture_active",1,"capture_error","","error",""),"id=?",id);
+        recorder.startRecording();
+        if(recorder.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IOException("The microphone did not start recording.");
+        store.update("sessions",J.obj("status","listening","capture_active",1,"capture_error","","error",""),"id=?",id);
         silenced=false;recordingCallback=new AudioManager.AudioRecordingCallback(){@Override public void onRecordingConfigChanged(List<AudioRecordingConfiguration> configs){
             AudioRecord audio=recorder;if(audio==null)return;boolean muted=configs.stream().anyMatch(c->c.getClientAudioSessionId()==audio.getAudioSessionId()&&c.isClientSilenced());
             if(muted==silenced)return;silenced=muted;
@@ -140,26 +165,43 @@ public final class ListeningService extends Service {
                         meter.add(buffer,offset,count);
                         offset+=count;
                         if(writer.bytes>=16000*2L*15||flushCapture&&writer.bytes>=16000){
-                            flushCapture=false;writer.close();store.addSegment(id,writer.complete,16000,1,writer.bytes);
-                            if(watch.changed(meter.level(),(int)writer.bytes))lowInput(id,watch.warning());
+                            flushCapture=false;writer.save(store,id);
+                            int saved=(int)writer.bytes;
+                            writer=null;ordinal++;
+                            if(watch.changed(meter.level(),saved))lowInput(id,watch.warning());
                             meter=new PcmActivity.Meter(16000);
-                            writer=null;ordinal++;schedule();
+                            schedule();
                             note(watch.warning()?LOW_INPUT:"Listening · "+J.clock(store.session(id).optDouble("duration")));
                         }
                     }
                 }
             }catch(Exception e){if(!stopCapture)error=app.keys.redact(e);}
             finally {
-                try{if(writer!=null){writer.close();if(writer.bytes>0)store.addSegment(id,writer.complete,16000,1,writer.bytes);}}catch(Exception e){error=app.keys.redact(e);}
+                boolean unsaved=false;
+                try{
+                    if(writer!=null)writer.save(store,id);
+                }catch(Exception failure){
+                    // The file may already be durable even when SQLite could
+                    // not commit the matching evidence row. Retry just the tail.
+                    try{Wav.recover(store,id);}catch(Exception retry){unsaved=true;paused=true;}
+                }
                 AudioRecord audio=recorder;recorder=null;if(audio!=null){try{audio.stop();}catch(Exception ignored){}audio.release();}
-                if(recordingCallback!=null)getSystemService(AudioManager.class).unregisterAudioRecordingCallback(recordingCallback);
+                if(recordingCallback!=null)try{getSystemService(AudioManager.class).unregisterAudioRecordingCallback(recordingCallback);}catch(IllegalArgumentException ignored){}
                 if(silenced){captureGap(id);silenced=false;}
                 if(watch.warning())lowInput(id,false);
-                store.update("sessions",J.obj("capture_active",0,"status",destroyed||paused?"interrupted":"processing","capture_error",error),"id=?",id);
+                JSONObject state=J.obj("capture_active",0,"status",destroyed||paused?"interrupted":"processing","capture_error",error);
+                if(unsaved)J.put(state,"error",Store.UNSAVED_TAIL);
+                store.update("sessions",state,"id=?",id);
                 main.post(()->{
                     capturing=false;
                     if(destroyed)return;
-                    startForeground(NOTICE,notification("Finishing the saved discussion"),ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+                    if(!paused){
+                        try{startForeground(NOTICE,notification("Finishing the saved discussion"),ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);}
+                        catch(RuntimeException failure){
+                            paused=true;
+                            store.update("sessions",J.obj("status","interrupted","error","Android paused processing. Tap Analyse to resume."),"id=?",id);
+                        }
+                    }
                     schedule();
                 });
             }
@@ -226,7 +268,7 @@ public final class ListeningService extends Service {
                 PcmActivity.Level level=PcmActivity.measure(audio);
                 if(level==PcmActivity.Level.SILENT)reason="signal";
                 else{
-                    transcript=api.transcribe(audio,prompt,seconds);
+                    transcript=api.transcribe(id,audio,prompt,seconds);
                     reason=Recognition.reason(transcript,prompt,level);
                 }
             }
@@ -339,7 +381,7 @@ public final class ListeningService extends Service {
             String query=QuestionWeb.approvedQuery(question,permission);
             note("Checking web sources");
             if(!store.stillAllowed(prompt))throw new IllegalStateException("File access changed. Ask again to search.");
-            JSONObject lookup=WebResearch.search(api,choice,query);
+            JSONObject lookup=WebResearch.search(api,id,choice,query);
             JSONObject combined=null;
             try{
                 // Synthesis runs through the ordinary discussion agent, without a
@@ -381,7 +423,7 @@ public final class ListeningService extends Service {
     private void retryLegacySearch(JSONObject question,AssistantSettings.Choice choice)throws Exception{
         store.requireWeb(question.getString("meeting_id"));
         note("Checking web sources");
-        JSONObject answer=WebResearch.search(api,choice,question.getString("question"));
+        JSONObject answer=WebResearch.search(api,question.getString("meeting_id"),choice,question.getString("question"));
         store.update("questions",J.obj("status","done","answer",answer.getString("text"),
             "citations",answer.getJSONArray("links").toString(),"error",""),
             "id=? AND web_search=1 AND status='thinking'",question.getString("id"));
@@ -401,5 +443,14 @@ public final class ListeningService extends Service {
         stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();
     }
     @Override public void onTimeout(int startId,int type){stopCapture=true;paused=true;try{if(recorder!=null)recorder.stop();}catch(Exception ignored){}if(processAudio)store.update("sessions",J.obj("status","interrupted","error","Android stopped this long-running session. Resume saved audio from the app."),"id=?",meetingId);stopSelf();}
-    @Override public void onDestroy(){destroyed=true;instance=null;stopCapture=true;try{if(recorder!=null)recorder.stop();}catch(Exception ignored){}lanes.close();synchronized(this){if(reviewAgent!=null)reviewAgent.close();if(discussionAgent!=null)discussionAgent.close();}if(lock.isHeld())lock.release();super.onDestroy();}
+    @Override public void onDestroy(){
+        destroyed=true;instance=null;stopCapture=true;paused=true;
+        try{if(recorder!=null)recorder.stop();}catch(Exception ignored){}
+        lanes.close();
+        if(processAudio)store.update("sessions",J.obj("status","interrupted","error","Processing stopped. Tap Analyse to continue."),
+            "id=? AND capture_active=0 AND status IN ('processing','importing')",meetingId);
+        synchronized(this){if(reviewAgent!=null)reviewAgent.close();if(discussionAgent!=null)discussionAgent.close();}
+        if(lock.isHeld())lock.release();
+        super.onDestroy();
+    }
 }

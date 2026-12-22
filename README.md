@@ -22,9 +22,9 @@ Add your own API key when you want summaries of articles or YouTube videos.
 
 ## Android meeting assistant
 
-The **0.2.14** development version adds [optional meeting roles, more selective
-suggestions and follow-ups](ANDROID.md#live-advice) plus review of questionable
-transcript clips. It builds on 0.2.13 transcript recovery and the
+The **0.2.15** development version adds [meeting history and renaming](ANDROID.md#find-and-name-a-meeting),
+[ChatGPT and Claude links in Files](ANDROID.md#meeting-files) and [cost estimates per meeting](ANDROID.md#meeting-costs).
+It builds on [live advice and transcript recovery](ANDROID.md#live-advice) and the
 [Android 0.2.12 milestone](docs/android-v0.2.12.md). Meeting-assistant updates
 stay on **0.2.x**. The combined app with Reading, Meeting and Library is
 planned for **0.3.x**.

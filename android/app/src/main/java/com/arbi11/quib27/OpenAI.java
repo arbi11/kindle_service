@@ -14,12 +14,12 @@ final class OpenAI {
         HttpsURLConnection c=(HttpsURLConnection)new URL("https://api.openai.com/v1/"+path).openConnection();c.setConnectTimeout(20000);c.setReadTimeout(90000);c.setRequestMethod("POST");c.setDoOutput(true);c.setInstanceFollowRedirects(false);
         c.setRequestProperty("Authorization","Bearer "+key());c.setRequestProperty("Content-Type",type);c.setRequestProperty("User-Agent","quib27-android/"+BuildConfig.VERSION_NAME);return c;
     }
-    String transcribe(File file,String prompt,double seconds)throws Exception {
+    String transcribe(String meetingId,File file,String prompt,double seconds)throws Exception {
         String boundary="quib"+J.id();HttpsURLConnection c=connection("audio/transcriptions","multipart/form-data; boundary="+boundary);
         String request="";
         try {
             if(prompt==null)c.setReadTimeout(300_000);
-            request=store.startUsage("transcription","gpt-transcribe");
+            request=store.startUsage(meetingId,prompt==null?"retranscription":"transcription","gpt-transcribe");
             JSONObject response=upload(c,boundary,file,prompt);
             store.finishUsage(request,Usage.transcription(response,seconds));
             if(!(response.opt("text") instanceof String result)||result.length()>12000)
@@ -69,7 +69,7 @@ final class OpenAI {
     }
     private void test(String role,AssistantSettings.Choice choice)throws Exception {
         HttpsURLConnection c=connection("responses","application/json");
-        String request=store.startUsage("connection_test",choice.model());
+        String request=store.startUsage(null,"connection_test",choice.model());
         try{
             byte[] data=choice.testRequest().toString().getBytes(StandardCharsets.UTF_8);
             c.setFixedLengthStreamingMode(data.length);

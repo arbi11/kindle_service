@@ -32,7 +32,7 @@ Keep meeting-assistant updates on **0.2.x**. Reserve **0.3.x** for the combined
 app with Reading, Meeting and Library.
 The [milestone record](docs/android-v0.2.12.md) identifies the signed build,
 its checks and the remaining device tests. Keep `android-v0.2.12` on the
-shipped source. The current development version is **0.2.14 (version code 16)**.
+shipped source. The current development version is **0.2.15 (version code 17)**.
 It still needs a signed release and on-device verification. The desktop
 reader has its own version history.
 
@@ -41,6 +41,18 @@ reader has its own version history.
   publisher certificate via the Android APK workflow on main. Do not create
   another app or send a separately installed build unless explicitly requested.
 
+- **SQLite schema 9** adds indexed meeting history, an automatic title flag
+  and nullable meeting IDs on usage. Keep legacy amounts unassigned. Scope
+  each new provider request to its source meeting except connection tests.
+  Opening speech can supply a display title from the active transcript.
+  Limit it to in-app views. The stored name supplies the export name.
+  Preserve the existing backup format and the exclusion of usage records.
+- **Capture recovery** checks the next contiguous clip. WAV finalization and
+  database insertion can be interrupted separately. Bind both notification
+  and in-app controls to the recording ID and Stop or Pause intent.
+- **Meeting conversation links** use the existing share reader and attachment
+  grants. Public URLs and pasted text must target the requested meeting and
+  project even when downloads finish after a route change.
 - **SQLite schema 8** adds meeting role and goal, a transcript change cutoff,
   clip flags and a bounded cache of cited working notes. Consult [Live advice](ANDROID.md#live-advice)
   and the [offline replay instructions](scripts/assistant_eval/README.md).
@@ -267,8 +279,8 @@ wrapper downloads its pinned distribution on first
 use. These commands build the emulator development APK. Use the signed GitHub
 build for updating the app on the S24. A debug APK has a different signing identity.
 
-The 0.2.14 local debug output is `dist/quib27-android-0.2.14-debug.apk`.
-A signed build of this version produces `dist/quib27-android-0.2.14.apk` with
+The 0.2.15 local debug output is `dist/quib27-android-0.2.15-debug.apk`.
+A signed build of this version produces `dist/quib27-android-0.2.15.apk` with
 `.apk.sha256` and `.build.json` files.
 Keep installers out of the source tree. Install the signed update over the
 current phone app without uninstalling.

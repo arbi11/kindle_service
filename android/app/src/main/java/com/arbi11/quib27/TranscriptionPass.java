@@ -34,7 +34,7 @@ final class TranscriptionPass {
                 return Scribe.enhance(app.store, app.keys, meetingId, diarize);
             OpenAI api = new OpenAI(app.keys, app.store);
             return transcribe(MeetingAudio.load(app.store, meetingId, false), app.getCacheDir(),
-                (file, seconds) -> api.transcribe(file, null, seconds));
+                (file, seconds) -> api.transcribe(meetingId, file, null, seconds));
         } catch (SSLException | SocketTimeoutException | SocketException | UnknownHostException error) {
             throw connectionError(model);
         }
@@ -46,9 +46,9 @@ final class TranscriptionPass {
         clip.validate();
         requireLength(clip);
         try {
-            if (Scribe.MODEL.equals(model)) return Scribe.clip(app.store, app.keys, clip);
+            if (Scribe.MODEL.equals(model)) return Scribe.clip(app.store, app.keys, meetingId, clip);
             OpenAI api = new OpenAI(app.keys, app.store);
-            return submit(clip, app.getCacheDir(), (file, seconds) -> api.transcribe(file, null, seconds));
+            return submit(clip, app.getCacheDir(), (file, seconds) -> api.transcribe(meetingId, file, null, seconds));
         } catch (SSLException | SocketTimeoutException | SocketException | UnknownHostException error) {
             throw connectionError(model);
         }

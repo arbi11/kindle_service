@@ -33,23 +33,23 @@ final class Scribe {
         File audio = File.createTempFile("scribe-", ".m4a", store.app.getCacheDir());
         try {
             MeetingAudio.write(store, meetingId, audio, "m4a");
-            return request(store,key,audio,meeting.optDouble("duration"),diarize,false);
+            return request(store,meetingId,key,audio,meeting.optDouble("duration"),diarize,false);
         } finally {
             Files.deleteIfExists(audio.toPath());
         }
     }
 
-    static String clip(Store store,KeyStore keys,MeetingAudio.Recording clip)throws Exception {
+    static String clip(Store store,KeyStore keys,String meetingId,MeetingAudio.Recording clip)throws Exception {
         String key=keys.eleven();
         KeyStore.validateEleven(key);
         // The caller has checked the timeline, WAV header, file length and canonical path.
         File audio=new File(clip.rows.get(0).getString("file"));
-        return request(store,key,audio,clip.duration,false,true).getString("text");
+        return request(store,meetingId,key,audio,clip.duration,false,true).getString("text");
     }
 
-    private static JSONObject request(Store store,String key,File file,double seconds,
+    private static JSONObject request(Store store,String meetingId,String key,File file,double seconds,
                                       boolean diarize,boolean wav)throws Exception {
-        String usage=store.startUsage("scribe",MODEL);
+        String usage=store.startUsage(meetingId,"scribe",MODEL);
         try{
             JSONObject result=upload((HttpsURLConnection)new URL(ENDPOINT).openConnection(),key,file,diarize,wav);
             store.finishUsage(usage,J.obj("status","reported","audio_seconds",seconds,

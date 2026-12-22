@@ -3,12 +3,51 @@ package com.arbi11.quib27;
 import org.json.*;
 import org.junit.Test;
 import java.nio.file.*;
+import java.util.List;
 import java.nio.charset.StandardCharsets;
 import static org.junit.Assert.*;
 
 public class UsageTest {
     private JSONObject response(JSONObject usage){return J.obj("model","gpt-6.2-sol","service_tier","default","usage",usage);}
     private JSONObject tokens(long input,long output){return J.obj("input_tokens",input,"output_tokens",output);}
+    @Test public void olderMeetingsWithNoLinkedRequestsHaveNoEstimate(){
+        JSONObject usage=Usage.meeting("old",100,200,List.of());
+        assertTrue(usage.optBoolean("older"));
+        assertEquals("old",usage.optString("meeting_id"));
+        assertEquals(200,usage.optLong("tracking_since"));
+        JSONObject total=usage.optJSONObject("total");
+        assertEquals(0,total.optLong("requests"));
+        assertTrue(total.isNull("estimated_usd"));
+    }
+    @Test public void meetingSubtotalsKeepUnpricedAndPendingSeparate(){
+        var rows=List.of(
+            J.obj("kind","transcription","requests",3,"priced_requests",2,"audio_seconds",29.5,"estimated_usd",.0022,"unreported",1),
+            J.obj("kind","scribe","requests",1,"priced_requests",1,"audio_seconds",90.2,"estimated_usd",.01),
+            J.obj("kind","discussion","requests",2,"priced_requests",1,"input_tokens",1000,"cached_tokens",300,"output_tokens",200,"estimated_usd",.00343,"pending",1),
+            J.obj("kind","web_search","requests",1,"priced_requests",0,"input_tokens",150,"output_tokens",50,"estimated_usd",0,"unpriced",1));
+        JSONObject usage=Usage.meeting("id",200,100,rows);
+        assertFalse(usage.optBoolean("older"));
+        JSONObject total=usage.optJSONObject("total");
+        assertEquals(7,total.optLong("requests"));
+        assertEquals(4,total.optLong("priced_requests"));
+        assertEquals(1,total.optLong("pending"));
+        assertEquals(1,total.optLong("unpriced"));
+        assertEquals(1,total.optLong("unreported"));
+        assertEquals(1150,total.optLong("input_tokens"));
+        assertEquals(300,total.optLong("cached_tokens"));
+        assertEquals(250,total.optLong("output_tokens"));
+        assertEquals(119.7,total.optDouble("audio_seconds"),1e-10);
+        assertEquals(.01563,total.optDouble("estimated_usd"),1e-10);
+        assertTrue(usage.optJSONArray("by_kind").optJSONObject(3).isNull("estimated_usd"));
+    }
+    @Test public void meetingWithoutPricesDistinguishesZeroFromUnknown(){
+        JSONObject usage=Usage.meeting("id",200,100,List.of(
+            J.obj("kind","web_search","requests",1,"priced_requests",0,"pending",1,"estimated_usd",0)));
+        assertTrue(usage.optJSONObject("total").isNull("estimated_usd"));
+        usage=Usage.meeting("id",200,100,List.of(
+            J.obj("kind","discussion","requests",1,"priced_requests",1,"estimated_usd",0)));
+        assertEquals(0,usage.optJSONObject("total").optDouble("estimated_usd"),0);
+    }
     @Test public void standardTokensIncludeReasoningOnlyOnce(){
         JSONObject u=tokens(1000,200);J.put(u,"output_tokens_details",J.obj("reasoning_tokens",150));
         JSONObject row=Usage.text(response(u),"gpt-6.2-sol");

@@ -24,6 +24,16 @@ public class ChatSharesTest {
         Exception e=assertThrows(IllegalArgumentException.class,()->ChatShares.sharedUrlInText("Project chat\nhttps://chatgpt.com/c/01234567-89ab-cdef-0123-456789abcdef"));
         assertTrue(e.getMessage().contains("Use Share in ChatGPT"));
     }
+    @Test public void privateLinksExplainTheFallbackWithoutStartingADownload(){
+        for(String prefix:List.of("/c/","/g/g-abc/c/")){
+            String url=link.replace("/share/",prefix);
+            Exception e=assertThrows(IllegalArgumentException.class,()->ChatShares.fetch(url,(address,json,p)->{
+                throw new AssertionError("Attempted a request for a private chat");
+            },s->{}));
+            assertTrue(e.getMessage().contains("Use Share in ChatGPT"));
+            assertTrue(e.getMessage().contains("paste"));
+        }
+    }
     @Test public void jsonRetrievalDoesNotDependOnTheWebpage()throws Exception {
         List<String> calls=new ArrayList<>();ChatShares.Result result=ChatShares.fetch(link,(url,isJson,p)->{calls.add(url);assertTrue(isJson);return new ChatShares.Response(200,json);},s->{});
         assertEquals(2,result.chat().messages());assertEquals("json",result.format());assertEquals(link,result.url());assertEquals(1,calls.size());assertTrue(calls.get(0).contains("backend-anon/share/"));

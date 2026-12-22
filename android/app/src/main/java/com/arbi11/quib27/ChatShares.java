@@ -22,6 +22,8 @@ final class ChatShares {
         try{uri=new URI(value.trim());}
         catch(URISyntaxException e){throw new IllegalArgumentException("Paste a valid public ChatGPT or Claude share link.");}
         String host=uri.getRawAuthority();
+        if("chatgpt.com".equals(host)&&uri.getRawPath().matches("/(?:c|g/[^/]+/c)/.*"))
+            throw new IllegalArgumentException("This chat is private. Use Share in ChatGPT or paste the conversation text.");
         if("claude.ai".equals(host)&&uri.getRawPath().startsWith("/chat/"))
             throw new IllegalArgumentException("This Claude chat is private. Use an export, paste the text or use a public share link.");
         if(!"https".equals(uri.getScheme())||!("chatgpt.com".equals(host)||"claude.ai".equals(host))||

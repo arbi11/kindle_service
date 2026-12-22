@@ -223,7 +223,10 @@ public final class MainActivity extends Activity {
                     };
                     runOnUiThread(()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));reply(id,J.obj(),null);}catch(ActivityNotFoundException e){reply(id,null,new IllegalStateException("No browser is available to open OpenAI."));}});return;
                 }
-                queries.submit(()->{
+                // Downloads can take minutes. Keep Stop and meeting updates off their queue.
+                ExecutorService executor="chat_link".equals(op)?app.files:queries;
+                String requestRoute=route;
+                executor.submit(()->{
                     try {
                         Object result;
                         switch(op){
@@ -232,6 +235,7 @@ public final class MainActivity extends Activity {
                             case "shared_import" -> result=app.shares.start(values.optString("id"),values.optString("project_id"),values.optJSONObject("choices"));
                             case "shared_discard" -> {app.shares.discard(values.optString("id"));result=J.obj();}
                             case "usage" -> result=store.usage();
+                            case "meeting_usage" -> result=store.meetingUsage(J.text(values,"meeting_id",32,true));
                             case "export_catalog" -> result=ExportPlan.catalog(store,values.getString("scope"),values.optString("id",""));
                             case "transcripts" -> result=TranscriptStore.catalog(store,values.getString("id"));
                             case "transcript_version" -> result=TranscriptStore.read(store,values.getString("id"),values.getString("version"));
@@ -247,6 +251,11 @@ public final class MainActivity extends Activity {
                                 result=J.obj("present",app.keys.elevenPresent());
                             }
                             case "project" -> result=store.projectView(values.optString("id"));
+                            case "meeting_history" -> result=store.meetingHistory(values.optString("project_id"),values.optString("before_id"),values.optLong("before_start"));
+                            case "meeting_rename" -> {
+                                if(!route.equals("#meeting/"+values.optString("meeting_id")))throw new IllegalStateException("Reopen this meeting to rename it.");
+                                result=store.renameMeeting(values);
+                            }
                             case "project_save" -> result=J.obj("id",store.saveProject(values));
                             case "prepare_meeting" -> result=J.obj("meeting_id",
                                 store.prepareMeeting(values.getString("project_id"),J.text(values,"title",200,false)));
@@ -272,7 +281,12 @@ public final class MainActivity extends Activity {
                                 if(mid.equals(app.enhancing.get()))throw new IllegalStateException("Wait for transcription to finish.");
                                 if(ListeningService.busy()&&store.session(mid).optInt("capture_active")!=1)throw new IllegalArgumentException("Finish or pause the current meeting first.");
                                 runOnUiThread(()->{try{if(!visible)throw new IllegalStateException("Open the app to resume processing.");ListeningService.command(MainActivity.this,ListeningService.RESUME,mid);reply(id,J.obj(),null);}catch(Exception e){reply(id,null,e);}});return;}
-                            case "stop" -> {ListeningService running=ListeningService.instance;if(running!=null)startService(new Intent(MainActivity.this,ListeningService.class).setAction(ListeningService.STOP));result=J.obj();}
+                            case "stop" -> {
+                                String mid=values.getString("id");
+                                if(!mid.matches("[0-9a-f]{32}"))throw new IllegalArgumentException("Choose a meeting first.");
+                                startService(ListeningService.stopIntent(MainActivity.this,mid,values.getBoolean("capture")));
+                                result=J.obj();
+                            }
                             case "meeting_intent" -> {
                                 store.meetingIntent(values);
                                 result=J.obj("ok",true);
@@ -339,8 +353,25 @@ public final class MainActivity extends Activity {
                                 return;
                             }
                             case "card_action" -> {store.cardAction(values.optString("id"),values.optString("action"));result=J.obj();}
-                            case "chat_link" -> {String source=Documents.importLink(store,values.optString("project_id"),J.text(values,"url",2000,true),message->progress(id,message));JSONObject s=store.one("SELECT title,detail FROM sources WHERE id=?",source);result=J.obj("id",source,"title",s.optString("title"),"messages",new JSONObject(s.optString("detail")).optInt("messages"));}
-                            case "chat_paste" -> {ChatInput.Parsed parsed=ChatInput.pasted("Pasted text",J.text(values,"text",1000000,true));result=J.obj("id",store.addSource(values.optString("project_id"),"chat",parsed.title(),"","",parsed.units(),J.obj("format","text","passages",parsed.units().length(),"import_method","paste")));}
+                            case "chat_link","chat_paste" -> {
+                                String project=J.text(values,"project_id",32,true);
+                                String meeting=values.has("meeting_id")?J.text(values,"meeting_id",32,true):"";
+                                if(!requestRoute.equals(destination(project,meeting)))
+                                    throw new IllegalArgumentException("Reopen the intended meeting or project to add the conversation.");
+                                // Validate before fetching. addAttachment checks the same destination again at commit.
+                                if(meeting.isEmpty())store.project(project);
+                                else store.one("SELECT id FROM sessions WHERE id=? AND project_id=?",meeting,project);
+                                String source;
+                                if("chat_link".equals(op)){
+                                    source=Documents.importLink(store,project,meeting,J.text(values,"url",2000,true),message->progress(id,message));
+                                }else{
+                                    ChatInput.Parsed parsed=ChatInput.pasted("Pasted text",J.text(values,"text",1000000,true));
+                                    source=store.addAttachment(project,meeting,"chat",parsed.title(),"",parsed.units(),
+                                        J.obj("format","text","passages",parsed.units().length(),"import_method","paste"));
+                                }
+                                JSONObject s=store.one("SELECT title,detail FROM sources WHERE id=?",source);
+                                result=J.obj("id",source,"title",s.optString("title"),"messages",new JSONObject(s.optString("detail")).optInt("messages"));
+                            }
                             default -> throw new IllegalArgumentException("Unsupported app action.");
                         }
                         reply(id,result,null);

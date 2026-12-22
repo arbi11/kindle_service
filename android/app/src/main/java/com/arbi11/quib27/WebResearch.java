@@ -30,12 +30,12 @@ final class WebResearch {
             "tool_choice","required","max_tool_calls",3,"max_output_tokens",4000);
     }
 
-    static JSONObject search(OpenAI api,AssistantSettings.Choice choice,String query)throws Exception {
+    static JSONObject search(OpenAI api,String meetingId,AssistantSettings.Choice choice,String query)throws Exception {
         byte[] data=request(choice,query).toString().getBytes(StandardCharsets.UTF_8);
         HttpsURLConnection connection=api.connection("responses","application/json");
         String id="";
         try {
-            id=api.store.startUsage("web_search",choice.model());
+            id=api.store.startUsage(meetingId,"web_search",choice.model());
             connection.setFixedLengthStreamingMode(data.length);
             try(OutputStream out=connection.getOutputStream()){out.write(data);}
             int status=connection.getResponseCode();

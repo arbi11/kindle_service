@@ -34,6 +34,7 @@ BRIDGE = r"""
       case 'home':return {key_present:true,shared:[],active:[],
         projects:[{...project,meetings:state.meetings.length,last_call:now}]};
       case 'project':return {project,sessions:state.meetings,contexts:state.contexts};
+      case 'meeting_history':return {sessions:state.meetings,session_count:state.meetings.length,has_more:false};
       case 'prepare_meeting':{
         if(x.project_id!==pid||find(meetings[0].id))throw Error('Unexpected prepared meeting');
         const draft={...meetings[0],title:x.title,status:'draft',capture_active:0,duration:0};
@@ -59,6 +60,23 @@ BRIDGE = r"""
       case 'set_topic':
         find(x.meeting_id).focus=x.discussion_id?{id:card.id,title:card.title}:null;
         return {};
+      case 'chat_link':
+      case 'chat_paste':{
+        const m=find(x.meeting_id);
+        if(x.project_id!==pid||x.meeting_id&&!m)throw Error('Wrong chat destination');
+        const paste=x.op==='chat_paste',claude=x.url?.startsWith('https://claude.ai/');
+        const id=(paste?'7':claude?'8':'9').repeat(32);
+        let file=state.contexts.find(c=>c.id===id);
+        if(!file){
+          file={id,kind:'chat',title:paste?'Pasted text':claude?'Claude review':'Launch plan & risks',meetings:[],
+                first_id:'ctx_'+id+'_1',created_at:now+10,detail:JSON.stringify({
+                    format:paste?'text':claude?'claude-json':'json',messages:paste?0:4,
+                    import_method:paste?'paste':'share_link'})};
+          state.contexts.push(file);
+        }
+        if(m&&!belongs(file,m.id))file.meetings.push({id:m.id,title:m.title});
+        return {id,title:file.title,messages:paste?0:4};
+      }
       case 'choose':{
         if(x.kind!=='attachment'||x.project_id!==pid)throw Error('Wrong picker');
         const m=find(x.meeting_id);
@@ -105,6 +123,21 @@ BRIDGE = r"""
   window.NativeHost={route(){},request(id,payload){
     const x=JSON.parse(payload);
     requests.push(x);
+    if(x.op==='chat_link'&&x.url.includes('/c/')){
+      queueMicrotask(()=>window.nativeReply(id,{ok:false,error:'This chat is private. Use Share in ChatGPT.'}));
+      return;
+    }
+    if(x.op==='chat_link'&&window.delayChat){
+      window.delayChat=false;
+      window.nativeProgress(id,'Reading all conversation messages…');
+      window.finishChat=()=>{
+        const value=structuredClone(respond(x));
+        sessionStorage.setItem('filesFixture',JSON.stringify(state));
+        window.nativeProgress(id,'Saving 4 messages…');
+        window.nativeReply(id,{ok:true,value});
+      };
+      return;
+    }
     if(x.op==='set_context'&&window.failOnce){
       window.failOnce=false;
       queueMicrotask(()=>window.nativeReply(id,{ok:false,error:'Could not save context'}));
@@ -138,6 +171,11 @@ def exercise(page, screens, width):
     web = sheet.locator('[data-web]')
     meeting = sheet.locator('[data-context=meeting]')
     project = sheet.locator('[data-context=project]')
+    add_chat = feed.locator('[data-meeting-chat]')
+    chat_url = sheet.locator('#meeting-chat-url')
+    submit_chat = sheet.locator('#meeting-chat-form [type=submit]')
+    chat_link = 'https://chatgpt.com/share/01234567-89ab-cdef-0123-456789abcdef'
+    claude_link = chat_link.replace('chatgpt.com', 'claude.ai')
 
     def requests(op):
         return page.evaluate('op=>requests.filter(x=>x.op===op)', op)
@@ -204,6 +242,32 @@ def exercise(page, screens, width):
     expect(page.locator('#file-access')).to_contain_text('off')
     assert not requests('start')
     check('prepared-files')
+    # The Files action is available before recording. Invalid private chat links
+    # keep the field available, and attaching a chat doesn't re-enable context.
+    expect(add_chat).to_contain_text('ChatGPT link')
+    add_chat.click()
+    private = chat_link.replace('/share/', '/c/')
+    chat_url.fill(private)
+    submit_chat.click()
+    expect(sheet.locator('[role=alert]')).to_contain_text('Use Share in ChatGPT')
+    expect(chat_url).to_have_value(private)
+    expect(rows).to_have_count(1)
+    chat_url.fill(chat_link)
+    page.evaluate('poll()')
+    expect(chat_url).to_have_value(chat_link)
+    page.evaluate('window.delayChat=true')
+    submit_chat.click()
+    expect(sheet.locator('[role=status]')).to_contain_text('Reading all conversation messages')
+    expect(submit_chat).to_be_disabled()
+    page.evaluate('window.finishChat()')
+    expect(sheet).to_be_hidden()
+    expect(rows).to_have_count(2)
+    expect(rows.first).to_contain_text('Launch plan & risks')
+    expect(rows.first).to_contain_text('ChatGPT · 4 messages')
+    expect(page.locator('#file-access')).to_contain_text('off')
+    assert requests('chat_link') == [
+        {'op':'chat_link','project_id':'1'*32,'meeting_id':mid,'url':url}
+        for url in [private,chat_link]]
     page.locator('[data-start-prepared]').click()
     expect(feed).to_have_attribute('data-view', 'all')
     assert requests('start') == [{'op':'start', 'meeting_id':mid,
@@ -217,11 +281,11 @@ def exercise(page, screens, width):
     question = 'What do the totals mean?'
     draft.fill(question)
     tab.click()
-    expect(rows).to_have_count(1)
+    expect(rows).to_have_count(2)
     expect(feed).to_contain_text('Review deck.pdf')
     choose([0, 1], mid)
-    expect(tab).to_contain_text('2')
-    expect(rows).to_have_count(2)
+    expect(tab).to_contain_text('3')
+    expect(rows).to_have_count(3)
     expect(feed).not_to_contain_text('Investment policy')
     expect(page.locator('[data-stop]')).to_be_visible()
     check('meeting-files')
@@ -231,14 +295,22 @@ def exercise(page, screens, width):
     assert requests('source')[-1]['id'] == 'ctx_' + 'a'*32 + '_1'
     close()
     choose([0], mid)
-    expect(rows).to_have_count(2)
+    expect(rows).to_have_count(3)
+    expect(page.locator('#notice')).to_contain_text('Already attached.')
+    page.click('#clear-notice')
+    add_chat.click()
+    check('meeting-chat-link')
+    chat_url.fill(chat_link)
+    submit_chat.click()
+    expect(sheet).to_be_hidden()
+    expect(rows).to_have_count(3)
     expect(draft).to_have_value(question)
     expect(page.locator('#notice')).to_contain_text('Already attached.')
     expect(page.locator('#notice')).to_be_hidden(timeout=5000)
 
     bolt.click()
     switches(True, False)
-    expect(meeting.locator('small')).to_contain_text('2')
+    expect(meeting.locator('small')).to_contain_text('3')
     expect(project.locator('small')).to_contain_text('1')
     check('context-defaults')
     web.click()
@@ -265,7 +337,7 @@ def exercise(page, screens, width):
     switches(True, True)
     close()
     tab.click()
-    expect(rows).to_have_count(2)
+    expect(rows).to_have_count(3)
 
     # A failed context write must not leave a misleading switch state.
     bolt.click()
@@ -281,7 +353,7 @@ def exercise(page, screens, width):
     bolt.click()
     switches(True, False)
     expect(meeting.locator('small')).to_contain_text('0')
-    expect(project.locator('small')).to_contain_text('3')
+    expect(project.locator('small')).to_contain_text('4')
     close()
     tab.click()
     expect(rows).to_have_count(0)
@@ -290,12 +362,34 @@ def exercise(page, screens, width):
     expect(feed).to_contain_text('Review deck.pdf')
     expect(feed).not_to_contain_text('Exceptions & adjustments')
     expect(feed).not_to_contain_text('Investment policy')
+    expect(feed).not_to_contain_text('Launch plan & risks')
+    # A project chat becomes a file for the second meeting only when attached.
+    add_chat.click()
+    chat_url.fill(chat_link)
+    submit_chat.click()
+    expect(rows).to_have_count(2)
+    assert requests('chat_link')[-1]['meeting_id'] == other
+    add_chat.click()
+    chat_url.fill(chat_link)
+    sheet.locator('[data-chat-mode]').click()
+    sheet.locator('#meeting-chat-text').fill('Only this excerpt')
+    submit_chat.click()
+    expect(rows).to_have_count(3)
+    expect(feed).to_contain_text('Pasted text')
+    assert requests('chat_paste') == [{
+        'op':'chat_paste','project_id':'1'*32,'meeting_id':other,'text':'Only this excerpt'}]
+    assert len(requests('chat_link')) == 1
 
     # The project lists each source once, with all the meeting origins it links to.
     page.click('#back')
     details.locator('summary').first.click()
     files = details.locator('.source-row[data-file]')
-    expect(files).to_have_count(3)
+    expect(files).to_have_count(5)
+    chat = files.filter(has_text='Launch plan & risks')
+    expect(chat).to_have_count(1)
+    expect(chat).to_contain_text('Tape review')
+    expect(chat).to_contain_text('Investor call')
+    expect(files.filter(has_text='Pasted text')).not_to_contain_text('Tape review')
     deck = files.filter(has_text='Review deck.pdf')
     expect(deck).to_contain_text('Tape review')
     expect(deck).to_contain_text('Investor call')
@@ -307,6 +401,32 @@ def exercise(page, screens, width):
     sheet_file.click()
     expect(page.locator('#source-dialog')).to_contain_text('Calculated balance')
     close()
+    # A completed import must stay bound to its original meeting if the user
+    # continues working elsewhere while the share is being downloaded.
+    meetings.nth(1).click()
+    tab.click()
+    add_chat.click()
+    chat_url.fill(claude_link)
+    page.evaluate('window.delayChat=true')
+    submit_chat.click()
+    close()
+    page.click('#back')
+    meetings.first.click()
+    tab.click()
+    add_chat.click()
+    chat_url.fill(chat_link)
+    page.evaluate('window.finishChat()')
+    page.evaluate('poll()')
+    expect(chat_url).to_have_value(chat_link)
+    expect(feed).not_to_contain_text('Claude review')
+    expect(page.locator('#notice')).not_to_contain_text('Saving 4 messages')
+    close()
+    page.click('#back')
+    meetings.nth(1).click()
+    tab.click()
+    expect(feed).to_contain_text('Claude review')
+    expect(feed).to_contain_text('Claude · 4 messages')
+    assert not requests('ask') and not requests('confirm_web')
     assert not errors, errors
 
 

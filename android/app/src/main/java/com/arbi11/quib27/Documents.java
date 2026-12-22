@@ -124,8 +124,12 @@ final class Documents {
         return source;
     }
     static String importLink(Store store,String project,String value,Progress progress)throws Exception {
+        return importLink(store,project,"",value,progress);
+    }
+    static String importLink(Store store,String project,String meeting,String value,Progress progress)throws Exception {
         ChatShares.Result result=ChatShares.fetch(value,progress::message);ChatInput.Parsed chat=result.chat();
         progress.message("Saving "+chat.messages()+" messages…");
-        return store.addSource(project,"chat",chat.title(),result.url(),"",chat.units(),J.obj("messages",chat.messages(),"passages",chat.units().length(),"format",result.format(),"import_method","share_link"));
+        return store.addAttachment(project,meeting,"chat",chat.title(),result.url(),"",chat.units(),
+            J.obj("messages",chat.messages(),"passages",chat.units().length(),"format",result.format(),"import_method","share_link"));
     }
 }

@@ -3,11 +3,33 @@ package com.arbi11.quib27;
 import org.json.*;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 /** Billing counters only. Never stores prompts, responses, audio, or credentials. */
 final class Usage {
     static final String PRICING_DATE="2026-12-19";
     static JSONObject unavailable(String model,String note){return J.obj("status","unreported","model",model,"usd",null,"note",note,"pricing_date",PRICING_DATE);}
+
+    /** All rows belong to one meeting. Unknown amounts stay out of the priced subtotal. */
+    static JSONObject meeting(String id,long created,long since,List<JSONObject> groups) {
+        JSONObject total=new JSONObject();
+        for(String field:new String[]{"requests","priced_requests","unpriced","pending","unreported",
+                "input_tokens","output_tokens","cached_tokens"}){
+            long count=0;
+            for(JSONObject group:groups)count+=group.optLong(field);
+            J.put(total,field,count);
+        }
+        double usd=0,seconds=0;
+        for(JSONObject group:groups){
+            usd+=group.optDouble("estimated_usd",0);
+            seconds+=group.optDouble("audio_seconds",0);
+            if(group.optLong("priced_requests")==0)J.put(group,"estimated_usd",JSONObject.NULL);
+        }
+        J.put(total,"audio_seconds",seconds);
+        J.put(total,"estimated_usd",total.optLong("priced_requests")==0?JSONObject.NULL:usd);
+        return J.obj("meeting_id",id,"tracking_since",since,"older",created<since,"total",total,
+            "by_kind",J.array(groups),"pricing_date",PRICING_DATE,"updated_at",System.currentTimeMillis());
+    }
 
     // Standard USD per million text tokens. Match only the named model or a dated snapshot.
     private record Rates(double input,double cached,double write30m,double write12h,double output) {}
