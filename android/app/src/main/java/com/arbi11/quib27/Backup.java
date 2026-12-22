@@ -67,6 +67,7 @@ final class Backup {
                         validateLinks(db);
                         validateTranscriptLinks(db);
                         TranscriptStore.afterRestore(store);
+                        Store.seedPriorRevisions(db);
                         db.setTransactionSuccessful();
                     } finally {
                         db.endTransaction();

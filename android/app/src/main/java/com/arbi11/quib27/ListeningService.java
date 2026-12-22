@@ -32,6 +32,7 @@ public final class ListeningService extends Service {
     private volatile String meetingId="";private volatile boolean paused=false,importing=false,stopCapture=false,destroyed=false,flushCapture=false;
     private volatile AudioRecord recorder;private Thread capture;
     private AudioManager.AudioRecordingCallback recordingCallback;private volatile boolean silenced;private double silencedAt;
+    private static final String LOW_INPUT="Very low input for 30s. Check your mic or audio source.";
     @Override public void onCreate(){super.onCreate();instance=this;app=(QuibApp)getApplication();store=app.store;api=new OpenAI(app.keys,store);
         getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel(CHANNEL,"Meeting listening",NotificationManager.IMPORTANCE_LOW));
         lock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"quib27:meeting");lock.setReferenceCounted(false);
@@ -124,14 +125,28 @@ public final class ListeningService extends Service {
         }};getSystemService(AudioManager.class).registerAudioRecordingCallback(recordingCallback,main);
         capture=new Thread(()->{
             Wav.Writer writer=null;String error="";
+            PcmActivity.Meter meter=new PcmActivity.Meter(16000);
+            PcmActivity.Watch watch=new PcmActivity.Watch();
             try {
                 int ordinal=store.one("SELECT coalesce(max(ordinal),0)+1 AS n FROM evidence WHERE meeting_id=?",id).optInt("n");byte[] buffer=new byte[8192];
                 while(!stopCapture&&store.session(id).optDouble("duration")<21600) {
                     int n=recorder.read(buffer,0,buffer.length,AudioRecord.READ_BLOCKING);
                     if(n<0){if(stopCapture)break;throw new IOException("Microphone capture was interrupted ("+n+").");}
                     if(n==0)continue;int offset=0;
-                    while(offset<n){if(writer==null)writer=new Wav.Writer(store.folder(id),ordinal,16000);int count=(int)Math.min(n-offset,16000*2L*15-writer.bytes);writer.write(buffer,offset,count);offset+=count;
-                        if(writer.bytes>=16000*2L*15||flushCapture&&writer.bytes>=16000){flushCapture=false;writer.close();store.addSegment(id,writer.complete,16000,1,writer.bytes);writer=null;ordinal++;schedule();note("Listening · "+J.clock(store.session(id).optDouble("duration")));}}
+                    while(offset<n){
+                        if(writer==null)writer=new Wav.Writer(store.folder(id),ordinal,16000);
+                        int count=(int)Math.min(n-offset,16000*2L*15-writer.bytes);
+                        writer.write(buffer,offset,count);
+                        meter.add(buffer,offset,count);
+                        offset+=count;
+                        if(writer.bytes>=16000*2L*15||flushCapture&&writer.bytes>=16000){
+                            flushCapture=false;writer.close();store.addSegment(id,writer.complete,16000,1,writer.bytes);
+                            if(watch.changed(meter.level(),(int)writer.bytes))lowInput(id,watch.warning());
+                            meter=new PcmActivity.Meter(16000);
+                            writer=null;ordinal++;schedule();
+                            note(watch.warning()?LOW_INPUT:"Listening · "+J.clock(store.session(id).optDouble("duration")));
+                        }
+                    }
                 }
             }catch(Exception e){if(!stopCapture)error=app.keys.redact(e);}
             finally {
@@ -139,6 +154,7 @@ public final class ListeningService extends Service {
                 AudioRecord audio=recorder;recorder=null;if(audio!=null){try{audio.stop();}catch(Exception ignored){}audio.release();}
                 if(recordingCallback!=null)getSystemService(AudioManager.class).unregisterAudioRecordingCallback(recordingCallback);
                 if(silenced){captureGap(id);silenced=false;}
+                if(watch.warning())lowInput(id,false);
                 store.update("sessions",J.obj("capture_active",0,"status",destroyed||paused?"interrupted":"processing","capture_error",error),"id=?",id);
                 main.post(()->{
                     capturing=false;
@@ -148,6 +164,16 @@ public final class ListeningService extends Service {
                 });
             }
         },"quib27-microphone");capture.start();capturing=true;
+    }
+    private void lowInput(String id,boolean low){
+        // Do not overwrite Android's stronger microphone privacy alerts.
+        main.post(()->{
+            if(destroyed||!meetingId.equals(id))return;
+            JSONObject meeting=store.session(id);
+            String text=meeting.optString("capture_note").replace(LOW_INPUT,"").strip();
+            if(low&&!silenced&&meeting.optInt("capture_active")==1)text=(text+" "+LOW_INPUT).strip();
+            store.update("sessions",J.obj("capture_note",text),"id=?",id);
+        });
     }
     private void captureGap(String id){double end=(System.currentTimeMillis()-store.session(id).optLong("created_at"))/1000.0;String text=store.session(id).optString("capture_note")+" Android silenced the microphone around "+J.clock(silencedAt)+"–"+J.clock(end)+"; audio may be missing.";store.update("sessions",J.obj("capture_note",text.substring(Math.max(0,text.length()-2000))),"id=?",id);}
     private void prepareImport(String id) {
@@ -189,19 +215,20 @@ public final class ListeningService extends Service {
         if(todo.isEmpty())return false;
         JSONObject segment=todo.get(0),project=store.project(store.session(id).optString("project_id"));
         note("Listening · transcribing through "+J.clock(segment.optDouble("end")));
-        String prompt="Transcribe only audible speech. Mark unclear speech rather than inventing it. Context and names: "+project.optString("title")+". "+project.optString("brief");
-        List<JSONObject> previous=store.rows("SELECT text FROM evidence WHERE meeting_id=? AND ordinal<? AND transcribed=1 ORDER BY ordinal DESC LIMIT 1",id,String.valueOf(segment.optInt("ordinal")));
-        if(!previous.isEmpty()){String p=previous.get(0).optString("text");prompt=prompt.substring(0,Math.min(1100,prompt.length()))+" Previous speech: "+p.substring(Math.max(0,p.length()-300));}
+        String prompt=Recognition.prompt(project.optString("brief"));
         File audio=new File(segment.optString("file"));double seconds=segment.optDouble("end")-segment.optDouble("start");
         // A sub-100ms tail cannot provide intelligible speech on its own. Keep the
         // original clip locally without sending an invalid near-empty ASR request.
         String transcript="",reason;
         try{
             if(seconds<.09999999)reason="short";
-            else if(!Wav.hasSignal(audio))reason="signal";
             else{
-                transcript=api.transcribe(audio,prompt,seconds);
-                reason=transcript.isBlank()?"empty":"speech";
+                PcmActivity.Level level=PcmActivity.measure(audio);
+                if(level==PcmActivity.Level.SILENT)reason="signal";
+                else{
+                    transcript=api.transcribe(audio,prompt,seconds);
+                    reason=Recognition.reason(transcript,prompt,level);
+                }
             }
         }catch(Exception problem){
             if(!destroyed)TranscriptStore.failed(store,segment.optString("id"));
@@ -214,8 +241,16 @@ public final class ListeningService extends Service {
     }
 
     private boolean reviewNext(String id)throws Exception{
-        List<JSONObject> pending=store.rows("SELECT id,ordinal,start,end,text,transcribed FROM evidence "+
+        List<JSONObject> pending=store.rows("SELECT id,ordinal,start,end,text,transcribed FROM current_evidence "+
             "WHERE meeting_id=? AND reviewed=0 ORDER BY ordinal LIMIT "+ReviewWindow.LIMIT,id);
+        if(pending.isEmpty()&&!capturing){
+            // A full pass may have become primary while initial processing
+            // was paused. Finish the original queue without reviewing the
+            // superseded wording or inventing a mapping to the new timeline.
+            store.db().execSQL("UPDATE evidence SET reviewed=1 WHERE meeting_id=? AND transcribed=1 AND reviewed=0 AND "+
+                "EXISTS (SELECT 1 FROM transcript_state s WHERE s.meeting_id=evidence.meeting_id "+
+                "AND s.active NOT IN ('original','corrected'))",new Object[]{id});
+        }
         ReviewWindow batch=ReviewWindow.next(pending,capturing);
         if(batch==null)return false;
         JSONObject latest=batch.last();
@@ -331,6 +366,7 @@ public final class ListeningService extends Service {
             JSONObject result=J.obj();
             try{
                 result=engine(false).invoke("meeting_question",prompt,question.optString("question"),choice);
+                if(!store.stillAllowed(prompt))throw new IllegalStateException("Meeting context changed. Ask again with the new settings.");
                 JSONObject answer=EvidenceRules.answer(result,store.evidenceMap(context),permission);
                 store.receipt(id,qid,choice.model(),result,true,"");
                 return answer;

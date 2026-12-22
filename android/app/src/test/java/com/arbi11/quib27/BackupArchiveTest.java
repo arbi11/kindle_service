@@ -63,6 +63,8 @@ public class BackupArchiveTest {
         data.put("clip_fixes", J.obj("evidence_id", evidence, "text", "Clip corrected",
                 "model", "scribe_v3", "created_at", 9));
         data.put("clip_outcomes", J.obj("evidence_id", evidence, "reason", "speech"));
+        data.put("meeting_guidance",J.obj("meeting_id",meeting,"user_role","Speaker","user_goal","Agree dates","reset_at",1234567891234L));
+        data.put("clip_flags",J.obj("evidence_id",evidence,"reason","","raw_text","","mark","unreliable"));
         data.put("transcript_state", J.obj("meeting_id", meeting, "active", id, "revision", 5000000000L));
     }
 
@@ -71,14 +73,14 @@ public class BackupArchiveTest {
             addRevisions(model);
             save();
             try (ZipFile zip = new ZipFile(archive)) {
-                assertEquals("the-quib-library-v2.bin",zip.entries().nextElement().getName());
+                assertEquals("the-quib-library-v3.bin",zip.entries().nextElement().getName());
             }
             Map<String,JSONObject> restored = new LinkedHashMap<>();
             try (BackupArchive reader = new BackupArchive(tmp.newFolder())) {
                 reader.read(archive,restored::put);
             }
             assertEquals(data.keySet(),restored.keySet());
-            for (String table : List.of("enhanced","transcript_versions","clip_fixes","clip_outcomes","transcript_state")) {
+            for (String table : List.of("enhanced","transcript_versions","clip_fixes","clip_outcomes","transcript_state","clip_flags","meeting_guidance")) {
                 JSONObject expected = data.get(table), actual = restored.get(table);
                 assertEquals(table, J.keys(expected), J.keys(actual));
                 for (String key : J.keys(expected))
@@ -114,33 +116,45 @@ public class BackupArchiveTest {
     @Test public void readsPreviousFormatWithAudioAndEnhancedTranscript() throws Exception {
         save();
         File legacy=tmp.newFile();
-        // 0.2.12 ended the row stream after enhanced, before the four new empty tables.
-        MessageDigest checks=MessageDigest.getInstance("SHA-256");
-        try (ZipFile zip=new ZipFile(archive); ZipOutputStream out=new ZipOutputStream(new FileOutputStream(legacy))) {
-            for (ZipEntry entry : Collections.list(zip.entries())) {
-                if ("checksum.sha256".equals(entry.getName())) break;
-                byte[] bytes=zip.getInputStream(entry).readAllBytes();
-                String name=entry.getName();
-                if ("the-quib-library-v2.bin".equals(name)) {
-                    name="the-quib-library-v1.bin";
-                    assertArrayEquals(new byte[16], Arrays.copyOfRange(bytes,bytes.length-16,bytes.length));
-                    bytes=Arrays.copyOf(bytes,bytes.length-16);
+        // v1 ended after enhanced. v2 ended after transcript_state.
+        for (int version : List.of(1,2)) {
+            int skip=version==1?24:8;
+            MessageDigest checks=MessageDigest.getInstance("SHA-256");
+            try (ZipFile zip=new ZipFile(archive); ZipOutputStream out=new ZipOutputStream(new FileOutputStream(legacy))) {
+                for (ZipEntry entry : Collections.list(zip.entries())) {
+                    if ("checksum.sha256".equals(entry.getName())) break;
+                    byte[] bytes=zip.getInputStream(entry).readAllBytes();
+                    String name=entry.getName();
+                    if ("the-quib-library-v3.bin".equals(name)) {
+                        name="the-quib-library-v"+version+".bin";
+                        assertArrayEquals(new byte[skip], Arrays.copyOfRange(bytes,bytes.length-skip,bytes.length));
+                        bytes=Arrays.copyOf(bytes,bytes.length-skip);
+                    }
+                    out.putNextEntry(new ZipEntry(name));
+                    out.write(bytes);
+                    out.closeEntry();
+                    checks.update(MessageDigest.getInstance("SHA-256").digest(bytes));
                 }
-                out.putNextEntry(new ZipEntry(name));
-                out.write(bytes);
-                out.closeEntry();
-                checks.update(MessageDigest.getInstance("SHA-256").digest(bytes));
+                out.putNextEntry(new ZipEntry("checksum.sha256"));
+                out.write(checks.digest());
             }
-            out.putNextEntry(new ZipEntry("checksum.sha256"));
-            out.write(checks.digest());
+            Map<String,JSONObject> restored=new LinkedHashMap<>();
+            try (BackupArchive reader=new BackupArchive(tmp.newFolder())) {
+                assertEquals(2,reader.read(legacy,restored::put).getInt("files"));
+                assertEquals(data.keySet(),restored.keySet());
+                assertEquals(payload,restored.get("enhanced").getString("payload"));
+                assertEquals("Original",restored.get("evidence").getString("text"));
+            }
         }
-        Map<String,JSONObject> restored=new LinkedHashMap<>();
-        try (BackupArchive reader=new BackupArchive(tmp.newFolder())) {
-            assertEquals(2,reader.read(legacy,restored::put).getInt("files"));
-            assertEquals(data.keySet(),restored.keySet());
-            assertEquals(payload,restored.get("enhanced").getString("payload"));
-            assertEquals("Original",restored.get("evidence").getString("text"));
-        }
+    }
+
+    @Test public void rejectsInvalidGuidanceAndMarks() throws Exception {
+        addRevisions("gpt-transcribe");
+        data.get("meeting_guidance").put("user_role","x".repeat(81));
+        assertThrows(IOException.class,this::save);
+        addRevisions("gpt-transcribe");
+        data.get("clip_flags").put("mark","bogus");
+        assertThrows(IOException.class,this::save);
     }
 
     @Test public void rejectUnreadableEnhancementData() throws Exception {

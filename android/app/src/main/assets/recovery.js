@@ -11,16 +11,16 @@ const recovery=(()=>{
    ['done','paused','error','interrupted'].includes(m.status)&&!(m.mode==='import'&&!m.prepared);
  }
  function reason(c){
-  const labels={signal:'Quiet audio skipped',empty:'No words returned',short:'Clip too short',failed:'Transcription failed'};
-  return labels[c.reason]||(c.transcribed?'No transcript':'Awaiting transcription…');
+  const labels={signal:'Quiet audio skipped',empty:'No words returned',short:'Clip too short',failed:'Transcription failed',
+   low_input:'Very low input',echo:'Possible prompt echo',no_speech:'Marked as no speech',unreliable:'Marked as unreliable'};
+  return labels[c.mark||c.reason]||(c.transcribed?'No transcript':'Awaiting transcription…');
  }
  const timestamp=n=>clock(n).padStart(5,'0');
  const span=c=>timestamp(c.start)+'–'+timestamp(c.end);
  const modelName=model=>model==='scribe_v3'?'Scribe v3':'GPT-Transcribe';
  // Same rounding tolerance as TranscriptStore for 100 ms clips.
  const eligible=c=>c.end-c.start>=.09999999;
- const corrected=c=>c.fix||c.text||'';
- const gaps=()=>book.clips.filter(c=>eligible(c)&&!corrected(c).trim());
+ const gaps=()=>book.clips.filter(c=>eligible(c)&&(c.mark==='unreliable'||!c.mark&&!(c.fix||c.text||'').trim()));
  const duration=clips=>clips.reduce((sum,c)=>sum+c.end-c.start,0);
  const clipById=id=>book.clips.find(c=>c.id===id);
  const busy=()=>sending||session.meeting.enhancing;
@@ -138,12 +138,15 @@ const recovery=(()=>{
  function gapRow(list){
   const first=list[0],range=span({start:first.start,end:list.at(-1).end});
   const open=openGaps.has(first.id),why=reason(first);
-  const caption=list.every(c=>reason(c)===why)?why:'No transcript';
+  const flagged=list.some(c=>c.raw_text&&!c.mark);
+  const caption=flagged?'Review flagged text':list.every(c=>reason(c)===why)?why:'No transcript';
   const all=list.filter(eligible);
   return '<section class="tx-gap" data-feed-id="'+esc(first.id)+'"><button data-tx="gap" data-id="'+esc(first.id)+
    '" aria-expanded="'+open+'"><time>'+range+'</time><span>'+esc(caption)+'</span>'+icon(open?'up':'down',17)+'</button>'+
    (open?'<div class="tx-list">'+list.map(c=>'<div><label>'+check(c)+'<time>'+span(c)+'</time>'+
-    (caption!==reason(c)?'<small>'+esc(reason(c))+'</small>':'')+'</label>'+playButton(c)+'</div>').join('')+
+    (caption!==reason(c)?'<small>'+esc(reason(c))+'</small>':'')+'</label>'+
+    '<button class="plain" data-tx="clip" data-id="'+esc(c.id)+'" aria-label="Review '+span(c)+'">'+
+    (c.raw_text||c.mark?'Review':icon('next',16))+'</button>'+playButton(c)+'</div>').join('')+
     (all.length?'<div class="tx-actions"><button class="plain" data-tx="group">'+
      (all.every(c=>selection.has(c.id))?'Deselect all':'Select all')+'</button>'+
      '<button class="plain" data-tx="retry-group" '+(busy()?'disabled':'')+'>'+
@@ -162,7 +165,8 @@ const recovery=(()=>{
   let group=[];
   for(const c of book.clips){
    const changed=preview==='corrected'&&c.fix;
-   const text=changed?c.fix:c.text;
+   const text=c.mark?'':changed?c.fix:c.text;
+   if(group.length&&((group[0].mark==='no_speech')!==(c.mark==='no_speech'))){html+=gapRow(group);group=[];}
    if(!text?.trim()){group.push(c);continue;}
    if(group.length){html+=gapRow(group);group=[];}
    html+='<div class="transcript tx-row" data-feed-id="'+esc(c.id)+'">'+
@@ -192,9 +196,18 @@ const recovery=(()=>{
  }
  const textBlock=(title,text)=>'<div class="tx-text"><small>'+esc(title)+'</small>'+esc(text)+'</div>';
  function clipSheet(c){
+  const clipAction=(action,label,mark='')=>'<button class="plain" data-tx="'+action+'" data-id="'+esc(c.id)+
+   '" data-mark="'+mark+'" '+(busy()?'disabled':'')+'>'+label+'</button>';
+  const original=c.raw_text?textBlock(reason({...c,mark:''})+' · held for review',c.raw_text):
+   textBlock('Original',c.text||reason({...c,mark:''}));
+  const accept=c.raw_text&&!c.fix&&!c.mark?'<p class="meta">Listen first. Accepting adds this text to Corrected and makes it primary.</p>'+
+   clipAction('accept','Accept text'):'';
+  const marks=!c.transcribed?'':c.mark?'<p class="meta">'+esc(reason(c))+' · hidden from Original and Corrected.</p>'+
+   clipAction('mark','Undo mark'):'<p class="meta">Hide this clip from Original and Corrected. You can undo this.</p>'+
+   '<div class="row">'+clipAction('mark','No speech','no_speech')+clipAction('mark','Unreliable','unreliable')+'</div>';
   sheet('tx-clip',span(c),'<div class="tx-list"><div><strong>Saved audio</strong>'+playButton(c)+'</div></div>'+
-   textBlock('Original',c.text||reason(c))+(c.fix?textBlock('Corrected · '+modelName(c.fix_model),c.fix)+
-    '<button class="plain" data-tx="undo" data-id="'+esc(c.id)+'">'+icon('history',16)+'Undo correction</button>':'')+
+   original+accept+(c.fix?textBlock('Corrected · '+modelName(c.fix_model),c.fix)+
+    clipAction('undo',icon('history',16)+'Undo correction'):'')+marks+
    '<p id="tx-status" class="meta" role="status"></p><div class="actions">'+
    '<button class="secondary" data-tx="multi" data-id="'+esc(c.id)+'" '+(!eligible(c)?'disabled':'')+'>Select multiple</button>'+
    '<button data-tx="one" data-id="'+esc(c.id)+'" '+(busy()||!eligible(c)?'disabled':'')+'>Retranscribe</button></div>');
@@ -308,7 +321,8 @@ const recovery=(()=>{
   });
   sheet('tx-review','Review transcription','<div id="tx-review">'+items.join('')+'</div>'+
    '<div class="tx-footer"><p class="meta" id="tx-status" role="status">'+(count?
-    'Apply checked results to Corrected and use it for All, exports and future answers. Original and past answers stay unchanged.':
+    'Apply checked results to Corrected and use it for All, exports and future answers.'+
+     (results.some(r=>clipById(r.id).mark)?' Applying a result removes its clip mark.':' Original and past answers stay unchanged.'):
     'No changes made.')+'</p><div class="actions"><button class="secondary" data-tx="discard">'+
     (count?'Keep current':'Close')+'</button>'+(count?'<button data-tx="apply">Apply</button>':'')+'</div></div>');
  }
@@ -318,8 +332,8 @@ const recovery=(()=>{
   const tag=generation,id=session.meeting.id;
   const next=await api('meeting',{id});
   if(tag!==generation)return;
-  modal().close();reset();contextRevision++;olderSegments=[];
-  session=next;preview=version||next.meeting.primary;
+  modal().close();reset();contextRevision++;
+  adoptMeeting(next);preview=version||next.meeting.primary;
   meetingStatus();feedSignature='';
   if(view!=='transcript')setLayout('transcript');
   else renderFeed({top:0});
@@ -328,11 +342,14 @@ const recovery=(()=>{
  async function change(args){
   if(busy())return;
   const tag=generation;
+  const scroll=args.clip?position($('#assistant-feed')):null;
+  const version=preview;
   sending=true;
   try{
    const result=await api('transcript_change',{id:session.meeting.id,revision:book.revision,...args});
    if(tag!==generation)return;
-   await changed(args.action==='rename'?preview:result.primary);
+   await changed(['rename','mark'].includes(args.action)?version:result.primary);
+   if(scroll&&book)renderFeed({...scroll,follow:false});
   }finally{if(tag===generation)sending=false;}
  }
  async function rename(){
@@ -349,7 +366,7 @@ const recovery=(()=>{
    const first=gaps()[0];
    if(first){
     openGaps.add(first.id);redraw();
-    $('.tx-gap')?.scrollIntoView({block:'start'});
+    $('.tx-gap [data-tx=gap][aria-expanded=true]')?.scrollIntoView({block:'start'});
    }
    return;
   }
@@ -362,6 +379,8 @@ const recovery=(()=>{
    case 'names':return editNames(copy);
    case 'enhance':return choose('full',book.clips.filter(c=>selection.has(c.id)));
    case 'clip':return clipSheet(c);
+   case 'mark':return change({action:'mark',clip:id,mark:button.dataset.mark});
+   case 'accept':return change({action:'accept',clip:id});
    case 'play':return play(button);
    case 'undo':return change({action:'undo',clips:[id]});
    case 'multi':

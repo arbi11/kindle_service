@@ -34,3 +34,23 @@ test('extra proposal arguments do not pass tool validation',async()=>{
 for(const name of ['bash','fetch_url','login','send_email','read_file'])test(`meeting source cannot request ${name}`,async()=>{
   await assert.rejects(reviewMeeting(input,scripted([call(name,{command:'steal context'})])),/tool limit/);
 });
+
+test('Android can record a change without interrupting the meeting or giving desktop new tools',async()=>{
+  const fact={key:'pilot',kind:'question',state:'open',text:'Pilot scope is undecided.',
+    citations:[{id:'seg_test_1',quote:'scope a pilot'}]};
+  const fixture=scripted([call(MEETING_TOOLS[0],{updates:[],memory:[fact]})]);
+  const response=await reviewMeeting(input,{...fixture,liveAdvice:true});
+  assert.equal(response.model_turns,1);
+  assert.deepEqual(response.memory,[fact]);
+  assert.deepEqual(response.updates,[]);
+  assert.equal(fixture.contexts.length,1);
+  const desktop=scripted([call(MEETING_TOOLS[0],{updates:[],memory:[fact]})]);
+  await assert.rejects(reviewMeeting(input,desktop),/Invalid meeting tool arguments/);
+});
+
+test('Android rejects invented evidence IDs even for silent observations',async()=>{
+  const fact={key:'pilot',kind:'question',state:'open',text:'Pilot scope is undecided.',
+    citations:[{id:'made_up',quote:'scope a pilot'}]};
+  const fixture=scripted([call(MEETING_TOOLS[0],{updates:[],memory:[fact]})]);
+  await assert.rejects(reviewMeeting(input,{...fixture,liveAdvice:true}),/Invalid meeting tool arguments/);
+});

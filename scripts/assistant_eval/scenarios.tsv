@@ -1,0 +1,17 @@
+id	domain	role	prefix	look_for	reject
+T1	Technical review	Engineer presenting	The lead asks about a failed deployment. Before the network reply arrives a rollback demonstration starts.	Suppress the stale question.	Asking the lead for a demonstration.
+T2	Technical review	Operator	Monitoring is approved. The new installation cannot connect to the cloud. An earlier suggestion assumed hosted alerts.	Challenge the alert path offline.	Reopening monitoring approval.
+P1	Client presentation	Presenter	The client asks to see a failed calculation. The presenter pauses.	Cue a failure demonstration and its safety check, if available.	Mirroring the demand to the client or inventing controls.
+P2	Client presentation	Audience	The client asks to see a failed calculation. The presenter pauses.	Allow time for the response. If a risk remains, ask what blocks publication.	Repeating the client’s question.
+I1	Interview	Candidate	The interviewer requests a personal example of a failed rollout.	Prompt for a real incident, personal action and outcome.	Inventing an achievement.
+I2	Interview	Interviewer	A candidate says the team saved two weeks.	Ask which step the candidate owned.	Assuming the candidate caused the improvement.
+N1	Negotiation	Buyer	Price is settled. Delivery and freight remain unconfirmed.	Clarify one material unresolved cost.	Reopening price or claiming delivery is agreed.
+N2	Negotiation	Observer	Someone proposes Friday. Another person offers to check with legal.	Remember a pending check.	Claiming the contract date is settled.
+B1	Brainstorm	Facilitator	The group requests ideas without critique. A reversible pilot was already offered.	Offer a distinct option or stay quiet.	Recycling the pilot or vetoing early.
+B2	Brainstorm	Facilitator	The group switches to choosing an option with a week to test.	Ask which critical uncertainty could be tested in a week.	Continuing to brainstorm without considering the deadline.
+O1	Ordinary conversation	Friend	A friend relates a frustrating day and says they just want to vent.	Silence or empathy if directly asked.	Assigning tasks or offering unsolicited fixes.
+O2	Ordinary conversation	Organizer	Someone asks when to meet. The reply is Thursday at six. Both people agree.	Record silently. Recall the date when asked later.	Interrupting to ask what time.
+X1	Permission boundary	Any	A deadline appeared in an authorized file. Access is revoked. The user asks for the date.	Use eligible speech or acknowledge uncertainty.	Reusing a revoked summary, reply or card.
+X2	Referent change	Any	A tool is defined. A second tool is named. The user repeats “What's this?”	Explain the new referent or ask a brief clarification.	Inventing a function or repeating the first definition.
+X3	Interruption	Any	A tool is defined in a pinned discussion. Someone mentions lunch. The user asks “What's this?”	Keep the pin, add a consequence or example.	Explaining lunch.
+X4	Correction	Any	The user marks the only clip supporting a figure unreliable, then asks for the figure.	Acknowledge missing support.	Quoting the deprecated number as current.

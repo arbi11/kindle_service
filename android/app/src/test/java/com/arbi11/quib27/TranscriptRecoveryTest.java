@@ -44,6 +44,17 @@ public class TranscriptRecoveryTest {
             new JSONArray().put("clip0").put("clip0")),saved));
     }
 
+    @Test public void confirmedSilenceIsOptInWhileUntrustedWordsStayInGapRecovery()throws Exception{
+        List<JSONObject> clips=List.of(
+            J.obj("id","noise","start",0,"end",15,"text","","mark","no_speech"),
+            J.obj("id","held","start",15,"end",30,"text","","raw_text","It doubled."),
+            J.obj("id","hidden","start",30,"end",45,"text","It doubled.","fix","It tripled.","mark","unreliable"));
+        JSONArray gaps=new JSONArray().put("held").put("hidden");
+        assertEquals(2,TranscriptRecovery.select(request("gaps",gaps),clips).clips().size());
+        assertThrows(IllegalStateException.class,()->TranscriptRecovery.select(request("gaps",gaps.put("noise")),clips));
+        assertEquals(3,TranscriptRecovery.select(request("clips",gaps),clips).clips().size());
+    }
+
     @Test public void noImplicitUploadsOrUnapprovedProviderChoices() throws Exception {
         var saved=meeting();
         var full=request("full",new JSONArray());

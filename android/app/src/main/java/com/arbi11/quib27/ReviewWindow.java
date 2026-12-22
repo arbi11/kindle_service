@@ -29,8 +29,12 @@ record ReviewWindow(JSONObject last, boolean silent) {
             last=clip;
             double seconds=clip.optDouble("end")-start;
             boolean question=text.endsWith("?")||text.endsWith("？")||text.endsWith("؟");
-            if(!silent && (seconds>=28 || (question&&seconds>=15) || i+1==LIMIT))
-                return new ReviewWindow(clip,false);
+            // A backlog can already contain the response. Include it rather
+            // than paying for a review of an isolated, now-answered question.
+            boolean answerReady=question&&i+1<Math.min(LIMIT,pending.size())&&
+                pending.get(i+1).optInt("transcribed")==1&&!pending.get(i+1).optString("text").isBlank();
+            if(!silent&&(seconds>=28||question&&seconds>=15||i+1==LIMIT))
+                return new ReviewWindow(answerReady?pending.get(i+1):clip,false);
         }
         if(last==null||recording&&!silent)return null;
         return new ReviewWindow(last,silent);

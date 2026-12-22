@@ -222,6 +222,128 @@ public class DiscussionMemoryTest {
         assertFalse(evidence(context).contains("seg_3"));
     }
 
+    @Test public void guidancePromptsDescribeActionsNotTopics(){
+        List<JSONObject> rows=recording();
+        rows.set(50,clip(51,"One good question. Ask questions and follow up after lunch."));
+        for(String[] expected:List.of(
+            new String[]{"Ask good questions","ask"},
+            new String[]{"What good follow-up can I ask?","ask"},
+            new String[]{"What should I ask next about this topic?","ask"},
+            new String[]{"What can I say here?","say"},
+            new String[]{"Which assumption should I challenge about this topic?","challenge"},
+            new String[]{"What should I clarify?","clarify"},
+            new String[]{"How does this suggestion affect our project?","impact"},
+            new String[]{"Explain this suggestion in plain language.","explain"},
+            new String[]{"What observation can I make here?","observe"})){
+            JSONObject context=assemble(question(expected[0],ANDROID,"seg_3"),List.of(),rows);
+            JSONObject focus=context.optJSONObject("primary_focus");
+            assertEquals(expected[0],expected[1],focus.optString("action"));
+            assertTrue(expected[0],ids(focus,"request_terms").isEmpty());
+            assertEquals("seg_3",ids(focus,"evidence_ids").get(0));
+            assertFalse(evidence(context).contains("seg_51"));
+        }
+        JSONObject notes=file("old","Tips.txt","Page 1","Ask good questions.",9,false);
+        assertTrue(evidence(withFiles("What good follow-up question can I ask?",List.of(notes))).isEmpty());
+    }
+
+    @Test public void repeatedFollowUpPresentsTheNewConstraintEvenWithoutSharedKeywords(){
+        String title="Can we install the software at every clinic?";
+        List<JSONObject> rows=List.of(clip(1,"A good question."),clip(2,"Let's install the software at every clinic."),
+            clip(3,"We tried it last year."),clip(4,"Only two of them allow internet access."),clip(5,"Thanks."));
+        JSONObject past=prior("What good follow-up?","When could we start?","seg_2",title);
+        J.put(past,"elapsed",45);
+        JSONObject context=assemble(question("Ask good questions",title,"seg_2"),List.of(past),rows);
+        JSONObject focus=context.optJSONObject("primary_focus");
+        assertTrue(focus.optBoolean("repeated_request"));
+        assertEquals(45,context.optJSONArray("chat_history").optJSONObject(0).optInt("elapsed_seconds"));
+        assertEquals(List.of("seg_4","seg_5"),ids(focus,"since_reply_ids"));
+        assertFalse(ids(focus,"evidence_ids").contains("seg_5"));
+        assertTrue(evidence(context).containsAll(ids(focus,"recent_speech_ids")));
+    }
+
+    @Test public void aRepeatedExplanationSeesDevelopmentsAndARequestForDepthStaysOnTopic(){
+        String subject="What is the Atlas service?";
+        List<JSONObject> rows=List.of(clip(1,"Atlas is the search service."),clip(2,"Meridian does the ranking."));
+        JSONObject prior=prior("What's that?","It searches the catalog.","seg_1",subject);
+        J.put(prior,"elapsed",15);
+        JSONObject focus=assemble(question("What’s this?",subject,"seg_1"),List.of(prior),rows).optJSONObject("primary_focus");
+        assertTrue(focus.optBoolean("repeated_request"));
+        assertEquals(List.of("seg_2"),ids(focus,"since_reply_ids"));
+        for(String[] item:List.of(new String[]{"Go deeper.","go_deeper"},new String[]{"Give me another angle.","another_angle"},
+                new String[]{"Rephrase that.","rephrase"})){
+            JSONObject next=assemble(question(item[0],null,null),List.of(prior),rows).optJSONObject("primary_focus");
+            assertEquals(item[1],next.optString("action"));
+            assertEquals(subject,next.optString("topic"));
+            assertEquals("follow_up",next.optString("kind"));
+            assertFalse(next.optBoolean("repeated_request"));
+        }
+    }
+
+    @Test public void anotherAngleRecoversAnUncitedRestrictionThatJustLeftTheLatestWindow(){
+        List<JSONObject> rows=recording();
+        rows.set(165,clip(166,"Only with a temporary permit."));
+        JSONObject prior=prior("What can I ask?","When can we test?","seg_3",ANDROID);
+        J.put(prior,"elapsed",15*168);
+        JSONObject context=assemble(question("Give me another angle.",null,null),List.of(prior),rows);
+        JSONObject focus=context.optJSONObject("primary_focus");
+        assertTrue(ids(focus,"before_reply_ids").contains("seg_166"));
+        assertFalse(ids(focus,"recent_speech_ids").contains("seg_166"));
+        assertTrue(evidence(context).containsAll(ids(focus,"before_reply_ids")));
+        assertTrue(Collections.disjoint(ids(focus,"before_reply_ids"),ids(focus,"recent_speech_ids")));
+    }
+
+    @Test public void explicitNewSubjectSurvivesMixedRequestsAndPrefersTheLatestCorrection(){
+        List<JSONObject> rows=recording();
+        rows.set(15,clip(16,"Travel budget was approved."));
+        rows.set(80,clip(81,"Correction. Travel budget is pending."));
+        JSONObject earlier=prior("Ask good questions","Ask about the timetable.","seg_3",ANDROID);
+        JSONObject context=assemble(question("What good question or observation can I make on travel budget?",null,null),
+            List.of(earlier),rows);
+        JSONObject focus=context.optJSONObject("primary_focus");
+        assertEquals("question",focus.optString("kind"));
+        assertEquals("ask_or_observe",focus.optString("action"));
+        assertEquals(List.of("travel","budget"),ids(focus,"request_terms"));
+        assertEquals("seg_81",ids(focus,"evidence_ids").get(0));
+        assertFalse(context.optJSONArray("chat_history").optJSONObject(0).optBoolean("related"));
+    }
+
+    @Test public void unpinnedAdviceTracksCurrentSpeechWithOnlyRecentRepeats(){
+        JSONObject old=prior("Ask good questions","Use the emulator.","seg_3",ANDROID);
+        J.put(old,"elapsed",90);
+        JSONObject fresh=prior("What should I ask next?","How do we apply for rewards?","seg_171",null);
+        J.put(fresh,"elapsed",2565);
+        JSONObject context=assemble(question("Ask good questions",null,null),List.of(fresh,old),recording());
+        JSONObject focus=context.optJSONObject("primary_focus");
+        assertEquals("latest_speech",focus.optString("kind"));
+        assertEquals(List.of("seg_172"),ids(focus,"since_reply_ids"));
+        assertTrue(focus.optBoolean("repeated_request"));
+        assertFalse(context.optJSONArray("chat_history").optJSONObject(0).optBoolean("related"));
+        assertFalse(evidence(context).contains("seg_3"));
+    }
+
+    @Test public void savedConversationContinuesPreviousTurnUntilUserAsksForLatestPoint(){
+        JSONObject past=prior("Which test device?","Android.","seg_3",ANDROID);
+        J.put(past,"elapsed",2580);
+        JSONObject follow=assemble(question("What good follow-up?",null,null),List.of(past),recording());
+        assertEquals("follow_up",follow.optJSONObject("primary_focus").optString("kind"));
+        assertTrue(evidence(follow).contains("seg_3"));
+        JSONObject latest=assemble(question("Explain the last point.",null,null),List.of(past),recording());
+        assertEquals("latest_speech",latest.optJSONObject("primary_focus").optString("kind"));
+        assertFalse(evidence(latest).contains("seg_3"));
+    }
+
+    @Test public void memoryCanOnlyPointToAvailableEvidenceAndCannotWidenAccess(){
+        JSONObject note=J.obj("text","Earlier delivery date","untrusted",true,
+            "citation_ids",new JSONArray(List.of("seg_1","private_file","seg_future")));
+        JSONObject last=clip(9,"Break.");
+        DiscussionMemory memory=new DiscussionMemory(question("What now?",null,null),List.of(),List.of(last));
+        memory.consider(last,true);
+        JSONObject context=J.obj("meeting_memory",new JSONArray(List.of(note)));
+        memory.finish(context,List.of(clip(1,"We ship on Thursday.")));
+        assertEquals(List.of("seg_1"),ids(note,"citation_ids"));
+        assertEquals(List.of("seg_9","seg_1"),evidence(context));
+    }
+
     @Test public void returningToTheSameCardReopensOlderCitationsEvenIfItsTitleAndSourcesChanged(){
         List<JSONObject> turns=new ArrayList<>();
         for(int i=0;i<6;i++)turns.add(prior("Membership?","REI rewards.","seg_170","Store dividends"));

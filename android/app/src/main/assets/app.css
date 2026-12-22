@@ -144,6 +144,8 @@ button.cite:before{inset:-10px -3px}
 .chat.user{width:fit-content;max-width:90%;margin:9px 0 0 auto;padding:9px 12px;border-radius:16px 16px 4px 16px;background:var(--user)}
 .chat.answer{padding:10px 0 8px;line-height:1.48}
 .chat strong{font-weight:670}
+.chat [data-follow-up]{font-size:12px;padding:0 3px;min-height:23px;gap:1px;white-space:nowrap;margin-left:8px;position:relative;vertical-align:baseline}
+.chat [data-follow-up]::after{content:"";position:absolute;inset:-5px 0 -9px}
 .cite{display:inline-flex;vertical-align:baseline;gap:3px;font-size:12px;color:var(--accent);padding:0 5px;position:relative;white-space:nowrap}
 .cite:before{content:"";position:absolute;inset:-7px -4px}
 .linked{display:flex;gap:6px;align-items:baseline;font-size:12px;color:var(--accent);margin-bottom:5px}
@@ -176,9 +178,11 @@ button.cite:before{inset:-10px -3px}
 .prompt-choice{min-height:49px;padding:5px 0;color:var(--ink);background:transparent;border:0;text-align:left;justify-content:start;font-size:14px;gap:10px;width:100%;font-weight:500}
 .prompt-choice svg{color:var(--accent)}
 .prompt-choice span{margin-left:auto;font-variant-numeric:tabular-nums;color:var(--muted)}
-.shortcuts .prompt-choice{min-height:48px;white-space:nowrap}
+.shortcuts .prompt-choice{min-height:44px;white-space:nowrap}
 .shortcuts strong{font-weight:inherit}
 .shortcuts span{font-size:13px;font-weight:400;overflow:hidden;text-overflow:ellipsis}
+#intent-form :is(input,textarea){background:var(--field);font-size:15px}
+#user-goal{resize:none;min-height:88px}
 .passages article{padding:13px 0 10px}
 .passages article+article{border-top:1px solid var(--line)}
 .passages blockquote{margin:7px 0;font-size:15px;line-height:1.5}
@@ -266,7 +270,7 @@ main:has(.model-settings){padding-block-start:14px}
 #prompts[data-web-on] svg{fill:currentColor}
 .permissions{border-bottom:1px solid var(--line);margin-bottom:4px}
 .permissions p{margin:4px 0 10px;font-size:12px}
-.permissions .prompt-choice{min-height:56px}
+.permissions .prompt-choice{min-height:52px}
 .permissions strong{font-weight:600;line-height:1.35}
 .permissions small{display:block;color:var(--muted);font-weight:400;font-size:12px;margin-top:2px}
 .permissions i{margin-left:auto;border-radius:16px;min-width:42px;height:25px;background:var(--muted);position:relative}
@@ -287,13 +291,13 @@ main:has(.model-settings){padding-block-start:14px}
  .permissions .prompt-choice{min-height:48px;padding-block:3px}
 }
 @media(min-width:490px) and (max-height:480px){
- .sheet[data-page=prompts]{width:min(100%,600px);max-width:600px}
+ .sheet[data-page=prompts]{width:min(100%,600px);max-width:600px;max-height:92dvh}
  [data-page=prompts] #sheet-content{display:grid;grid-template-columns:minmax(0,1fr) clamp(222px,43vw,254px);gap:12px}
  .permissions{border:none;margin:0}
  .permissions p{margin-bottom:0}
  .permissions small{text-wrap:balance}
- .shortcuts{border-left:1px solid var(--line);padding-left:10px}
- .shortcuts .prompt-choice{gap:6px;min-height:48px}
+ [data-page=prompts] .shortcuts{border-left:1px solid var(--line);padding-left:10px}
+ .shortcuts .prompt-choice{gap:6px;min-height:40px}
  .shortcuts span{font-size:12px}
 }
 @media(min-width:620px) and (max-height:480px){

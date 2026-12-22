@@ -273,6 +273,10 @@ public final class MainActivity extends Activity {
                                 if(ListeningService.busy()&&store.session(mid).optInt("capture_active")!=1)throw new IllegalArgumentException("Finish or pause the current meeting first.");
                                 runOnUiThread(()->{try{if(!visible)throw new IllegalStateException("Open the app to resume processing.");ListeningService.command(MainActivity.this,ListeningService.RESUME,mid);reply(id,J.obj(),null);}catch(Exception e){reply(id,null,e);}});return;}
                             case "stop" -> {ListeningService running=ListeningService.instance;if(running!=null)startService(new Intent(MainActivity.this,ListeningService.class).setAction(ListeningService.STOP));result=J.obj();}
+                            case "meeting_intent" -> {
+                                store.meetingIntent(values);
+                                result=J.obj("ok",true);
+                            }
                             case "set_context" -> {
                                 if(!(values.opt("meeting_context") instanceof Boolean meeting)||
                                    !(values.opt("project_context") instanceof Boolean project))

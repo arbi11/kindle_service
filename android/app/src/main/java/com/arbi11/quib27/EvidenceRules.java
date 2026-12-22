@@ -5,7 +5,7 @@ import java.util.*;
 
 /** The model proposes; these rules decide what can be persisted. No Android dependency. */
 final class EvidenceRules {
-    static final Set<String> KINDS=Set.of("understand","relate","ask","check","commitment","clarify");
+    static final Set<String> KINDS=Set.of("understand","relate","ask","check","commitment","clarify","say","observe","challenge");
     static void citations(JSONArray citations,Map<String,JSONObject> evidence,int minimum,int maximum) {
         if(citations==null||citations.length()<minimum||citations.length()>maximum)throw new IllegalArgumentException("Supply supporting evidence passages.");
         for(int i=0;i<citations.length();i++) {

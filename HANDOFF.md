@@ -32,7 +32,7 @@ Keep meeting-assistant updates on **0.2.x**. Reserve **0.3.x** for the combined
 app with Reading, Meeting and Library.
 The [milestone record](docs/android-v0.2.12.md) identifies the signed build,
 its checks and the remaining device tests. Keep `android-v0.2.12` on the
-shipped source. The current development version is **0.2.13 (version code 15)**.
+shipped source. The current development version is **0.2.14 (version code 16)**.
 It still needs a signed release and on-device verification. The desktop
 reader has its own version history.
 
@@ -41,6 +41,12 @@ reader has its own version history.
   publisher certificate via the Android APK workflow on main. Do not create
   another app or send a separately installed build unless explicitly requested.
 
+- **SQLite schema 8** adds meeting role and goal, a transcript change cutoff,
+  clip flags and a bounded cache of cited working notes. Consult [Live advice](ANDROID.md#live-advice)
+  and the [offline replay instructions](scripts/assistant_eval/README.md).
+  Preserve the Android-only review schema, the evidence and file access checks
+  for both request types and the unchanged single-channel recording path.
+  Keep real meeting data and human labels out of the repository.
 - **SQLite schema 7** migrates the previous Scribe copy into version history.
   Never modify recorded audio or rewrite original speech during [manual recovery](ANDROID.md#enhance-a-saved-transcript).
   `current_evidence` exposes only the primary version for reading and future
@@ -53,7 +59,7 @@ reader has its own version history.
 - **Selective export** works at meeting, project and library level. Count
   output files after deduplication. Save or share one or two separately
   and package three or more as a ZIP. Only a [library backup](ANDROID.md#back-up-and-restore-the-library)
-  can restore a library. Write backup v2 and preserve v1 imports. Rebuild
+  can restore a library. Write backup v3 and preserve v1 and v2 imports. Rebuild
   the derived transcript lines on restore.
 
 ## Android behavior to preserve
@@ -61,7 +67,7 @@ reader has its own version history.
 - **v0.2.11 (version code 13)** lists Astra, Sol, Terra
   and Luna in that order for both roles. Keep Sol and Instant as defaults.
   **Medium** maps to `medium` throughout the Android client and agent.
-  The three ⚡ shortcuts show an inline description and still insert drafts.
+  The six ⚡ shortcuts include inline descriptions and insert editable drafts.
 - **v0.2.10 (version code 12)** adds
   **Start listening → Add files first** for drafts and a [Files tab](ANDROID.md#meeting-files).
   Attachments also appear in **Project context** with their meeting names.
@@ -261,8 +267,8 @@ wrapper downloads its pinned distribution on first
 use. These commands build the emulator development APK. Use the signed GitHub
 build for updating the app on the S24. A debug APK has a different signing identity.
 
-The 0.2.13 local debug output is `dist/quib27-android-0.2.13-debug.apk`.
-A signed build of this version produces `dist/quib27-android-0.2.13.apk` with
+The 0.2.14 local debug output is `dist/quib27-android-0.2.14-debug.apk`.
+A signed build of this version produces `dist/quib27-android-0.2.14.apk` with
 `.apk.sha256` and `.build.json` files.
 Keep installers out of the source tree. Install the signed update over the
 current phone app without uninstalling.

@@ -37,6 +37,14 @@ public class ReviewWindowTest {
         assertTrue(lead.silent());
         assertSame(silence,lead.last());
     }
+    @Test public void includesAnAnswerAlreadyAvailableAtTheBoundary(){
+        JSONObject question=clip(0,15,"Which day?"),answer=clip(15,30,"Thursday at six.");
+        assertSame(answer,ReviewWindow.next(List.of(question,answer),true).last());
+        assertSame(answer,ReviewWindow.next(List.of(question,answer),false).last());
+        assertSame(question,ReviewWindow.next(List.of(question,clip(15,30,"")),true).last());
+        J.put(answer,"transcribed",0);
+        assertSame(question,ReviewWindow.next(List.of(question,answer),true).last());
+    }
     @Test public void noReviewCrossesAnUntranscribedClip(){
         JSONObject pending=clip(15,30,"");
         J.put(pending,"transcribed",0);

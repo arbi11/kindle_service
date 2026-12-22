@@ -70,7 +70,7 @@ final class AgentRuntime {
                     if(!expectedModel.equals(payload.optString("model"))||tools==null||tools.length()!=1||!expectedTool.equals(tools.getJSONObject(0).optString("name"))||
                         !"required".equals(payload.optString("tool_choice"))||payload.optInt("max_output_tokens",4001)>4000)throw new IllegalArgumentException("The model requested unsupported capabilities.");
                     payload.put("store",false);payload.remove("previous_response_id");
-                    if(!store.stillAllowed(current))throw new IOException("File access changed. Ask again with the new settings.");
+                    if(!store.stillAllowed(current))throw new IOException("Meeting context changed. Ask again with the new settings.");
                     connection=api.connection("responses","application/json");requests.put(id,connection);
                     usageId=store.startUsage("answer_meeting_question".equals(expectedTool)?"discussion":"suggestions",expectedModel);
                     byte[] data=payload.toString().getBytes(StandardCharsets.UTF_8);connection.setFixedLengthStreamingMode(data.length);

@@ -35,11 +35,37 @@ public class PcmActivityTest {
         assertFalse(PcmActivity.hasSignal(clip(48000,48000,i->i<70?-26000:0)));
     }
 
+    @Test public void distinguishesLowNoiseAndClicksFromSpeechLevelBursts()throws Exception{
+        for(int rate:new int[]{8000,16000,44100,48000,192000}){
+            java.util.Random random=new java.util.Random(88);
+            File floor=clip(rate,rate,i->random.nextBoolean()?12:-12);
+            assertTrue(PcmActivity.hasSignal(floor));
+            assertEquals(PcmActivity.Level.LOW,PcmActivity.measure(floor));
+            File clicks=clip(rate,rate,i->i==5||i==rate/2?3000:0);
+            assertEquals(PcmActivity.Level.LOW,PcmActivity.measure(clicks));
+            File word=clip(rate,rate,i->i<rate*9/10?8:(int)(500*Math.sin(2*Math.PI*500*i/rate)));
+            assertEquals(PcmActivity.Level.CLEAR,PcmActivity.measure(word));
+        }
+    }
+
+    @Test public void liveWatchAccumulatesTimeAcrossFlushedClipsAndResetsOnSpeech(){
+        PcmActivity.Watch watch=new PcmActivity.Watch();
+        assertFalse(watch.changed(PcmActivity.Level.LOW,15*32000));
+        assertFalse(watch.changed(PcmActivity.Level.SILENT,4*32000));
+        assertTrue(watch.changed(PcmActivity.Level.LOW,11*32000));
+        assertTrue(watch.warning());
+        assertFalse(watch.changed(PcmActivity.Level.LOW,15*32000));
+        assertTrue(watch.changed(PcmActivity.Level.CLEAR,2*32000));
+        assertFalse(watch.warning());
+        assertFalse(watch.changed(PcmActivity.Level.LOW,15*32000));
+    }
+
     @Test public void keepsQuietModulationAtMicrophoneAndImportRates()throws Exception{
         for(int rate:new int[]{8000,16000,44100,48000,192000}){
             File audio=clip(rate,rate+3,i->i<rate*9/10?0:
                 (int)Math.round(4*Math.sin(2*Math.PI*260*i/rate)));
             assertTrue("quiet ending at "+rate,PcmActivity.hasSignal(audio));
+            assertEquals(PcmActivity.Level.CLEAR,PcmActivity.measure(audio));
         }
     }
 
@@ -53,6 +79,7 @@ public class PcmActivityTest {
 
     @Test public void uncertainLayoutOrTruncatedContentPassesThrough()throws Exception{
         assertTrue(PcmActivity.hasSignal(temp.newFile()));
+        assertEquals(PcmActivity.Level.UNKNOWN,PcmActivity.measure(temp.newFile()));
         assertTrue(PcmActivity.hasSignal(clip(4000,4000,i->0)));
         for(int field:new int[]{0,4,8,12,16,20,22,24,28,32,34,36,40}){
             File audio=clip(16000,1600,i->0);

@@ -55,6 +55,14 @@ BRIDGE = r"""
      title:'When is the file due?', text:'By noon.', citations:[cite(1)]}
   ];
   window.requests = [];
+  window.moreCards = [];
+  window.extraIdeas = () => {
+    ['say','observe','challenge','clarify','understand','relate','commitment','check'].forEach((kind,i)=>{
+      cards.push({...cards[0],id:'f'.repeat(31)+i,kind,title:'An earlier '+kind+' idea',
+        text:'Background for '+kind,timeline_at:started+390000+i*15000});
+    });
+  };
+  window.allowReply = allowed => questions.at(-1).can_follow_up = allowed;
   window.addSilence = () => {
     for (let i=0;i<4;i++) segments.push({
       id:'silence_'+i, ordinal:i+4, text:'', transcribed:i===3 ? 0 : 1,
@@ -83,12 +91,16 @@ BRIDGE = r"""
         const waiting = segments.filter(s => !s.transcribed).length;
         return {meeting:{focus:null,web_mode:project.web_mode,meeting_context:1,project_context:0,
           ...meetings.find(m=>m.id===x.id)},files:[],project_file_count:1,questions,cards:shown,
-          card_total:shown.length, segments:[...segments].reverse(),
+          card_total:shown.length+window.moreCards.length, segments:[...segments].reverse(),
           transcribed_through:waiting ? 567 : meetings[0].duration,
           transcription_pending:waiting, pending:waiting};
       }
+      case 'older_cards': return window.moreCards;
       case 'source': return {...segments.find(s=>s.id===x.id), meeting_id:meetings[0].id,
                              role:'meeting', source_title:'Tape review'};
+      case 'meeting_intent':
+        Object.assign(meetings.find(m=>m.id===x.meeting_id),{user_role:x.user_role,user_goal:x.user_goal});
+        return {ok:true};
       case 'set_topic': {
         const m=meetings.find(m=>m.id===x.meeting_id);
         const card=cards.find(c=>c.id===x.discussion_id);
@@ -100,6 +112,7 @@ BRIDGE = r"""
         questions.push({...questions[0], id:String(questions.length+4).repeat(32),
           question:x.question, created_at:Date.now(),
           answer:'Ask the reviewer to confirm before noon.', citations:[cite(2)],
+          discussion_id:x.discussion_id,
           discussion_title:cards.find(c=>c.id===x.discussion_id)?.title});
         // Reprocessing the original suggestion must not move it after this follow-up.
         cards[0].updated_at=Date.now()+500;
@@ -119,6 +132,10 @@ BRIDGE = r"""
   window.NativeHost = {route(){}, request(id, payload) {
     const x = JSON.parse(payload);
     window.requests.push(x);
+    if (x.op==='meeting_intent' && window.failIntent) {
+      window.failIntent=false;
+      return queueMicrotask(()=>window.nativeReply(id, {ok:false,error:'Could not save role'}));
+    }
     const value = structuredClone(respond(x));
     queueMicrotask(()=>window.nativeReply(id, {ok:true, value}));
   }};
@@ -221,6 +238,7 @@ def exercise(page, screens, width):
     page.click('#listen-form [type=submit]')
     expect(page.locator('[data-stop]')).to_be_visible()
     view('all', 'all')
+    assert not page.evaluate("requests.some(x=>x.op==='meeting_intent')")
     order = feed.locator('.transcript,.chat,.hint').evaluate_all("""els=>els.map(e=>
         ['transcript','chat.user','chat.answer','hint'].find(k=>e.matches('.'+k)))""")
     assert order == ['transcript','transcript','chat.user','chat.answer','transcript','hint'], order
@@ -229,6 +247,23 @@ def exercise(page, screens, width):
         tools.locator(f'[data-layout={tab}]').click()
         view(tab, tab)
     tools.locator('[data-layout=assistant]').click()
+    page.click('#meeting-menu')
+    page.click('[data-intent]')
+    role, goal = 'Presenter & lead', 'Agree who will run the pilot.'
+    page.fill('#user-role', role)
+    page.fill('#user-goal', goal)
+    page.evaluate('poll()')
+    expect(page.locator('#user-role')).to_have_value(role)
+    expect(page.locator('#user-goal')).to_have_value(goal)
+    check('role')
+    page.evaluate('window.failIntent=true')
+    page.click('#intent-form [type=submit]')
+    expect(page.locator('#intent-form [role=alert]')).to_have_text('Could not save role')
+    page.click('#intent-form [type=submit]')
+    expect(page.locator('#meeting-sheet')).to_be_hidden()
+    expect(page.locator('[data-stop]')).to_be_visible()
+    assert page.evaluate("requests.filter(x=>x.op==='meeting_intent').at(-1)") == {
+        'op':'meeting_intent', 'meeting_id':'0'*32, 'user_role':role, 'user_goal':goal}
     page.click('#meeting-menu')
     page.click('[data-history]')
     expect(page.locator('dialog[open]').last).to_contain_text('When is the file due?')
@@ -245,10 +280,13 @@ def exercise(page, screens, width):
 
     page.click('#prompts')
     prompts = page.locator('dialog[open] [data-ask]')
-    expect(prompts).to_have_count(3)
+    expect(prompts).to_have_count(6)
     for index, (label, hint) in enumerate([
         ('Ask next', 'Suggest a follow-up'),
+        ('What to say', 'A line I can use'),
         ('Explain', 'In plain language'),
+        ('Challenge', 'Test a premise'),
+        ('Clarify', 'Spot ambiguity'),
         ('Impact', 'Effect on our project'),
     ]):
         button = prompts.nth(index)
@@ -263,7 +301,9 @@ def exercise(page, screens, width):
                 && button.scrollWidth <= button.clientWidth + 1;
         }"""), (width, label, hint)
     generic_prompts = prompts.evaluate_all('els=>els.map(e=>e.dataset.ask)')
-    assert generic_prompts == ['What should I ask next?', 'Explain the last point in plain language.',
+    assert generic_prompts == ['What should I ask next?', 'What can I say here?',
+                               'Explain the last point in plain language.',
+                               'Which assumption should I challenge?', 'What should I clarify?',
                                'How does the last point affect our project?']
     check('prompts')
     prompts.first.locator('span').click()
@@ -278,8 +318,11 @@ def exercise(page, screens, width):
         tools.locator(f'[data-layout={tab}]').click()
         expect(question).to_have_value(draft)
     tools.locator('[data-layout=assistant]').click()
+    follow = feed.locator('[data-follow-up]')
+    expect(follow).to_be_visible()
     feed.locator('[data-discuss]').click()
     expect(page.locator('#topic')).to_contain_text('Who signs off')
+    expect(follow).to_be_hidden()
     expect(question).to_have_value(draft)
     page.click('[data-clear-topic]')
     expect(page.locator('#topic')).to_be_hidden()
@@ -306,6 +349,25 @@ def exercise(page, screens, width):
     assert feed.locator('.hint,.chat.user').evaluate_all(
         "els=>els.map(e=>e.matches('.hint'))") == [False, True, False], 'Updated card jumped to the bottom'
     check('follow-up')
+    expect(follow).to_have_count(1)
+    for index, text in enumerate(['Go deeper.', 'Give me another angle.']):
+        follow.click()
+        expect(prompts).to_have_count(2)
+        check('reply-options')
+        prompts.nth(index).click()
+        expect(question).to_have_value(text)
+        expect(page.locator('#topic')).to_contain_text('Who signs off')
+        assert page.evaluate("requests.filter(x=>x.op==='ask').length") == 1
+        question.fill('')
+    # A file-backed answer becomes ineligible for a follow-up when access is revoked.
+    follow.click()
+    page.evaluate('window.allowReply(false)')
+    page.evaluate('poll()')
+    expect(page.locator('#meeting-sheet')).to_be_hidden()
+    expect(follow).to_have_count(0)
+    page.evaluate('window.allowReply(true)')
+    page.evaluate('poll()')
+    expect(follow).to_be_visible()
     for index, original in enumerate(generic_prompts):
         page.click('#prompts')
         prompts.nth(index).click()
@@ -348,6 +410,29 @@ def exercise(page, screens, width):
     expect(page.locator('[data-stop]')).to_have_count(0)
     expect(feed.locator('.transcript.silent,.transcript.pending')).to_have_count(0)
     view('all', 'saved')
+    page.click('#meeting-menu')
+    page.click('[data-intent]')
+    expect(page.locator('#user-role')).to_have_value(role)
+    expect(page.locator('#user-goal')).to_have_value(goal)
+    page.fill('#user-role', '')
+    page.fill('#user-goal', '')
+    page.click('#intent-form [type=submit]')
+    expect(page.locator('#meeting-sheet')).to_be_hidden()
+    page.evaluate('window.extraIdeas()')
+    page.evaluate('poll()')
+    expect(feed.locator('.hint')).to_have_count(1)
+    expect(feed.locator('.hint')).to_contain_text('Who signs off')
+    page.click('#meeting-menu')
+    page.click('[data-history]')
+    earlier = page.locator('#sheet-content .hint')
+    expect(earlier).to_have_count(10)
+    assert earlier.locator('.category').all_text_contents()[-8:] == [
+        'Say this','Observe','Challenge','Clarify','Explain','Connect','Remember','Check']
+    expect(earlier.filter(has_text='An earlier say')).not_to_contain_text('Background')
+    expect(earlier.locator('[data-action=confirm]')).to_have_count(1)
+    expect(earlier.locator('[data-discuss]')).to_have_count(10)
+    check('earlier-ideas')
+    close_dialogs()
     page.click('#back')
     expect(history).to_have_count(4)
     assert not page.evaluate("requests.some(x=>x.op==='meeting_delete')")

@@ -280,6 +280,13 @@ def exercise(page, screens, width):
     answer = feed.locator('.chat.answer').last
     expect(answer).to_contain_text('Check the target API level')
     expect(answer.locator('[data-refs]')).to_have_count(1)
+    expect(answer.locator('[data-follow-up]')).to_be_visible()
+    answer.locator('[data-follow-up]').click()
+    sheet.locator('[data-ask]').last.click()
+    expect(draft).to_have_value('Give me another angle.')
+    expect(page.locator('#prompts[data-web-on]')).to_have_count(0)
+    assert len(requests('ask')) == 4 and len(requests('confirm_web')) == 1
+    draft.fill('')
     sources = feed.locator('[data-web-source]')
     expect(sources).to_have_count(2)
     expect(feed.locator('a[href^="http"]')).to_have_count(0)
@@ -296,6 +303,11 @@ def exercise(page, screens, width):
 
     # A different meeting must have independent focus and no inherited permission.
     allow_once()
+    answer.locator('[data-follow-up]').click()
+    sheet.locator('[data-ask]').first.click()
+    expect(draft).to_have_value('Go deeper.')
+    expect(page.locator('#prompts[data-web-on]')).to_have_count(1)
+    assert len(requests('ask')) == 4 and len(requests('confirm_web')) == 1
     page.click('#back')
     rows.nth(1).click()
     expect(feed).to_contain_text('Review device requirements')

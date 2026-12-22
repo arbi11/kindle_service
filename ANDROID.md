@@ -4,17 +4,15 @@ A personal assistant for in-person meetings and saved recordings. The Quib
 stores your library on this phone. It uses your OpenAI API account for the
 original transcript and assistant.
 
-**v0.2.13 (version code 15)** is in development. It adds [transcript recovery](#enhance-a-saved-transcript)
-for individual clips, missing sections and full recordings. [Selective exports](#export-selected-data)
-and [library backups](#back-up-and-restore-the-library) work without an API key.
-
-The latest signed meeting-assistant release is [v0.2.12](docs/android-v0.2.12.md).
-The milestone record includes its checksum, tagged source and upgrade checks.
-The instructions below describe the 0.2.13 source.
+**v0.2.14 (version code 16)** is in development. It adds [live advice](#live-advice)
+and [review of questionable text](#enhance-a-saved-transcript) to 0.2.13.
+The [0.2.12 milestone](docs/android-v0.2.12.md) documents the original upgrade path.
+[Selective exports](#export-selected-data) and [library backups](#back-up-and-restore-the-library)
+work without an API key.
 
 ## Update The Quib on your Samsung S24
 
-1. When the signed 0.2.13 update is available, finish any active meeting.
+1. When the signed 0.2.14 update is available, finish any active meeting.
    Keep the existing app installed and open the signed APK from My Files. The Android name
    changed from **quib27** to **The Quib** in v0.2.6.
 2. Choose **Update**. The signed build uses the original package ID
@@ -23,7 +21,7 @@ The instructions below describe the 0.2.13 source.
    Do not uninstall the app or clear storage to resolve a conflict.
 3. Your projects, recordings and settings should carry over. The upgrade
    keeps saved audio and migrates any previous Scribe copy into transcript
-   history. The original remains primary until you change it. For a first installation, open
+   history. An existing primary transcript stays selected. For a first installation, open
    **The Quib → Settings**, paste your OpenAI **API** key,
    save and tap **Test connection**. ChatGPT subscriptions and API billing are
    separate. New installations use **GPT-6.2 Sol** with **Instant** effort
@@ -53,23 +51,31 @@ Tap the source count beside a suggestion or at the end of a reply to see
 supporting quotes. Open a passage to inspect the project text or play a
 recording clip.
 
-**Ask this** shows one question you can ask aloud. **Understand** aims for
-at most two short sentences. **Connection** gives one observation about how
-the discussion relates to your project. The category, available sources
-and **Dismiss** share one line.
+## Live advice
 
-Tap **Discuss** to keep a suggestion in focus for this meeting. The selection
-survives sending a question and reopening the meeting. Tap **×** to clear it,
+In a meeting, open **⋯ → My role and goal**. Either field can be blank.
+A presenter might enter “Presenting the pilot” and “Agree on a test the client can run.”
+These preferences apply to this meeting only. Edit them when your role changes.
+They take priority over the general project brief. They cannot identify who is
+speaking or recover your side of a call if your audio source omits it.
+
+The feed shows at most one current suggestion. **Ask this** gives a question,
+**Say this** a line or demonstration cue, and **Observe** an implication.
+**Challenge** tests an assumption and **Clarify** points out an ambiguity.
+**Explain**, **Connect** and **Remember** cover concepts, related evidence
+and commitments. Older **Check** cards still work. A review can record what
+changed without displaying anything.
+
+Tap **Discuss** to keep a suggestion in focus. Tap **×** to clear it,
 **Dismiss** to hide the suggestion, or **Discuss** on another item to switch.
-In **⚡ Quick prompts**, tap anywhere on a shortcut row to insert its
-question into your draft. **Ask next** suggests a follow-up, **Explain**
-uses plain language and **Impact** asks what the point means for your
-project. With **Discuss** active, all three use the selected topic.
-Review the draft and tap the send arrow.
+Choose **⚡ Quick prompts** for **Ask next**, **What to say**, **Explain**,
+**Challenge**, **Clarify** or **Impact**. Each inserts an editable draft.
+Review it before tapping Send.
 
-For a follow-up like “Why?”, the assistant can use the selected suggestion,
-its cited passages, nearby earlier speech and sources from relevant prior
-answers. You can still ask a question about a different subject.
+The latest eligible reply offers **Follow up → Go deeper** or **Another angle**
+while its topic is active. Repeated requests invite a different implication
+or question. Ask explicitly to rephrase the same point. An explicit new
+subject can override an older pin for that answer.
 
 Suggestions appear at the time of the speech they cite. A late answer or
 edit alone cannot push one to the end. Find older and resolved items under
@@ -101,6 +107,29 @@ as part of a longer recording. A gap means the saved clip lacks text.
 **Quiet audio skipped** means the local filter skipped it. **No words returned**
 means the provider returned empty text. **Transcription failed** marks a failed
 attempt. Older blanks show **No transcript** because their cause was not recorded.
+
+### Review questionable speech
+
+A **Very low input** warning after roughly 30 seconds means you should check
+the audio source. The app measures the signal and cannot tell who was speaking.
+It can miss a quiet voice or mistake background sound for speech.
+
+During initial recognition the app holds back unusually low-level results
+and likely echoes of recognition instructions. Open **Review gaps** or tap
+the clip in **Transcript** to listen. **Accept text** puts the held text into
+Corrected and makes that version primary. **Retranscribe** requests a new pass.
+You can also mark a clip **Unreliable** or **No speech**. Both hide its wording
+from Original and Corrected, including transcript exports. Only Unreliable
+counts as a gap. **Undo mark** restores the prior state. Full recording passes
+have separate timelines. Audio stays intact. Existing meetings are never
+silently reprocessed.
+
+Changing the active transcript clears the pinned suggestion and resets working
+notes. Earlier replies and suggestions remain readable with the label
+**Earlier transcript**, including their historical quotes. To avoid carrying
+an error forward, the app starts a new conversation context even if only one
+clip changed. This also applies to meetings that cited the changed recording.
+A new question can still retrieve relevant speech across the entire active transcript.
 
 ### Choose the service and confirm
 
@@ -195,8 +224,10 @@ from the destination phone. **The backup is unencrypted.** Keep it private.
 
 The backup contains projects, briefs, context, meeting links, recordings,
 files, original transcripts, accepted corrections, saved versions, the primary
-selection, speaker names, discussions and suggestion history. Version 0.2.13
-writes backup format v2 and also reads v1 backups from 0.2.12. API keys, app preferences, usage counters and pending
+selection, speaker names, discussions, suggestion history, role and goal,
+and held or manually marked clips. Version 0.2.14 writes backup format v3,
+reads v2 from 0.2.13 and reads v1 from 0.2.12. Temporary assistant notes
+are discarded on restore. API keys, app preferences, usage counters and pending
 shared imports stay on the source device. A missing referenced file stops
 the backup. The archive supports up to 32 GiB of uncompressed library
 data, 100,000 media files and 1,000,000 database rows.
@@ -512,7 +543,8 @@ Do not uninstall the previous app to update it.
   anchored to that point when retried.
 - Reviews normally run after 28 seconds of consecutive transcribed clips with
   speech. A question mark at a clip boundary can trigger a review after 15
-  seconds. A pause, six short clips or stopping can also trigger an earlier
+  seconds. If the next spoken clip is already ready, the review includes it.
+  A pause, six short clips or stopping can also trigger an earlier
   review. Short clips from asking questions count toward the next review.
 - A local audio filter skips near-silence and isolated clicks in standard
   microphone and import clips. It measures signal energy. Quiet speech may
@@ -546,10 +578,14 @@ app storage. The app encrypts API keys using Android Keystore and keeps saved
 keys out of the reading UI and Pi agent. Automatic Android backup and device
 transfer are disabled. There is no Quib27 account, hosted database or desktop sync.
 
-Audio clips go directly to OpenAI for the original transcription. Manual
+Initial transcription sends the audio clip and a short instruction directly
+to OpenAI. Previous speech and project prose are excluded. To opt into spelling
+hints, write a separate line in the project brief such as `Vocabulary: Ada, Nori`.
+`Terms` also works. Separate up to eight one- or two-word terms with commas or
+semicolons, up to 96 characters together. Manual
 retranscription sends only the confirmed audio to the provider you choose.
 Selected transcript, project
-context and chat history go directly to OpenAI for assistance, using the saved API
+context, role, goal, recent discussion and working notes go directly to OpenAI for assistance, using the saved API
 key. Model requests set `store: false`. The provider's own API data policies still
 apply. PDF and image OCR run locally. Google's ML Kit SDK may send device/app
 diagnostics and usage metrics to Google. Images and extracted text stay out of those reports.
@@ -601,10 +637,10 @@ python3 build_android.py --debug
 ```
 
 The builder runs the signing checks, agent tests, Android unit tests and release
-lint, then creates `dist/quib27-android-0.2.13-debug.apk`, its SHA-256 file and a build
+lint, then creates `dist/quib27-android-0.2.14-debug.apk`, its SHA-256 file and a build
 record. This development APK is intended for an emulator. Use the signed GitHub
 APK to update the existing phone app. A local signed build with the original
-publisher credentials omits `--debug` and produces `dist/quib27-android-0.2.13.apk`.
+publisher credentials omits `--debug` and produces `dist/quib27-android-0.2.14.apk`.
 The Gradle wrapper is pinned to Gradle 8.13 with its distribution checksum. Build
 products, generated agent assets, API keys and signing files are excluded from Git.
 
@@ -622,7 +658,7 @@ local development APK, then repeat on any signed build before delivery.
 Use the actual APK path and your Chromium executable.
 
 ```sh
-apk=dist/quib27-android-0.2.13-debug.apk
+apk=dist/quib27-android-0.2.14-debug.apk
 for screen in meeting settings web files export library recovery; do
   python3 "tests/android_${screen}_ui.py" --apk "$apk" \
     --chromium /usr/bin/chromium --screens "artifacts/android-${screen}" || exit 1
@@ -659,7 +695,20 @@ a completed search and at least one valid HTTPS citation.
 See [third-party notices](android/THIRD_PARTY_NOTICES.md). This Android app
 uses the repository's proprietary license.
 
+The Android review tool can also propose up to four short, cited changes to a
+24-item local working memory in the same request. File grants, transcript changes
+and recording cutoffs limit reuse. The review can resolve outstanding questions
+silently. The native filter removes close lexical repeats and checks for new speech
+before publishing a live suggestion. These checks cannot prove whether a question
+adds value. See the [offline replay and review protocol](scripts/assistant_eval/README.md).
+
 ## Validation history
+
+The 0.2.14 development checks include synthetic agent and Android tests, an
+unsigned release build, release lint, SQLite upgrades from schemas 6 and 7,
+backup formats 1–3, and seven browser UI suites on three layouts. The SQLite
+and browser tests simulate the Android APIs. Confirm the signed update, microphone
+behavior and assistant quality on a phone before release.
 
 The [v0.2.12 signed build](https://github.com/arbi11/kindle_service/actions/runs/50639046774)
 matches the `android-v0.2.12` source commit and the original publisher

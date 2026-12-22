@@ -32,18 +32,29 @@ final class TranscriptStore {
             "meeting_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,ordinal INTEGER NOT NULL,locator TEXT NOT NULL,"+
             "start REAL,end REAL NOT NULL,text TEXT NOT NULL,UNIQUE(version_id,ordinal))");
         db.execSQL("CREATE INDEX lines_by_meeting ON transcript_lines(meeting_id,version_id,ordinal)");
+        createReliability(db);
+        migrate(db);
+    }
+
+    static void createReliability(SQLiteDatabase db){
+        // A machine flag applies to the original. A reversible user mark
+        // hides both original and correction without overwriting either.
+        db.execSQL("CREATE TABLE clip_flags(evidence_id TEXT PRIMARY KEY REFERENCES evidence(id) ON DELETE CASCADE,"+
+            "reason TEXT NOT NULL DEFAULT '',raw_text TEXT NOT NULL DEFAULT '',mark TEXT NOT NULL DEFAULT '')");
+        db.execSQL("DROP VIEW IF EXISTS current_evidence");
         db.execSQL("CREATE VIEW current_evidence AS "+
-            "SELECT e.id,e.project_id,e.context_id,e.meeting_id,e.ordinal,e.locator,e.role,coalesce(f.text,e.text) AS text,"+
+            "SELECT e.id,e.project_id,e.context_id,e.meeting_id,e.ordinal,e.locator,e.role,"+
+            "CASE WHEN g.mark<>'' THEN '' ELSE coalesce(f.text,e.text) END AS text,"+
             "e.start,e.end,e.file,e.captured_at,CASE WHEN f.text IS NULL THEN e.transcribed ELSE 1 END AS transcribed,e.reviewed,"+
-            "CASE WHEN f.text IS NULL THEN coalesce(o.reason,'') ELSE 'speech' END AS reason "+
+            "CASE WHEN g.mark<>'' THEN g.mark WHEN f.text IS NOT NULL THEN 'speech' ELSE coalesce(nullif(g.reason,''),o.reason,'') END AS reason "+
             "FROM evidence e LEFT JOIN transcript_state s ON e.meeting_id=s.meeting_id "+
             "LEFT JOIN clip_fixes f ON f.evidence_id=e.id AND s.active='corrected' "+
+            "LEFT JOIN clip_flags g ON g.evidence_id=e.id "+
             "LEFT JOIN clip_outcomes o ON o.evidence_id=e.id WHERE s.active IS NULL OR s.active IN ('original','corrected') "+
             "UNION ALL SELECT l.id,m.project_id,NULL,l.meeting_id,l.ordinal,l.locator,'',l.text,l.start,l.end,'',"+
             "m.created_at+CAST(l.end*1000 AS INTEGER),1,1,'speech' FROM transcript_lines l "+
             "JOIN transcript_state s ON s.meeting_id=l.meeting_id AND s.active=l.version_id "+
             "JOIN sessions m ON m.id=l.meeting_id");
-        migrate(db);
     }
 
     static void afterRestore(Store store) { migrate(store.db()); }
@@ -93,8 +104,13 @@ final class TranscriptStore {
         SQLiteDatabase db=store.db();
         db.beginTransaction();
         try{
-            store.update("evidence",J.obj("text",text,"transcribed",1),"id=?",evidenceId);
-            outcome(db,evidenceId,reason);
+            boolean flagged=reason.equals("echo")||reason.equals("low_input");
+            if(flagged){
+                db.execSQL("INSERT OR IGNORE INTO clip_flags(evidence_id) VALUES(?)",new Object[]{evidenceId});
+                db.execSQL("UPDATE clip_flags SET reason=?,raw_text=? WHERE evidence_id=?",new Object[]{reason,text,evidenceId});
+            }
+            store.update("evidence",J.obj("text",flagged?"":text,"transcribed",1),"id=?",evidenceId);
+            outcome(db,evidenceId,flagged?"empty":reason);
             db.setTransactionSuccessful();
         }finally{db.endTransaction();}
     }
@@ -116,8 +132,9 @@ final class TranscriptStore {
         if(!editable(meeting))return;
         JSONObject info=store.one("SELECT count(DISTINCT ordinal-seq) AS n,coalesce(sum(end-start),0) AS seconds FROM "+
             "(SELECT ordinal,start,end,row_number() OVER (ORDER BY ordinal) AS seq FROM evidence e "+
-            "LEFT JOIN clip_fixes f ON f.evidence_id=e.id WHERE e.meeting_id=? AND f.evidence_id IS NULL "+
-            "AND length(trim(e.text))=0 AND e.end-e.start>=0.09999999)",mid);
+            "LEFT JOIN clip_fixes f ON f.evidence_id=e.id LEFT JOIN clip_flags g ON g.evidence_id=e.id "+
+            "WHERE e.meeting_id=? AND e.end-e.start>=0.09999999 AND (g.mark='unreliable' OR "+
+            "(coalesce(g.mark,'')='' AND f.evidence_id IS NULL AND length(trim(e.text))=0)))",mid);
         J.put(meeting,"gap_count",info.optInt("n"));
         J.put(meeting,"gap_seconds",info.optDouble("seconds"));
         J.put(meeting,"has_fixes",hasFixes(store,mid));
@@ -139,9 +156,10 @@ final class TranscriptStore {
     }
 
     static List<JSONObject> clips(Store store,String mid,boolean files){
-        return store.rows("SELECT e.id,e.ordinal,e.start,e.end,e.text,e.transcribed,coalesce(o.reason,'') AS reason,"+
-            "f.text AS fix,f.model AS fix_model"+(files?",e.file,e.meeting_id":"")+
+        return store.rows("SELECT e.id,e.ordinal,e.start,e.end,e.text,e.transcribed,coalesce(nullif(g.reason,''),o.reason,'') AS reason,"+
+            "coalesce(g.mark,'') AS mark,f.text AS fix,f.model AS fix_model"+(files?",e.file,e.meeting_id":",g.raw_text")+
             " FROM evidence e LEFT JOIN clip_outcomes o ON o.evidence_id=e.id LEFT JOIN clip_fixes f ON f.evidence_id=e.id"+
+            " LEFT JOIN clip_flags g ON g.evidence_id=e.id"+
             " WHERE e.meeting_id=? ORDER BY e.ordinal",mid);
     }
     static JSONObject catalog(Store store,String mid){
@@ -202,9 +220,10 @@ final class TranscriptStore {
             db.beginTransaction();
             try{
                 JSONObject m=check(store,mid,revision);
-                String active=state(store,mid).getString("primary");
+                String active=state(store,mid).getString("primary"),prior=active;
                 String version=args.optString("version","");
-                switch(args.getString("action")){
+                String action=args.getString("action");
+                switch(action){
                     case "primary" -> {
                         if(CORRECTED.equals(version)){
                             if(!hasFixes(store,mid))throw new IllegalArgumentException("No corrections are available.");
@@ -223,8 +242,30 @@ final class TranscriptStore {
                             store.one("SELECT id FROM evidence WHERE meeting_id=? AND id=? AND end-start>=0.09999999",mid,clip);
                             db.execSQL("INSERT OR REPLACE INTO clip_fixes(evidence_id,text,model,created_at) VALUES(?,?,?,?)",
                                 new Object[]{clip,text,model,System.currentTimeMillis()});
+                            clearMark(db,clip);
                         }
                         active=CORRECTED;
+                    }
+                    case "accept" -> {
+                        String clip=args.getString("clip");
+                        // Only accept the locally stored candidate. The caller
+                        // cannot supply arbitrary words or replace a correction.
+                        JSONObject row=store.one("SELECT g.raw_text FROM evidence e JOIN clip_flags g ON g.evidence_id=e.id "+
+                            "LEFT JOIN clip_fixes f ON f.evidence_id=e.id WHERE e.meeting_id=? AND e.id=? "+
+                            "AND g.reason<>'' AND g.mark='' AND f.evidence_id IS NULL",mid,clip);
+                        db.execSQL("INSERT INTO clip_fixes(evidence_id,text,model,created_at) VALUES(?,?,?,?)",
+                            new Object[]{clip,J.text(row,"raw_text",12000,true),OPENAI,System.currentTimeMillis()});
+                        active=CORRECTED;
+                    }
+                    case "mark" -> {
+                        String clip=args.getString("clip"),mark=args.getString("mark");
+                        if(!Set.of("","no_speech","unreliable").contains(mark))throw new IllegalArgumentException("Unknown clip mark.");
+                        store.one("SELECT id FROM evidence WHERE meeting_id=? AND id=? AND transcribed=1",mid,clip);
+                        if(mark.isEmpty())clearMark(db,clip);
+                        else{
+                            db.execSQL("INSERT OR IGNORE INTO clip_flags(evidence_id) VALUES(?)",new Object[]{clip});
+                            db.execSQL("UPDATE clip_flags SET mark=? WHERE evidence_id=?",new Object[]{mark,clip});
+                        }
                     }
                     case "undo" -> {
                         JSONArray selected=args.getJSONArray("clips");
@@ -247,10 +288,22 @@ final class TranscriptStore {
                     default -> throw new IllegalArgumentException("Unknown transcript action.");
                 }
                 JSONObject reply=advance(store,mid,revision,active);
+                boolean changed=!active.equals(prior)||switch(action){
+                    case "primary" -> false;
+                    case "rename" -> active.equals(version);
+                    case "mark" -> ORIGINAL.equals(active)||CORRECTED.equals(active);
+                    default -> CORRECTED.equals(active);
+                };
+                if(changed)store.resetGuidance(mid);
                 db.setTransactionSuccessful();
                 return reply;
             }finally{db.endTransaction();}
         }
+    }
+
+    private static void clearMark(SQLiteDatabase db,String clip){
+        db.execSQL("DELETE FROM clip_flags WHERE evidence_id=? AND reason=''",new Object[]{clip});
+        db.execSQL("UPDATE clip_flags SET mark='' WHERE evidence_id=?",new Object[]{clip});
     }
 
     static String model(JSONObject args){

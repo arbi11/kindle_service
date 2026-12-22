@@ -34,15 +34,19 @@ final class AttachmentRanking {
     private final List<List<Hit>> groups=new ArrayList<>();
     private int position;
 
-    AttachmentRanking(String query){this(query,Set.of(),Set.of());}
-    AttachmentRanking(String query,Set<String> subject,Set<String> related){
+    AttachmentRanking(String query){this(query,DiscussionMemory.terms(query),Set.of(),Set.of());}
+    AttachmentRanking(String query,Set<String> topics,Set<String> subject,Set<String> related){
         this.query=query.toLowerCase(Locale.ROOT).replace('_',' ');
         this.subject=subject;
         this.related=related;
         targets=locations(this.query);
         requested=!targets.isEmpty()||FILE.matcher(this.query).find();
         multiple=MULTIPLE.matcher(this.query).find();
-        direct=DiscussionMemory.terms(this.query);
+        direct=new LinkedHashSet<>();
+        for(String word:topics){
+            if(word.contains("_"))direct.addAll(DiscussionMemory.terms(word.replace('_',' ')));
+            else direct.add(word);
+        }
         if(requested)direct.removeAll(List.of("attached","uploaded","attachment","file","files","document","documents",
             "summarize","summary","compare","version","versions","latest"));
     }

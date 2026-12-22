@@ -63,10 +63,11 @@ final class ExportText {
             case "transcript" -> "SELECT e.ordinal,e.start,e.end,e.text,e.transcribed,v.model "+
                 "FROM current_evidence e LEFT JOIN transcript_state t ON t.meeting_id=e.meeting_id "+
                 "LEFT JOIN transcript_versions v ON v.id=t.active AND v.meeting_id=e.meeting_id WHERE e.meeting_id=?";
-            case "original" -> "SELECT ordinal,start,text,transcribed FROM evidence WHERE meeting_id=?";
-            case "corrected" -> "SELECT e.ordinal,e.start,coalesce(f.text,e.text) AS text,"+
+            case "original" -> "SELECT e.ordinal,e.start,CASE WHEN g.mark<>'' THEN '' ELSE e.text END AS text,e.transcribed "+
+                "FROM evidence e LEFT JOIN clip_flags g ON g.evidence_id=e.id WHERE e.meeting_id=?";
+            case "corrected" -> "SELECT e.ordinal,e.start,CASE WHEN g.mark<>'' THEN '' ELSE coalesce(f.text,e.text) END AS text,"+
                 "CASE WHEN f.evidence_id IS NULL THEN e.transcribed ELSE 1 END AS transcribed "+
-                "FROM evidence e LEFT JOIN clip_fixes f ON f.evidence_id=e.id WHERE e.meeting_id=?";
+                "FROM evidence e LEFT JOIN clip_fixes f ON f.evidence_id=e.id LEFT JOIN clip_flags g ON g.evidence_id=e.id WHERE e.meeting_id=?";
             default -> throw new IllegalArgumentException("Unknown transcript.");
         };
     }

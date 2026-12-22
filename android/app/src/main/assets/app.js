@@ -17,6 +17,9 @@ const marks={
  prompt:'<path d="M13 3a9 9 0 0 0-9 9c0 1.6.4 3 1.1 4.3L3 21l5.1-1.8a9 9 0 1 0 4.9-16.2"/><path d="M10 9a2.3 2.3 0 1 1 3 2.2c-.8.4-1 .8-1 1.4m0 2.7h.02"/>',
  book:'<path d="M12 6c-3-2-6-2-10-1v14c4-1 7-1 10 1 3-2 6-2 10-1V5c-4-1-7-1-10 1Zm0 0v14"/>',
  impact:'<path d="m3 17 7-7 4 4 7-8m-6 0h6v6"/>',
+ challenge:'<path d="M12 4 2 21h20ZM12 10v4m0 3h.01"/>',
+ angle:'<path d="M5 20v-7a7 7 0 0 1 7-7h8m-4-4 4 4-4 4M5 13a7 7 0 0 0 7 7h8m-4-4 4 4-4 4" transform="translate(0 -1)"/>',
+ person:'<circle cx="12" cy="7" r="4"/><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"/>',
  send:'<path d="M12 20V4m-7 7 7-7 7 7" stroke-width="2.3"/>',
  close:'<path d="M6 6l12 12M6 18 18 6"/>',plus:'<path d="M4 12h16M12 4v16" stroke-width="2.1"/>',
  mic:'<rect x="8.5" y="2.5" width="7" height="12.5" rx="3.5"/><path d="M5 11.5a7 7 0 0 0 14 0m-7 7V22"/>',
@@ -32,7 +35,8 @@ const icon=(name,size=18)=>'<svg aria-hidden="true" width="'+size+'" height="'+s
 
 const pending=new Map(),drafts=new Map(),finishedShares=new Set();let seq=0,home=null,usage=null,project=null,session=null,incoming=null,openSharedProject='',route='',loading=false,polling=false,feedSignature='',controlsSignature='',olderCards=[],olderSegments=[];let noticeTimer;
 const clock=v=>`${Math.floor(Math.max(0,v||0)/60)}:${String(Math.floor(Math.max(0,v||0)%60)).padStart(2,'0')}`;
-const labels={ask:'Ask this',understand:'Understand',relate:'Connection',check:'Check',clarify:'Clarify',commitment:'Commitment'};
+const labels={ask:'Ask this',say:'Say this',observe:'Observe',challenge:'Challenge',clarify:'Clarify',
+ understand:'Explain',relate:'Connect',commitment:'Remember',check:'Check'};
 function notice(message,error=false){clearTimeout(noticeTimer);$('#notice').hidden=!message;$('#notice span').textContent=message;$('#notice').classList.toggle('error',error);}
 function toast(message){notice(message);noticeTimer=setTimeout(()=>{if($('#notice span').textContent===message&&!$('#notice').classList.contains('error'))notice('');},3000);}
 window.nativeReply=(id,packet)=>{
@@ -65,7 +69,10 @@ const date=v=>new Date(v).toLocaleDateString(undefined,{month:'short',day:'numer
 const topics=new Map();
 const shortcuts=[
  ['prompt','Ask next','Suggest a follow-up','What should I ask next?','What should I ask next about this topic?'],
+ ['talk','What to say','A line I can use','What can I say here?','What can I say about this topic?'],
  ['book','Explain','In plain language','Explain the last point in plain language.','Explain this suggestion in plain language.'],
+ ['challenge','Challenge','Test a premise','Which assumption should I challenge?','Which assumption should I challenge about this topic?'],
+ ['spark','Clarify','Spot ambiguity','What should I clarify?','What should I clarify about this topic?'],
  ['impact','Impact','Effect on our project','How does the last point affect our project?','How does this suggestion affect our project?']
 ];
 function setComposer(){
@@ -93,15 +100,16 @@ function renderTopic(){
   <button class="tool" type="button" data-clear-topic aria-label="Remove discussion context">${icon('close')}</button>`:'';
  $('#question').placeholder=topic?'Ask a follow-up…':'Ask about this meeting…';
  document.querySelectorAll('[data-discuss]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.discuss===topic?.id));
+ syncFollowUp();
 }
 let savingTopic=false;
 async function chooseTopic(card){
- if(savingTopic)return;
- const key=route;
+ if(savingTopic||card?.prior_transcript)return;
+ const key=route,revision=session.meeting.transcript_revision;
  savingTopic=true;
  try{
   await api('set_topic',{meeting_id:session.meeting.id,discussion_id:card?.id||''});
-  if(key!==route)return;
+  if(key!==route||revision!==session.meeting.transcript_revision)return;
   $('#meeting-sheet').close();
   if(card)topics.set(key,{id:card.id,title:card.title});else topics.delete(key);
   session.meeting.focus=topics.get(key)||null;contextRevision++;
@@ -151,7 +159,7 @@ function webSources(q){
  }
  return `<div class="web-links">${links.join('')}</div>`;
 }
-function webAnswer(q){
+function webAnswer(q,follow){
  // The server attaches source ranges. Never turn a URL in generated prose
  // into an active link or pass an arbitrary URL to the Android bridge.
  const text=String(q.answer||'');
@@ -171,7 +179,7 @@ function webAnswer(q){
   result+=` <button type="button" class="web-source" data-web-source="${c.index}" data-question-id="${esc(q.id)}"
     aria-label="Open ${esc(c.title||host)} on ${esc(host)}">${esc(host)} ${icon('external',13)}</button>`;
  }
- return '<p>'+result+esc(text.slice(at))+'</p>';
+ return '<p>'+result+esc(text.slice(at))+follow+'</p>';
 }
 async function askQuestion(text){
  if(!text.trim()||savingTopic)return;
@@ -391,7 +399,7 @@ function briefNote(c){
  const detail=c.text?.trim();
  if(!detail||detail===c.title.trim())return '';
  if(c.status!=='resolved'){
-  if(['ask','relate'].includes(c.kind))return '';
+  if(['ask','say','observe','challenge','clarify','relate'].includes(c.kind))return '';
   if(c.kind==='understand'){
    const first=detail.match(/^.{1,150}?[.!?。！？](?=\s|$)/u)?.[0];
    if(first&&first!==c.title.trim())return '<p>'+esc(first)+'</p>';
@@ -405,8 +413,9 @@ function card(c){
  const kind=resolved?'resolved':c.kind;
  const title=resolved?'Resolved':labels[kind]||kind;
  const status=c.human_confirmed?'Confirmed by you':commitment?(c.stage==='agreement'?'Apparent agreement · review':'Request · awaiting agreement'):'';
- const details=[status,c.owner&&'Owner: '+c.owner,c.due&&'Due: '+c.due].filter(Boolean);
- const mark=({resolved:'done',understand:'book',relate:'impact',check:'prompt',commitment:'file'})[kind]||'spark';
+ const details=[c.prior_transcript&&'Earlier transcript',status,c.owner&&'Owner: '+c.owner,c.due&&'Due: '+c.due].filter(Boolean);
+ const mark=({resolved:'done',say:'talk',challenge:'challenge',clarify:'prompt',
+  understand:'book',relate:'impact',check:'prompt',commitment:'file'})[kind]||'spark';
  return `<article class="hint" data-feed-id="note-${id}">
   <div class="note-bar">
    <span class="category ${esc(kind)}">${icon(mark,16)}${esc(title)}</span>
@@ -414,11 +423,11 @@ function card(c){
    <button class="hide-note" data-card="${id}" data-action="dismiss">Dismiss ${icon('close',15)}</button>
   </div>
   <div class="title-line"><h3>${esc(c.title)}</h3>
-   ${home.key_present?`<button class="talk" data-discuss="${id}" aria-pressed="${topics.get(route)?.id===c.id}">${icon('talk',14)}Discuss</button>`:''}
+   ${home.key_present&&!c.prior_transcript?`<button class="talk" data-discuss="${id}" aria-pressed="${topics.get(route)?.id===c.id}">${icon('talk',14)}Discuss</button>`:''}
   </div>
   ${briefNote(c)}
   ${details.length?`<p class="meta">${esc(details.join(' · '))}</p>`:''}
-  ${commitment&&!c.human_confirmed&&c.status==='open'?`<button class="plain" data-card="${id}" data-action="confirm">Confirm my commitment</button>`:''}
+  ${commitment&&!c.prior_transcript&&!c.human_confirmed&&c.status==='open'?`<button class="plain" data-card="${id}" data-action="confirm">Confirm my commitment</button>`:''}
  </article>`;
 }
 function question(q,showTopic){
@@ -426,13 +435,17 @@ function question(q,showTopic){
  const context=showTopic&&q.discussion_title?`<div class="linked">${icon('talk',13)}${esc(q.discussion_title)}</div>`:'';
  const searched=q.web_search&&q.status==='done';
  const badge=searched?`<div class="search-used">${icon('globe',13)}Web searched</div>`:'';
+ const prior=q.prior_transcript?'<div class="meta">Earlier transcript</div>':'';
+ const follow=home.key_present&&!q.prior_transcript&&q===session.questions.at(-1)&&q.status==='done'&&q.answer&&q.can_follow_up!==false?
+  `<button class="plain" data-follow-up="${id}" aria-haspopup="dialog">Follow up ${icon('next',14)}</button>`:'';
  let reply;
- if(searched&&!q.web_links?.length)reply=webAnswer(q);
- else if(q.status==='done'){
+ if(q.prior_transcript&&!q.answer)reply='<p class="muted">No reply was saved.</p>';
+ else if(searched&&!q.web_links?.length)reply=webAnswer(q,follow);
+ else if(q.status==='done'||q.prior_transcript){
   const answer=String(q.answer||'').trim();
   const lead=answer.match(/^.{8,72}?[.!?](?=\s+\S)/u)?.[0]||'';
   const body=lead?`<strong>${esc(lead)}</strong>${esc(answer.slice(lead.length))}`:esc(answer);
-  reply=`<p>${body}${q.citations?.length?'&nbsp;'+sourceCount(q,true):''}</p>${searched?webSources(q):''}`;
+  reply=`<p>${body}${q.citations?.length?'&nbsp;'+sourceCount(q,true):''}${follow}</p>${searched?webSources(q):''}`;
  }else if(q.status==='awaiting_web'){
   reply=`<p class="muted">${esc(q.error||'A web search could help verify this.')}</p>
    <div class="search-actions"><button data-review-web="${id}" ${session.meeting.web_mode==='ask'?'':'disabled'}>${icon('globe',15)}Review search</button>
@@ -441,12 +454,12 @@ function question(q,showTopic){
   reply=`<p class="inline-error">${esc(q.error)}</p><button class="plain" data-retry-question="${id}">${q.web_search?'Retry web search':'Retry question'}</button>`;
  }else reply=`<p class="muted">${q.web_approved||q.web_search?(q.status==='thinking'?'Checking web sources…':'Web search queued…'):q.status==='thinking'?'Thinking…':'Your question is queued…'}</p>`;
  return `<div class="chat user" aria-label="Your question" data-feed-id="${id}">${context}<p>${esc(q.question)}</p></div>
-  <article class="chat answer" data-feed-id="answer-${id}" aria-label="Reply through ${clock(q.elapsed)}">${badge}${reply}</article>`;
+  <article class="chat answer" data-feed-id="answer-${id}" aria-label="Reply through ${clock(q.elapsed)}">${prior}${badge}${reply}</article>`;
 }
 function notes(){
  const cards=[...session.cards,...olderCards].filter(c=>c.status!=='dismissed');
- const active=cards.filter(c=>!c.earlier&&c.status!=='resolved')
-  .sort((a,b)=>(b.timeline_at||b.updated_at)-(a.timeline_at||a.updated_at)).slice(0,5);
+ const active=cards.filter(c=>!c.prior_transcript&&!c.earlier&&c.status!=='resolved')
+  .sort((a,b)=>(b.timeline_at||b.updated_at)-(a.timeline_at||a.updated_at)).slice(0,1);
  const current=new Set(active.map(c=>c.id));
  return {active,earlier:cards.filter(c=>!current.has(c.id)),more:Math.max(0,session.card_total-cards.length)||0};
 }
@@ -517,6 +530,7 @@ function renderFeed(saved){
  el.dataset.view=view;
  el.setAttribute('aria-label',view==='all'?'Meeting timeline':views[view]);
  el.innerHTML=feed();
+ syncFollowUp();
  feedSignature=feedState();
  if(view==='files'){el.scrollTop=target.top||0;return;}
  if(target.follow){el.scrollTop=el.scrollHeight;return;}
@@ -543,7 +557,57 @@ function sheet(name,title,html){
 }
 function showMenu(){
  const {earlier,more}=notes();
- sheet('menu',session.meeting.title,`${meetingTools()}<button class="prompt-choice" data-history>${icon('history')}Earlier suggestions<span>${earlier.length+more}</span></button>`);
+ const m=session.meeting;
+ sheet('menu',m.title,`<button class="prompt-choice" data-intent>${icon('person')}My role and goal<span>${m.user_role||m.user_goal?'Edit':'Set'}</span></button>
+  ${meetingTools()}<button class="prompt-choice" data-history>${icon('history')}Earlier suggestions<span>${earlier.length+more}</span></button>`);
+}
+function showIntent(){
+ const m=session.meeting;
+ sheet('intent','My role and goal',`<form id="intent-form" autocomplete="off">
+  <p class="meta">Both are optional and guide suggestions and replies for this meeting only.</p>
+  <div class="field"><label for="user-role">My role</label>
+   <input id="user-role" name="user_role" maxlength="80" placeholder="e.g. Presenting to a client" value="${esc(m.user_role)}"></div>
+  <div class="field"><label for="user-goal">What I want to achieve</label>
+   <textarea id="user-goal" name="user_goal" maxlength="240" rows="3" placeholder="e.g. Agree on a pilot and who will run it">${esc(m.user_goal)}</textarea></div>
+  <p class="inline-error" role="alert" hidden></p>
+  <button class="wide" type="submit">Save for this meeting</button>
+ </form>`);
+}
+async function saveIntent(form,values){
+ const key=route;
+ const intent={user_role:values.user_role.trim(),user_goal:values.user_goal.trim()};
+ const error=form.querySelector('[role=alert]');
+ error.hidden=true;
+ try{
+  await api('meeting_intent',{meeting_id:session.meeting.id,...intent});
+ }catch(e){
+  if(form.isConnected&&$('#meeting-sheet').open){error.textContent=e.message;error.hidden=false;}
+  else notice(e.message,true);
+  return;
+ }
+ if(key!==route)return;
+ contextRevision++;
+ Object.assign(session.meeting,intent);
+ if(form.isConnected)$('#meeting-sheet').close();
+ toast(intent.user_role||intent.user_goal?'Meeting preferences saved.':'Meeting preferences cleared.');
+}
+// Follow-up prompts refer to the last answer. Don't offer them when the composer
+// is pinned to a different topic or that answer is outside the current file scope.
+function syncFollowUp(){
+ const b=$('#assistant-feed [data-follow-up]');
+ if(b){
+  const q=session.questions.at(-1),topic=topics.get(route);
+  b.hidden=b.dataset.followUp!==q?.id||(q.discussion_id?topic?.id!==q.discussion_id:(topic?.title||'')!==(q.discussion_title||''));
+ }
+ const open=$('#meeting-sheet[open][data-page=follow]');
+ if(open&&(!b||b.hidden||b.dataset.followUp!==open.dataset.reply))open.close();
+}
+function showFollowUp(id){
+ sheet('follow','Follow up',`<div class="shortcuts">
+  <button type="button" class="prompt-choice" data-ask="Go deeper.">${icon('book')}<strong>Go deeper</strong><span>Explore the reasoning</span></button>
+  <button type="button" class="prompt-choice" data-ask="Give me another angle.">${icon('angle')}<strong>Another angle</strong><span>A fresh perspective</span></button>
+ </div>`);
+ $('#meeting-sheet').dataset.reply=id;
 }
 function showHistory(keep=false){
  const {earlier,more}=notes(),el=$('#meeting-sheet');
@@ -661,9 +725,9 @@ async function changeCard(id,action){
  await poll();
 }
 async function loadSegments(before){
- const key=route;
+ const key=route,previous=olderSegments;
  const list=await api('older_transcript',{meeting_id:session.meeting.id,before});
- if(key!==route)return;
+ if(key!==route||previous!==olderSegments)return;
  const anchor=position($('#assistant-feed'));
  olderSegments.push(...list);
  renderFeed({...anchor,follow:false});
@@ -679,6 +743,8 @@ async function loadCards(){
 function handleMeetingClick(b){
  if(b.dataset.layout)return setLayout(b.dataset.layout);
  if(b.id==='meeting-menu')return showMenu();
+ if(b.hasAttribute('data-intent'))return showIntent();
+ if(b.dataset.followUp)return showFollowUp(b.dataset.followUp);
  if(b.id==='prompts')return showPrompts();
  if(b.hasAttribute('data-web'))return allowWeb(b.getAttribute('aria-checked')!=='true');
  if(b.dataset.reviewWeb)return reviewWeb(b.dataset.reviewWeb);
@@ -707,24 +773,36 @@ for(const d of document.querySelectorAll('.sheet')){
   if(e.target===d&&e.clientY<d.getBoundingClientRect().top)d.close();
  });
 }
+// Both polling and local transcript edits replace the meeting. A new preview
+// invalidates paged data, but only a change to the active text resets guidance.
+function adoptMeeting(next,initial=false){
+ const revised=!initial&&session.meeting.transcript_revision!==next.meeting.transcript_revision;
+ if(revised){
+  olderSegments=[];olderCards=[];
+  if(session.meeting.reset_at!==next.meeting.reset_at){
+   allowWeb(false);
+   $('#meeting-sheet[open]:is([data-page=web],[data-page=prompts],[data-page=follow])')?.close();
+  }
+ }
+ session=next;
+ if(savingTopic&&!initial&&!revised)return;
+ const focus=next.meeting.focus;
+ const active=focus&&!focus.prior_transcript&&!next.cards.some(c=>c.id===focus.id&&c.prior_transcript)?focus:null;
+ if(JSON.stringify(topics.get(route)||null)===JSON.stringify(active))return;
+ if(active)topics.set(route,active);else topics.delete(route);
+ if(!initial)renderTopic();
+}
 function refreshMeeting(next){
  const prev=session;
  if(recovery.writing()||prev.meeting.transcript_revision>next.meeting.transcript_revision)return;
- if(prev.meeting.transcript_revision!==next.meeting.transcript_revision||
-    prev.meeting.status!==next.meeting.status){
-  recovery.invalidate();
-  if(prev.meeting.transcript_revision!==next.meeting.transcript_revision)olderSegments=[];
- }
- session=next;meetingStatus();
+ const revised=prev.meeting.transcript_revision!==next.meeting.transcript_revision;
+ if(revised||prev.meeting.status!==next.meeting.status)recovery.invalidate();
+ adoptMeeting(next);meetingStatus();
  if($('#meeting-sheet[open][data-page=menu]')&&(prev.meeting.status!==next.meeting.status||
-    prev.meeting.enhancing!==next.meeting.enhancing||prev.meeting.transcript_revision!==next.meeting.transcript_revision))showMenu();
+    prev.meeting.enhancing!==next.meeting.enhancing||revised))showMenu();
  syncContext();
  if(next.meeting.web_mode!=='ask')allowWeb(false);
- if(!savingTopic&&JSON.stringify(prev.meeting.focus)!==JSON.stringify(next.meeting.focus)){
-  if(next.meeting.focus)topics.set(route,next.meeting.focus);else topics.delete(route);
-  renderTopic();
- }
- if(prev.card_total!==next.card_total||JSON.stringify(prev.cards)!==JSON.stringify(next.cards)){
+ if(revised||prev.card_total!==next.card_total||JSON.stringify(prev.cards)!==JSON.stringify(next.cards)){
   olderCards=[];
   const d=$('#meeting-sheet');
   if(d.open&&d.dataset.page==='menu')showMenu();
@@ -846,9 +924,8 @@ async function load(){if(loading)return;loading=true;const requestedRoute=locati
   if(route==='#settings'){try{usage=await api('usage');}catch{usage=null;}html=settingsPage();}else if(route==='#new')html=projectForm();
   else if(/^#share\/[0-9a-f]{32}$/.test(route)){incoming=await api('shared_item',{id:route.split('/')[1]});html=sharedPage();}
   else if(/^#(project|edit)\/[0-9a-f]{32}$/.test(route)){project=await api('project',{id:route.split('/')[1]});html=route.startsWith('#edit/')?projectForm(project.project):projectPage();}
-  else if(/^#meeting\/[0-9a-f]{32}$/.test(route)){session=await api('meeting',{id:route.split('/')[1]});
+  else if(/^#meeting\/[0-9a-f]{32}$/.test(route)){adoptMeeting(await api('meeting',{id:route.split('/')[1]}),true);
    if(session.meeting.status==='draft')view='files';
-   if(session.meeting.focus)topics.set(route,session.meeting.focus);else topics.delete(route);
    html=meetingPage();}
   else{route='';html=homePage();}
   renderBar();$('#main').className=route.startsWith('#meeting/')?'meeting-main':route.startsWith('#project/')?'project-main':!route?'home-main':'';$('#main').innerHTML=html;$('#main').scrollTop=0;if(route==='#settings')syncSettings($('#settings-form'));setComposer();if(route===openSharedProject&&$('#context-details')){$('#context-details').open=true;openSharedProject='';}if(route.startsWith('#share/'))finishShared();if(route.startsWith('#meeting/')){meetingStatus();renderFeed({follow:true});}
@@ -890,6 +967,7 @@ document.addEventListener('submit',async e=>{e.preventDefault();const form=e.tar
   else if(formId==='link-form'){notice('Reading the shared conversation…');const r=await api('chat_link',{project_id:project.project.id,url:v.url});toast(`${r.title||'Conversation'}${r.messages?' · '+r.messages+' messages':''} added.`);if(form.isConnected)await refreshProjectContext('link');}
   else if(formId==='paste-form'){await api('chat_paste',{project_id:project.project.id,text:v.text});toast('Text added.');if(form.isConnected)await refreshProjectContext('text');}
   else if(formId==='ask-form')await askQuestion(v.question);
+  else if(formId==='intent-form')await saveIntent(form,v);
   else if(formId==='web-form'){
    if(!v.query.trim())return;
    await api('confirm_web',{id:v.id,query:v.query.trim()});
@@ -901,7 +979,7 @@ document.addEventListener('click',async e=>{
  const b=e.target.closest('button');
  if(!b||b.disabled||b.type==='submit'&&b.form||b.hasAttribute('data-close'))return;
  if(b.dataset.context){await changeContext(b.dataset.context);return;}
- const meetingAction=b.matches('#prompts,#meeting-menu,[data-web],[data-review-web],[data-skip-web],[data-web-source],[data-cancel-web],[data-clear-topic],[data-layout],[data-discuss],[data-refs],[data-history],[data-source],[data-card],[data-undo],[data-ask],[data-more-cards],[data-more-transcript]');
+ const meetingAction=b.matches('#prompts,#meeting-menu,[data-intent],[data-follow-up],[data-web],[data-review-web],[data-skip-web],[data-web-source],[data-cancel-web],[data-clear-topic],[data-layout],[data-discuss],[data-refs],[data-history],[data-source],[data-card],[data-undo],[data-ask],[data-more-cards],[data-more-transcript]');
  if(!meetingAction&&!b.matches('[data-start-prepared],[data-file],[data-new-meeting],[data-share-project],[data-share-discard],[data-choose],[data-stop],[data-resume],[data-retry-question],[data-test-connection],[data-clear-key],[data-open-dashboard],[data-refresh-usage]'))return;
  e.preventDefault();
  if(meetingAction&&!b.matches('[data-discuss],[data-clear-topic],[data-skip-web],[data-web-source],[data-card],[data-undo],[data-more-transcript],[data-more-cards],[data-source]')){

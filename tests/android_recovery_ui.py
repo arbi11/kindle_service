@@ -26,16 +26,21 @@ FAKE = BRIDGE.replace('function respond(x) {', r"""
     return {id:'seg_'+meeting.id+'_'+(i+1),ordinal:i+1,start:i*15,end:Math.min(i*15+15,260),
       transcribed:1,reason:text?'speech':i>=15?'empty':'signal',text};
   });
+  Object.assign(clips[8],{reason:'low_input',raw_text:'A <provisional> 4.2 percent increase.'});
+  Object.assign(clips[9],{reason:'echo',raw_text:'Transcribe only audible speech.'});
   Object.assign(meeting,{duration:260,transcript_revision:0,primary:'original',enhancing:false});
+  cards[0].citations=[{id:clips[0].id,quote:clips[0].text}];
+  window.moreCards.push({...cards[0],id:'b'.repeat(32),kind:'commitment',earlier:true,
+    title:'Check the deadline with the reviewer.'});
   function refresh() {
-    const blank=c=>!c.text&&!c.fix;
+    const blank=c=>c.mark==='unreliable'||!c.mark&&!c.text&&!c.fix;
     const gaps=clips.filter(blank);
     meeting.has_fixes=clips.some(c=>!!c.fix);
     meeting.gap_count=gaps.filter((c,i)=>!i||c.start!==gaps[i-1].end).length;
     meeting.gap_seconds=gaps.reduce((total,c)=>total+c.end-c.start,0);
     const current=versions.find(v=>v.id===meeting.primary);
     const rows=current?current.turns.map((turn,i)=>({...turn,transcribed:1,ordinal:i+1,id:'segv_'+current.id+'_'+i})):
-      clips.map(c=>({...c,text:meeting.primary==='corrected'&&c.fix?c.fix:c.text}));
+      clips.map(c=>({...c,text:c.mark?'':meeting.primary==='corrected'&&c.fix?c.fix:c.text}));
     segments.splice(0,segments.length,...rows);
   }
   refresh();
@@ -64,8 +69,13 @@ FAKE = BRIDGE.replace('function respond(x) {', r"""
         return {revision:++meeting.transcript_revision,version:id};
       }
       switch(x.action){
+        case 'mark':
+          getClip(x.clip).mark=x.mark;break;
+        case 'accept':
+          Object.assign(getClip(x.clip),{fix:getClip(x.clip).raw_text,fix_model:'gpt-transcribe'});
+          meeting.primary='corrected';break;
         case 'apply':
-          for(const c of x.changes)Object.assign(getClip(c.id),{fix:c.text,fix_model:x.model});
+          for(const c of x.changes)Object.assign(getClip(c.id),{fix:c.text,fix_model:x.model,mark:''});
           meeting.primary='corrected';break;
         case 'undo':
           for(const id of x.clips)delete getClip(id).fix;
@@ -74,6 +84,10 @@ FAKE = BRIDGE.replace('function respond(x) {', r"""
         case 'rename':
           for(const t of versions.find(v=>v.id===x.version).turns)t.speaker=x.names[t.speaker];break;
         default:throw Error(x.action);
+      }
+      if(x.action!=='rename'||x.version===meeting.primary){
+        meeting.focus=null;meeting.reset_at=Date.now();
+        for(const row of [...cards,...window.moreCards,...questions])row.prior_transcript=true;
       }
       refresh();
       return {revision:++meeting.transcript_revision,primary:meeting.primary};
@@ -128,6 +142,18 @@ def exercise(page, screens, width):
 
     expect(page.locator('.tx-gap-summary')).to_contain_text('2:05')
     check('gaps-summary')
+    page.click('#meeting-menu')
+    page.click('[data-history]')
+    sheet.locator('[data-more-cards]').click()
+    expect(sheet.locator('[data-action=confirm]')).to_have_count(1)
+    page.evaluate('window.goBack()')
+    feed.locator('[data-discuss]').click()
+    expect(page.locator('#topic')).to_contain_text('Who signs off')
+    page.fill('#question', 'Keep this draft')
+    page.click('#prompts')
+    sheet.locator('[data-web]').click()
+    page.evaluate('window.goBack()')
+    expect(page.locator('#prompts[data-web-on]')).to_have_count(1)
     click('gaps')
     gaps = feed.locator('[data-tx=gap]')
     expect(gaps.first).to_have_attribute('aria-expanded', 'true')
@@ -143,6 +169,8 @@ def exercise(page, screens, width):
     assert not uploads()
     expect(gaps).to_have_count(2)
     expect(gaps.first).to_contain_text('02:00–03:30')
+    expect(gaps.first).to_contain_text('Review flagged text')
+    expect(feed).not_to_contain_text('4.2 percent')
     expect(gaps.last).to_contain_text('03:45–04:20')
     expect(feed.locator('.tx-gap input[data-clip]:visible')).to_have_count(6)
     play = feed.locator('.tx-gap [data-tx=play]:visible').first
@@ -188,6 +216,32 @@ def exercise(page, screens, width):
         {'id': clip(11), 'text': 'Please rerun the pilot with a fresh asset tape.'}]
     page.click('[data-layout=all]')
     expect(feed).to_contain_text('Please rerun')
+    # A direct edit replaces session state immediately. History stays readable,
+    # but cannot leak into a new discussion or a commitment on the corrected text.
+    expect(page.locator('#topic')).to_be_hidden()
+    expect(page.locator('#question')).to_have_value('Keep this draft')
+    expect(page.locator('#prompts[data-web-on]')).to_have_count(0)
+    expect(feed.locator('.hint,[data-follow-up]')).to_have_count(0)
+    expect(feed.locator('.chat.answer')).to_contain_text('Earlier transcript')
+    expect(feed.locator('.chat.answer')).to_contain_text('Two balances')
+    page.click('#meeting-menu')
+    page.click('[data-history]')
+    expect(sheet).not_to_contain_text('Check the deadline')
+    sheet.locator('[data-more-cards]').click()
+    expect(sheet).to_contain_text('Check the deadline')
+    expect(sheet.locator('.hint').filter(has_text='Earlier transcript')).to_have_count(4)
+    expect(sheet.locator('[data-discuss],[data-action=confirm]')).to_have_count(0)
+    expect(sheet.locator('[data-action=dismiss]')).to_have_count(4)
+    check('earlier-transcript')
+    sheet.locator('[data-refs]').first.click()
+    expect(page.locator('#passages')).to_contain_text('last quarter')
+    page.evaluate('window.goBack()')
+    sheet.locator('[data-action=dismiss]').first.click()
+    expect(sheet).to_be_hidden()
+    page.click('#undo')
+    expect(feed.locator('.hint')).to_have_count(0)
+    assert not page.evaluate("requests.some(x=>x.op==='ask')")
+    page.fill('#question', '')
     page.click('[data-layout=transcript]')
     version('original')
     expect(feed).not_to_contain_text('Please rerun')
@@ -251,6 +305,43 @@ def exercise(page, screens, width):
     assert batch['clips'] == [clip(n) for n in [9, 10, 11, 12, 13, 14, 16, 17, 18]]
     assert all(x['confirmed'] and x['id'] == mid for x in uploads())
     check('gap-review')
+    click('discard')
+
+    # Review local candidates without a request or any automatic promotion.
+    gaps.first.click()
+    feed.locator(f'[data-tx=clip][data-id="{clip(9)}"]').click()
+    expect(sheet).to_contain_text('Very low input')
+    expect(sheet).to_contain_text('A <provisional> 4.2 percent increase.')
+    expect(sheet.locator('provisional')).to_have_count(0)
+    check('flagged-text')
+    click('accept')
+    expect(feed).to_contain_text('4.2 percent')
+    page.click('[data-layout=all]')
+    expect(feed).to_contain_text('4.2 percent')
+    page.click('[data-layout=transcript]')
+    feed.locator(f'[data-tx=clip][data-id="{clip(9)}"]').click()
+    click('undo')
+    expect(feed).not_to_contain_text('4.2 percent')
+
+    # Exclusions also work on old spoken clips and remain reversible.
+    feed.locator(f'[data-tx=clip][data-id="{clip(1)}"]').click()
+    sheet.locator('[data-mark=unreliable]').click()
+    expect(feed).not_to_contain_text('quarter are ready')
+    expect(gaps.first).to_contain_text('Marked as unreliable')
+    gaps.first.click()
+    feed.locator(f'[data-tx=clip][data-id="{clip(1)}"]').click()
+    click('mark')
+    expect(feed).to_contain_text('quarter are ready')
+    gaps.first.click()
+    feed.locator(f'[data-tx=clip][data-id="{clip(10)}"]').click()
+    expect(sheet).to_contain_text('Possible prompt echo')
+    sheet.locator('[data-mark=no_speech]').click()
+    expect(feed).to_contain_text('Marked as no speech')
+    click('enhance')
+    sheet.locator('input[name=scope][value=gaps]').check()
+    expect(sheet).to_contain_text('1:50')
+    assert len(uploads()) == 3
+    check('confirmed-silence')
 
 
 if __name__ == '__main__':

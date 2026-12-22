@@ -32,7 +32,11 @@ final class TranscriptRecovery {
         for(JSONObject clip:saved){
             boolean included=keys.remove(clip.getString("id"));
             boolean longEnough=clip.getDouble("end")-clip.getDouble("start")>=.09999999;
-            boolean missing=longEnough&&clip.optString("text","").isBlank()&&clip.isNull("fix");
+            // A confirmed silence is excluded from bulk recovery but can
+            // always be selected explicitly. Unreliable text remains a gap.
+            String mark=clip.optString("mark","");
+            boolean missing=longEnough&&(mark.equals("unreliable")||
+                mark.isEmpty()&&clip.optString("text","").isBlank()&&clip.isNull("fix"));
             if((included&&!longEnough)||(gaps&&included!=missing))
                 throw new IllegalStateException("The selection changed. Review the clips and cost again.");
             if(included)selected.add(clip);
