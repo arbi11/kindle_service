@@ -6,6 +6,15 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class AssistantSettingsTest {
+    @Test public void perMeetingAssistantAndDriveChoicesDefaultOnIndependently(){
+        assertEquals(new Store.MeetingOptions(true,true),Store.MeetingOptions.read(J.obj()));
+        assertEquals(new Store.MeetingOptions(true,false),Store.MeetingOptions.read(J.obj("assistant_enabled",false)));
+        assertEquals(new Store.MeetingOptions(false,true),Store.MeetingOptions.read(J.obj("drive_sync",false)));
+        assertEquals(new Store.MeetingOptions(false,false),
+            Store.MeetingOptions.read(J.obj("assistant_enabled",false,"drive_sync",false)));
+        assertThrows(IllegalArgumentException.class,()->Store.MeetingOptions.read(J.obj("assistant_enabled","false")));
+    }
+
     private static final String SOL="gpt-6.2-sol", ASTRA="gpt-6.3-astra", TERRA="gpt-6.1-terra", LUNA="gpt-6-luna";
     private static final AssistantSettings defaults=AssistantSettings.from(Map.of("model",SOL));
     private static JSONObject settings(String first,String a,String second,String b) {

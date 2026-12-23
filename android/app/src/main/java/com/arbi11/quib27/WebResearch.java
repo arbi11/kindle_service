@@ -30,14 +30,17 @@ final class WebResearch {
             "tool_choice","required","max_tool_calls",3,"max_output_tokens",4000);
     }
 
-    static JSONObject search(OpenAI api,String meetingId,AssistantSettings.Choice choice,String query)throws Exception {
+    static JSONObject search(OpenAI api,String meetingId,long epoch,AssistantSettings.Choice choice,String query)throws Exception {
         byte[] data=request(choice,query).toString().getBytes(StandardCharsets.UTF_8);
         HttpsURLConnection connection=api.connection("responses","application/json");
         String id="";
         try {
-            id=api.store.startUsage(meetingId,"web_search",choice.model());
+            id=api.beginAssistant(connection,meetingId,epoch,"web_search",choice.model());
             connection.setFixedLengthStreamingMode(data.length);
-            try(OutputStream out=connection.getOutputStream()){out.write(data);}
+            try(OutputStream out=connection.getOutputStream()){
+                if(!api.store.assistantActive(meetingId,epoch))throw new IOException(MeetingAssistant.OFF);
+                out.write(data);
+            }
             int status=connection.getResponseCode();
             if(status<200||status>=300)
                 throw new IOException("Web search failed. "+api.safeError(OpenAI.read(connection.getErrorStream(),65536),status));
@@ -48,7 +51,7 @@ final class WebResearch {
         }catch(JSONException e){
             throw new IOException("Web search returned an unreadable response.",e);
         }finally{
-            connection.disconnect();
+            api.releaseAssistant(connection);
             api.store.unreportedUsage(id);
         }
     }

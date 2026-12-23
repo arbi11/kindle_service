@@ -4,6 +4,11 @@ A personal assistant for in-person meetings and saved recordings. The Quib
 stores your library on this phone. It uses your OpenAI API account for the
 original transcript and assistant.
 
+**v0.2.18 (version code 20)** adds independent [Assistant controls](#transcription-only-meetings)
+and optional [Google Drive meeting sync](docs/android-v0.2.18.md) for existing
+and new meetings. Turning off the assistant keeps earlier conversations readable.
+Drive sync requires Google Cloud setup and consent on the phone.
+
 **v0.2.17 (version code 19)** automatically converts existing project and
 meeting files to Markdown and rebuilds their search index on this phone.
 Read the [upgrade guide](docs/android-v0.2.17.md), review the
@@ -15,7 +20,7 @@ work without an API key.
 
 ## Update The Quib on your Samsung S24
 
-1. Finish any active meeting before opening the signed 0.2.17 update.
+1. Finish any active meeting before opening the signed 0.2.18 update.
    Keep the existing app installed and open the signed APK from My Files. The Android name
    changed from **quib27** to **The Quib** in v0.2.6.
 2. Choose **Update**. The signed build uses the original package ID
@@ -54,6 +59,26 @@ Tap the source count beside a suggestion or at the end of a reply to see
 supporting quotes. Open a passage to inspect the project text or play a
 recording clip. Scroll up to load older items. The app keeps your place as late
 speech arrives. Tap **Jump to live** to return to the ongoing conversation.
+
+### Transcription-only meetings
+
+In version 0.2.18, **Assistant** and **Sync to Google Drive** are separate switches.
+Both default to on in **New meeting**, **Import recording** and the **⋯** menu.
+A draft keeps its choices when recording starts. Drive requires a separate account connection.
+
+Switch **Assistant** off to stop suggestions, questions, answers and web searches
+for this meeting. The question box disappears. Your current thread stays open.
+You can still read earlier suggestions and replies, open their sources,
+correct the transcript and export the meeting.
+Recording and transcription continue, including normal transcription charges.
+An assistant request already sent may still incur a charge.
+Turning Assistant off also excludes this transcript from automatic lookup as
+background for other meetings. Earlier replies and their references are retained.
+
+Turn it back on to ask about the full transcript and resume suggestions on new clips.
+The app skips the review backlog and leaves interrupted questions for you to retry.
+A pending web search needs fresh confirmation. If Drive sync is on, the transcript
+and saved assistant history still sync, and **Open in ChatGPT** remains available.
 
 ### Find and name a meeting
 
@@ -290,7 +315,10 @@ from the destination phone. **The backup is unencrypted.** Keep it private.
 The backup contains projects, briefs, context, meeting links, recordings,
 files, original transcripts, accepted corrections, saved versions, the primary
 selection, speaker names, discussions, suggestion history, role and goal,
-and held or manually marked clips. Versions 0.2.14 through 0.2.17 write backup format v3,
+and held or manually marked clips. Version 0.2.18 writes backup format v4 with
+each meeting’s Assistant and Google Drive choices. It also reads v1–v3 backups,
+which default both switches to on for each meeting. Signing in and connecting a Drive folder stays
+a separate step on a new phone. Versions 0.2.14 through 0.2.17 write backup format v3,
 read v2 from 0.2.13 and read v1 from 0.2.12. The search index rebuilds on restore. Decisions & next steps, including your edits,
 and detailed retry and coverage records stay on the source phone. API keys, app preferences, usage counters and pending
 shared imports stay on the source device. A missing referenced file stops
@@ -704,6 +732,15 @@ Projects, context, copied recordings, transcripts and notes live in private Andr
 app storage. The app encrypts API keys using Android Keystore and keeps saved
 keys out of the reading UI and Pi agent. Automatic Android backup and device
 transfer are disabled. There is no Quib27 account, hosted database or desktop sync.
+Google Drive sync is optional. Existing and new
+meetings are included by default once you connect. To exclude a meeting before
+the first upload, turn off **Sync to Google Drive** in the meeting’s **⋯** menu
+before connecting, or in **New meeting** before starting. This choice persists
+across reconnects. The project and included meeting names become folder names.
+Each meeting has a **Transcript** Google Doc and a private **Assistant.json**
+file. The JSON keeps suggestions, questions and replies linked by stable IDs.
+These records may quote sensitive information. Sync excludes audio and
+attachments. Disconnecting leaves existing Drive copies in place.
 
 Initial transcription sends the audio clip and a short instruction directly
 to OpenAI. A clip may include the short audio overlap described above.
@@ -768,10 +805,10 @@ python3 build_android.py --debug
 ```
 
 The builder runs the signing checks, agent tests, Android unit tests and release
-lint, then creates `dist/quib27-android-0.2.17-debug.apk`, its SHA-256 file and a build
+lint, then creates `dist/quib27-android-0.2.18-debug.apk`, its SHA-256 file and a build
 record. This development APK is intended for an emulator. Use the signed GitHub
 APK to update the existing phone app. A local signed build with the original
-publisher credentials omits `--debug` and produces `dist/quib27-android-0.2.17.apk`.
+publisher credentials omits `--debug` and produces `dist/quib27-android-0.2.18.apk`.
 The Gradle wrapper is pinned to Gradle 8.13 with its distribution checksum. Build
 products, generated agent assets, API keys and signing files are excluded from Git.
 
@@ -789,7 +826,7 @@ local development APK, then repeat on any signed build before delivery.
 Use the actual APK path and your Chromium executable.
 
 ```sh
-apk=dist/quib27-android-0.2.17-debug.apk
+apk=dist/quib27-android-0.2.18-debug.apk
 for screen in meeting history settings web files export library recovery; do
   python3 "tests/android_${screen}_ui.py" --apk "$apk" \
     --chromium /usr/bin/chromium --screens "artifacts/android-${screen}" || exit 1

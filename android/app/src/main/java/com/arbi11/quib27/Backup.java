@@ -74,6 +74,7 @@ final class Backup {
                         db.endTransaction();
                     }
                     archive.commitFiles();
+                    if(store.app instanceof QuibApp app)app.drive.resume();
                     MarkdownJob.schedule(store.app);
                     return result;
                 }

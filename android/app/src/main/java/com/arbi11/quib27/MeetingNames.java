@@ -3,12 +3,13 @@ package com.arbi11.quib27;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.time.format.FormatStyle;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.json.JSONObject;
 
-/** Title suggestions stay on this device. Never copy private context into a file name. */
+/** Derive display labels locally. Manual exports continue to use the stored title. */
 final class MeetingNames {
     private MeetingNames() {}
     private static final DateTimeFormatter STAMP=DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm",Locale.ROOT);
@@ -24,6 +25,12 @@ final class MeetingNames {
     private static final Pattern SHORT=Pattern.compile("[\\p{L}\\p{M}\\d ’'&()-]{5,56}");
     static String stamp(long start){
         return "Meeting · "+STAMP.format(Instant.ofEpochMilli(start).atZone(ZoneId.systemDefault()));
+    }
+    // Share the exact locale-specific time with the header and opt-in Drive folders.
+    // Preserve the date-bearing title separately for history search and legacy clients.
+    static String timedLabel(long start){
+        return "Meeting · "+DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)
+            .withLocale(Locale.getDefault()).format(Instant.ofEpochMilli(start).atZone(ZoneId.systemDefault()));
     }
     static boolean automatic(JSONObject m){
         if(!"microphone".equals(m.optString("mode")))return false;

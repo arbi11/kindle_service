@@ -25,6 +25,7 @@ BRIDGE = r"""
     discussion_model:'gpt-6.2-sol', discussion_effort:'instant'
   };
   const home = {version:'0.2.7',projects:[],shared:[],active:[],key_present:true,assistant};
+  window.driveState=home.drive={connected:false,pending:0,blocked:0,updated:0,issue:''};
   // The combined assistant entry predates separate billing for suggestions and Q&A.
   // Keep each amount distinct to catch switched labels or accidental double counting.
   window.unpricedWeb = false;
@@ -54,6 +55,17 @@ BRIDGE = r"""
   function respond(x) {
     switch (x.op) {
       case 'home': return home;
+      case 'drive_status': return home.drive;
+      case 'drive_connect':
+        if(!home.drive.connected)Object.assign(home.drive,{connected:true,pending:2});
+        return {};
+      case 'drive_retry':
+        Object.assign(home.drive,{pending:0,blocked:0,updated:Date.now(),issue:''});
+        return {};
+      case 'drive_disconnect':
+        if(window.cancelDisconnect)return {cancelled:true};
+        home.drive.connected=false;
+        return {};
       case 'usage': return usage();
       case 'settings_save':
         if(x.clear_key){home.key_present=false;return home;}
@@ -97,13 +109,15 @@ def exercise(page, screens, width):
 
     def layout(stage):
         overflow = page.evaluate("""() => Array.from(document.querySelectorAll(
-          'html, body, main, #settings-form, #settings-form *, #usage-panel'))
+          'html, body, main, #settings-form, #settings-form *, #usage-panel, #drive-settings, #drive-settings *'))
           .filter(e=>!e.matches('.sr') && e.clientWidth && e.scrollWidth>e.clientWidth+1)
           .map(e=>e.id||e.name||e.tagName)""")
         assert not overflow, (width, stage, overflow)
         assert not errors, errors
         if screens:
             page.locator('main').evaluate('el=>el.scrollTop=0')
+            if stage == 'drive':
+                page.locator('#drive-settings').evaluate('el=>el.scrollIntoView()')
             page.screenshot(path=str(screens / f'{width}-{stage}.png'))
 
     def check_usage(partial=False):
@@ -150,6 +164,36 @@ def exercise(page, screens, width):
     layout('settings')
     key.fill('offline-test')
     expect(test).to_be_disabled()
+    drive = page.locator('#drive-settings')
+    expect(drive).to_contain_text('My Drive → meeting notes')
+    expect(drive).to_contain_text('Sync is on by default for existing and new meetings')
+    expect(drive).to_contain_text('Turn it off for any meeting')
+    expect(drive).to_contain_text('Assistant.json')
+    expect(drive).to_contain_text('suggestions, questions and replies')
+    expect(drive.locator('[data-drive=retry]')).to_have_count(0)
+    drive.get_by_role('button', name='Connect Google Drive').click()
+    expect(drive).to_contain_text('2 pending')
+    page.evaluate("""() => {
+        Object.assign(driveState,{blocked:1,issue:'Check <b>folder</b>'});
+        return poll();
+    }""")
+    expect(drive).to_contain_text('1 blocked')
+    expect(drive).to_contain_text('1 pending')
+    expect(drive).to_contain_text('Check <b>folder</b>')
+    expect(drive.locator('b')).to_have_count(0)
+    drive.get_by_role('button', name='Reconnect').click()
+    drive.get_by_role('button', name='Sync now').click()
+    expect(drive).to_contain_text('Last sync')
+    expect(drive).not_to_contain_text('blocked')
+    layout('drive')
+    page.evaluate('window.cancelDisconnect=true')
+    drive.get_by_role('button', name='Disconnect').click()
+    expect(drive).to_contain_text('Connected')
+    page.evaluate('window.cancelDisconnect=false')
+    drive.get_by_role('button', name='Disconnect').click()
+    expect(drive).to_contain_text('Connect Google Drive')
+    expect(key).to_have_value('offline-test')
+    assert page.evaluate("requests.filter(x=>x.op.startsWith('drive_')).every(x=>Object.keys(x).length===1)")
     key.fill('')
     key.blur()
     expect(test).to_be_enabled()

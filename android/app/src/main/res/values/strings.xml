@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name" translatable="false">The Quib</string>
+    <string name="drive_choose_folder">Choose meeting notes in My Drive</string>
+    <string name="drive_check_folder">Checking the private Drive folder…</string>
 </resources>

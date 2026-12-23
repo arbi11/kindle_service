@@ -12,7 +12,7 @@ import java.util.regex.*;
 
 final class Store extends SQLiteOpenHelper {
     final Context app;
-    Store(Context context){super(context,"quib27.sqlite3",null,11);app=context.getApplicationContext();setWriteAheadLoggingEnabled(true);}
+    Store(Context context){super(context,"quib27.sqlite3",null,15);app=context.getApplicationContext();setWriteAheadLoggingEnabled(true);}
     @Override public void onConfigure(SQLiteDatabase db){db.setForeignKeyConstraintsEnabled(true);}
     @Override public void onCreate(SQLiteDatabase db){
         String[] schema={
@@ -41,6 +41,8 @@ final class Store extends SQLiteOpenHelper {
         ensureMeetingTitles(db);
         upgradeKnowledge(db);
         KnowledgeIndex.upgradeMarkdown(db);
+        DriveQueue.create(db::execSQL);
+        MeetingAssistant.create(db::execSQL);
     }
     @Override public void onUpgrade(SQLiteDatabase db,int oldVersion,int newVersion){
         if(oldVersion<2)createUsage(db);
@@ -60,6 +62,16 @@ final class Store extends SQLiteOpenHelper {
         }
         if(oldVersion<10)upgradeKnowledge(db);
         if(oldVersion<11)KnowledgeIndex.upgradeMarkdown(db);
+        if(oldVersion<12)DriveQueue.create(db::execSQL);
+        else if(oldVersion<13){
+            // A transcript-only development build never obtained permission for private Q&A.
+            // Retain link IDs to reconnect in place, and wait for the new disclosure.
+            db.execSQL("DELETE FROM drive_enabled");
+            db.execSQL("DELETE FROM drive_pending");
+            DriveQueue.addAssistant(db::execSQL);
+        }
+        if(oldVersion>=12&&oldVersion<14)DriveQueue.addMeetingChoice(db::execSQL);
+        if(oldVersion<15)MeetingAssistant.create(db::execSQL);
     }
     private static void upgradeKnowledge(SQLiteDatabase db){
         TranscriptStore.createAttempts(db);
@@ -96,7 +108,7 @@ final class Store extends SQLiteOpenHelper {
             List<String> batch=unique.subList(i,Math.min(i+50,unique.size()));
             String args=String.join(",",Collections.nCopies(batch.size(),"?"));
             for(JSONObject row:rows("SELECT meeting_id,substr(text,1,400) AS speech FROM current_evidence "+
-                "WHERE meeting_id IN ("+args+") AND ordinal<=12 AND transcribed=1 AND length(text)>0 "+
+                "WHERE context_id IS NULL AND meeting_id IN ("+args+") AND ordinal<=12 AND transcribed=1 AND length(text)>0 "+
                 "AND reason IN ('','speech') ORDER BY meeting_id,ordinal",batch.toArray(new String[0]))){
                 String id=row.optString("meeting_id");
                 if(!topics.containsKey(id)){
@@ -109,6 +121,7 @@ final class Store extends SQLiteOpenHelper {
             String topic=topics.get(m.optString("id"));
             J.put(m,"title",topic==null?MeetingNames.stamp(m.optLong("created_at")):topic);
             J.put(m,"timed_title",topic==null);
+            if(topic==null)J.put(m,"timed_label",MeetingNames.timedLabel(m.optLong("created_at")));
             J.put(m,"auto_title",1);
         }
     }
@@ -275,10 +288,20 @@ final class Store extends SQLiteOpenHelper {
     JSONObject one(String sql,String... args){List<JSONObject> list=rows(sql,args);if(list.isEmpty())throw new IllegalArgumentException("That item is no longer available.");return list.get(0);}
     void update(String table,JSONObject values,String where,String... args){ContentValues cv=new ContentValues();for(String key:J.keys(values)){
         Object v=values.opt(key);if(v==null||v==JSONObject.NULL)cv.putNull(key);else if(v instanceof Integer||v instanceof Long)cv.put(key,((Number)v).longValue());else if(v instanceof Number)cv.put(key,((Number)v).doubleValue());else cv.put(key,String.valueOf(v));
-    }db().update(table,cv,where,args);}
+    }db().update(table,cv,where,args);
+        signalDrive(table);
+    }
     void insert(String table,JSONObject values){ContentValues cv=new ContentValues();for(String key:J.keys(values)){
         Object v=values.opt(key);if(v==null||v==JSONObject.NULL)cv.putNull(key);else if(v instanceof Integer||v instanceof Long)cv.put(key,((Number)v).longValue());else if(v instanceof Number)cv.put(key,((Number)v).doubleValue());else cv.put(key,String.valueOf(v));
-    }db().insertOrThrow(table,null,cv);}
+    }db().insertOrThrow(table,null,cv);
+        signalDrive(table);
+    }
+    private void signalDrive(String table){
+        if(app instanceof QuibApp q && q.drive!=null && (table.equals("sessions")||table.equals("projects")||
+            table.equals("cards")||table.equals("questions")||table.equals("events")||table.equals("meeting_guidance")||
+            table.equals("evidence")||table.startsWith("transcript_")||table.startsWith("clip_")))
+            q.drive.changed();
+    }
     AssistantSettings assistant(){
         Map<String,String> settings=new HashMap<>();
         for(JSONObject row:rows("SELECT name,value FROM settings WHERE name IN ('model','discussion_effort','suggestions_model','suggestions_effort')"))
@@ -456,12 +479,23 @@ final class Store extends SQLiteOpenHelper {
         if(!"brief".equals(kind))MarkdownJob.schedule(app);
         return id;
     }
-    synchronized String prepareMeeting(String projectId,String title){
+    record MeetingOptions(boolean drive,boolean assistant){
+        static MeetingOptions read(JSONObject values){
+            return new MeetingOptions(choice(values,"drive_sync"),choice(values,"assistant_enabled"));
+        }
+        private static boolean choice(JSONObject values,String key){
+            if(!values.has(key))return true;
+            if(values.opt(key) instanceof Boolean value)return value;
+            throw new IllegalArgumentException("Check the meeting settings.");
+        }
+    }
+
+    synchronized String prepareMeeting(String projectId,String title,MeetingOptions options){
         project(projectId);
         String id=J.id();
         long now=System.currentTimeMillis();
         insert("sessions",J.obj("id",id,"project_id",projectId,"title",title.isBlank()?MeetingNames.stamp(now):title,
-            "auto_title",title.isBlank()?1:0,"meeting_context",1,"project_context",1,"mode","microphone","status","draft","created_at",now));
+            "auto_title",title.isBlank()?1:0,"drive_sync",options.drive()?1:0,"assistant_enabled",options.assistant()?1:0,"meeting_context",1,"project_context",1,"mode","microphone","status","draft","created_at",now));
         return id;
     }
     synchronized String activatePrepared(String projectId,String meetingId){
@@ -480,12 +514,12 @@ final class Store extends SQLiteOpenHelper {
     synchronized void restoreDraft(String id){
         update("sessions",J.obj("status","draft","capture_active",0),"id=? AND status='starting' AND duration=0",id);
     }
-    synchronized String newSession(String projectId,String title,String mode) {
+    synchronized String newSession(String projectId,String title,String mode,MeetingOptions options) {
         project(projectId);if(!List.of("microphone","import").contains(mode))throw new IllegalArgumentException("Invalid recording mode.");
         if("microphone".equals(mode)&&!rows("SELECT id FROM sessions WHERE capture_active=1").isEmpty())throw new IllegalArgumentException("A meeting is already listening. Stop it first.");
         long now=System.currentTimeMillis();
         String id=J.id();insert("sessions",J.obj("id",id,"project_id",projectId,"title",title.isBlank()?MeetingNames.stamp(now):title.substring(0,Math.min(200,title.length())),
-            "auto_title",title.isBlank()?1:0,"meeting_context",1,"project_context",1,"mode",mode,
+            "auto_title",title.isBlank()?1:0,"drive_sync",options.drive()?1:0,"assistant_enabled",options.assistant()?1:0,"meeting_context",1,"project_context",1,"mode",mode,
             "status","microphone".equals(mode)?"starting":"ready","capture_active","microphone".equals(mode)?1:0,"created_at",now));return id;
     }
     JSONObject addSegment(String meetingId,File file,int rate,int channels,long bytes) {
@@ -530,7 +564,7 @@ final class Store extends SQLiteOpenHelper {
             "segments",J.array(transcriptPage(id,Integer.MAX_VALUE)),
             "question_total",one("SELECT count(*) AS n FROM questions WHERE meeting_id=?",id).optInt("n"),
             "questions",J.array(questionRows(id)),"transcribed_through",one("SELECT coalesce(max(end),0) AS n FROM current_evidence WHERE meeting_id=? AND transcribed=1",id).optDouble("n"),
-            "transcription_pending",one("SELECT count(*) AS n FROM evidence WHERE meeting_id=? AND transcribed=0",id).optInt("n"),"pending",one("SELECT count(*) AS n FROM evidence WHERE meeting_id=? AND reviewed=0",id).optInt("n"));}
+            "transcription_pending",one("SELECT count(*) AS n FROM evidence WHERE meeting_id=? AND transcribed=0",id).optInt("n"),"pending",one("SELECT count(*) AS n FROM evidence WHERE meeting_id=? AND (transcribed=0 OR reviewed=0)",id).optInt("n"));}
     List<JSONObject> transcriptPage(String id,int before){
         // Imports are decoded faster than real time. Their segment end offsets
         // are recording positions, not wall-clock times later than the import.
@@ -594,7 +628,10 @@ final class Store extends SQLiteOpenHelper {
     }
     private static final String QUESTIONS="SELECT q.*,(SELECT summary FROM question_coverage WHERE question_id=q.id) AS audio_coverage,d.after_data AS discussion,d.card_id AS discussion_id FROM questions q "+
         "LEFT JOIN events d ON d.id=q.id AND d.origin='discussion' ";
-    List<JSONObject> queuedQuestions(){return rows(QUESTIONS+"WHERE q.status='queued' ORDER BY q.created_at,q.rowid LIMIT 1");}
+    List<JSONObject> queuedQuestions(){
+        return rows(QUESTIONS+"JOIN sessions m ON m.id=q.meeting_id AND m.assistant_enabled=1 "+
+            "WHERE q.status='queued' ORDER BY q.created_at,q.rowid LIMIT 1");
+    }
     List<JSONObject> questionRows(String id){
         return questionRows(id,"","");
     }
@@ -624,7 +661,24 @@ final class Store extends SQLiteOpenHelper {
     private String webMode(String meetingId){
         return one("SELECT p.web_mode FROM projects p JOIN sessions s ON s.project_id=p.id WHERE s.id=?",meetingId).optString("web_mode");
     }
+    long assistantEpoch(String mid){
+        return one("SELECT CASE WHEN assistant_enabled=1 THEN assistant_epoch ELSE -1 END AS epoch "+
+            "FROM sessions WHERE id=?",mid).optLong("epoch",-1);
+    }
+    boolean assistantActive(String mid,long epoch){
+        return epoch>=0&&!rows("SELECT 1 FROM sessions WHERE id=? AND assistant_enabled=1 AND assistant_epoch=?",
+            mid,String.valueOf(epoch)).isEmpty();
+    }
+    synchronized void setMeetingAssistant(String mid,boolean enabled){
+        // The switch, queued requests and skipped review work change in one SQLite statement.
+        session(mid);
+        update("sessions",J.obj("assistant_enabled",enabled?1:0),"id=?",mid);
+    }
+    private void requireAssistant(String meetingId){
+        if(assistantEpoch(meetingId)<0)throw new IllegalStateException(MeetingAssistant.OFF);
+    }
     void requireWeb(String meetingId){
+        requireAssistant(meetingId);
         if(!"ask".equals(webMode(meetingId)))throw new IllegalArgumentException("Web search is off for this project.");
     }
     String webLink(String meetingId,String questionId,int index)throws JSONException {
@@ -662,6 +716,7 @@ final class Store extends SQLiteOpenHelper {
         if(db().update("questions",changes,"id=? AND meeting_id=? AND web_allowed=1 AND web_approved=0 AND status='awaiting_web'",
                 new String[]{id,meetingId})!=1)
             throw new IllegalArgumentException("This search is no longer pending.");
+        signalDrive("questions");
     }
     synchronized boolean canResearch(String id,String meetingId){
         return "ask".equals(webMode(meetingId))&&!rows("SELECT id FROM questions WHERE id=? AND meeting_id=? "+
@@ -684,8 +739,10 @@ final class Store extends SQLiteOpenHelper {
         }
         db().execSQL("UPDATE questions SET error=?,status=CASE WHEN web_approved=1 THEN 'awaiting_web' ELSE 'error' END,"+
             "web_approved=0 WHERE id=? AND status IN ('queued','thinking')",new Object[]{message,qid});
+        signalDrive("questions");
     }
     synchronized boolean retryQuestion(JSONObject q){
+        requireAssistant(q.optString("meeting_id"));
         boolean web=q.optInt("web_search")==1;
         if(q.optInt("web_approved")==1)throw new IllegalArgumentException("Review the search before retrying.");
         if(web)requireWeb(q.optString("meeting_id"));
@@ -693,9 +750,11 @@ final class Store extends SQLiteOpenHelper {
         values.put("status","queued");values.put("error","");
         if(db().update("questions",values,"id=? AND status='error'",new String[]{q.optString("id")})!=1)
             throw new IllegalArgumentException("This question is already being processed or answered.");
+        signalDrive("questions");
         return web;
     }
     synchronized String ask(String id,String question,String discussionId,boolean web){
+        requireAssistant(id);
         if(question.isBlank()||question.length()>2000)throw new IllegalArgumentException("Ask a question up to 2,000 characters.");
         SQLiteDatabase database=db();database.beginTransaction();
         try {
@@ -844,13 +903,21 @@ final class Store extends SQLiteOpenHelper {
     }
 
     // Keep the permission snapshot on the device, separate from the model payload.
-    record Prompt(String meetingId,FileAccess access,JSONObject payload,long resetAt,String briefId) {}
+    record Prompt(String meetingId,FileAccess access,JSONObject payload,long resetAt,String briefId,long assistantEpoch) {}
     private Prompt prompt(JSONObject meeting,JSONObject project,FileAccess access,JSONObject payload){
         J.put(payload,"source_access",access.report(meeting,payload));
-        return new Prompt(meeting.optString("id"),access,payload,meeting.optLong("reset_at"),project.optString("brief_source_id"));
+        return new Prompt(meeting.optString("id"),access,payload,meeting.optLong("reset_at"),project.optString("brief_source_id"),meeting.optLong("assistant_epoch"));
     }
     synchronized boolean stillAllowed(Prompt prompt){
         JSONObject m=session(prompt.meetingId());
+        if(m.optInt("assistant_enabled")!=1||m.optLong("assistant_epoch")!=prompt.assistantEpoch())return false;
+        // A past meeting can be switched off after it was selected as project evidence.
+        Set<String> prior=new HashSet<>();
+        for(JSONObject row:J.list(prompt.payload().optJSONArray("evidence"))){
+            if("past_meeting".equals(row.optString("source_kind")))prior.add(row.optString("source_group"));
+        }
+        if(!prior.isEmpty()&&one("SELECT count(*) AS n FROM sessions WHERE assistant_enabled=1 AND id IN ("+
+            String.join(",",Collections.nCopies(prior.size(),"?"))+")",prior.toArray(new String[0])).optInt("n")!=prior.size())return false;
         return m.optLong("reset_at")==prompt.resetAt()&&m.optString("user_role").equals(prompt.payload().optString("user_role"))&&
             m.optString("user_goal").equals(prompt.payload().optString("user_goal"))&&
             project(m.optString("project_id")).optString("brief_source_id").equals(prompt.briefId())&&
@@ -872,7 +939,7 @@ final class Store extends SQLiteOpenHelper {
         AttachmentRanking files=new AttachmentRanking(speech);
         KnowledgeIndex.search(this,access,files,Set.of(),files::consider);
         List<JSONObject> pool=rows("SELECT e.id,e.text,e.role,e.locator,e.meeting_id,c.title AS source_title,c.kind AS source_kind,c.id AS source_group FROM evidence e JOIN sources c ON c.id=e.context_id WHERE e.project_id=? AND c.kind='brief' AND c.id=(SELECT brief_source_id FROM projects WHERE id=?) ORDER BY c.created_at,e.ordinal",projectId,projectId);
-        pool.addAll(rows("SELECT e.id,e.text,e.role,e.locator,e.meeting_id,s.title AS source_title,'past_meeting' AS source_kind,s.id AS source_group FROM current_evidence e JOIN sessions s ON s.id=e.meeting_id WHERE e.project_id=? AND s.id!=? AND s.created_at<? AND e.transcribed=1 AND length(e.text)>0 ORDER BY s.created_at DESC,e.ordinal LIMIT 1500",projectId,meetingId,String.valueOf(meeting.optLong("created_at"))));
+        pool.addAll(rows("SELECT e.id,e.text,e.role,e.locator,e.meeting_id,s.title AS source_title,'past_meeting' AS source_kind,s.id AS source_group FROM current_evidence e JOIN sessions s ON s.id=e.meeting_id WHERE e.project_id=? AND s.id!=? AND s.assistant_enabled=1 AND s.created_at<? AND e.transcribed=1 AND length(e.text)>0 ORDER BY s.created_at DESC,e.ordinal LIMIT 1500",projectId,meetingId,String.valueOf(meeting.optLong("created_at"))));
         Map<String,Integer> frequency=new HashMap<>();for(JSONObject e:pool)for(String word:tokens(e.optString("text")))frequency.merge(word,1,Integer::sum);
         Map<String,Double> scores=new HashMap<>();for(JSONObject e:pool){double score=0;for(String word:tokens(e.optString("text")))if(query.contains(word))score+=1.0/frequency.get(word);scores.put(e.optString("id"),score);}
         List<JSONObject> ranked=new ArrayList<>(pool);ranked.removeIf(e->scores.get(e.optString("id"))<=0);ranked.sort((a,b)->Double.compare(scores.get(b.optString("id")),scores.get(a.optString("id"))));
@@ -947,7 +1014,7 @@ final class Store extends SQLiteOpenHelper {
             "WHERE e.project_id=? AND c.kind='brief' AND c.id=? ORDER BY e.rowid",projectId,project.optString("brief_source_id"));
         scanDiscussion(memory,false,"SELECT e.id,e.text,e.role,e.locator,e.meeting_id,s.title,'past_meeting',s.id "+
             "FROM current_evidence e JOIN sessions s ON s.id=e.meeting_id AND s.project_id=e.project_id "+
-            "WHERE e.project_id=? AND s.id!=? AND s.created_at<? AND e.transcribed=1 AND length(e.text)>0 "+
+            "WHERE e.project_id=? AND s.id!=? AND s.assistant_enabled=1 AND s.created_at<? AND e.transcribed=1 AND length(e.text)>0 "+
             "ORDER BY s.created_at DESC,e.ordinal DESC",projectId,meetingId,String.valueOf(meeting.optLong("created_at")));
 
         Set<String> query=memory.query();

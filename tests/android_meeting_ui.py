@@ -95,6 +95,13 @@ BRIDGE = r"""
     });
     meetings[0].duration = 582;
   };
+  const transcriptUrl='https://docs.google.com/document/d/testDoc123_ExampleMeetingLink-forUiDemoOnly0000/edit';
+  const assistantUrl='https://drive.google.com/file/d/testDoc456_ExampleAssistantLink-forUiDemoOnly00/view';
+  window.drivePrompt='Use Google Drive to read this meeting transcript.\n\n'+transcriptUrl+'\n\n'+
+    'Reopen it for each question. Report the latest speech timestamp, cite relevant times and flag gaps. If you can’t read it, tell me.';
+  window.bothPrompt='Read both Google Drive files before each answer.\n\n'+
+    'Transcript · meeting speech\n'+transcriptUrl+'\n\nAssistant.json · private suggestions and Q&A\n'+assistantUrl+'\n\n'+
+    'Report the latest speech timestamp. Cite times and flag gaps or missing files. Keep assistant ideas separate from what was said.';
   function respond(x) {
     switch (x.op) {
       case 'home': return {key_present:true, shared:[], active:[], projects:[
@@ -108,13 +115,30 @@ BRIDGE = r"""
          detail:'{"format":"claude-json","messages":10}'}
       ]};
       case 'start':
+        window.driveState={connected:false,enabled:x.drive_sync!==false};
         meetings.unshift({id:'0'.repeat(32), title:x.title, project_id:pid,
+          assistant_enabled:Number(x.assistant_enabled!==false),
           created_at:started, duration:522, status:'listening', capture_active:1});
         return {meeting_id:meetings[0].id};
+      case 'meeting_assistant': {
+        if (x.meeting_id!==meetings[0].id || typeof x.enabled!=='boolean') throw Error('Wrong assistant preference');
+        meetings[0].assistant_enabled=Number(x.enabled);
+        return {enabled:x.enabled};
+      }
+      case 'drive_meeting':
+        if (x.meeting_id!==meetings[0].id || typeof x.enabled!=='boolean') throw Error('Wrong meeting preference');
+        return Object.assign(window.driveState,{enabled:x.enabled});
+      case 'drive_prompt': return window.driveState.assistant_available
+        ? {prompt:window.bothPrompt,has_assistant:true}
+        : {prompt:window.drivePrompt,has_assistant:false};
+      case 'drive_open':
+      case 'drive_open_assistant':
+      case 'drive_copy_prompt':
+      case 'drive_copy': return {};
       case 'meeting': {
         const shown = cards.filter(c => c.status !== 'dismissed');
         const waiting = segments.filter(s => !s.transcribed).length;
-        return {meeting:{focus:null,web_mode:project.web_mode,meeting_context:1,project_context:0,
+        return {drive:window.driveState,meeting:{focus:null,web_mode:project.web_mode,meeting_context:1,project_context:0,
           ...meetings.find(m=>m.id===x.id)},files:[],project_file_count:1,questions:questions.slice(-40),
           question_total:questions.length,cards:shown,
           card_total:shown.length+window.moreCards.filter(c=>c.status!=='dismissed').length, segments:segments.slice(-50).reverse(),
@@ -172,6 +196,14 @@ BRIDGE = r"""
   window.NativeHost = {route(){}, request(id, payload) {
     const x = JSON.parse(payload);
     window.requests.push(x);
+    if (x.op==='meeting_assistant' && window.failAssistant) {
+      window.failAssistant=false;
+      return queueMicrotask(()=>window.nativeReply(id, {ok:false,error:'Could not save assistant preference'}));
+    }
+    if (x.op==='drive_meeting' && window.failDrive) {
+      window.failDrive=false;
+      return queueMicrotask(()=>window.nativeReply(id, {ok:false,error:'Could not save Drive preference'}));
+    }
     if (x.op==='meeting_intent' && window.failIntent) {
       window.failIntent=false;
       return queueMicrotask(()=>window.nativeReply(id, {ok:false,error:'Could not save role'}));
@@ -279,9 +311,41 @@ def exercise(page, screens, width):
     page.click('#back')
     projects.first.click()
     page.click('[data-new-meeting]')
+    new_sync = page.locator('#listen-form').get_by_role('switch', name='Sync to Google Drive')
+    new_assistant = page.locator('#listen-form').get_by_role('switch', name='Assistant', exact=True)
+    expect(new_assistant).to_be_checked()
+    new_assistant.click()
+    expect(new_assistant).not_to_be_checked()
+    expect(new_sync).to_be_checked()
+    new_sync.click()
+    expect(new_sync).not_to_be_checked()
+    page.click('#cancel-start')
+    page.click('[data-new-meeting]')
+    expect(new_sync).to_be_checked()
+    expect(new_assistant).to_be_checked()
     page.fill('#meeting-title', 'Tape review')
+    if width == 740:
+        new_assistant.click()
+    if width == 320:
+        new_sync.click()
+    check('new-meeting')
     page.click('#listen-form [type=submit]')
     expect(page.locator('[data-stop]')).to_be_visible()
+    expected_start = {'op':'start', 'project_id':'1'*32, 'title':'Tape review'}
+    if width == 320:
+        expected_start['drive_sync'] = False
+    assistant = page.locator('#meeting-sheet').get_by_role('switch', name='Assistant', exact=True)
+    if width == 740:
+        expected_start['assistant_enabled'] = False
+        expect(page.locator('#composer')).to_be_hidden()
+        expect(feed.locator('[data-discuss]')).to_have_count(0)
+        expect(feed.locator('.transcript')).to_have_count(3)
+        page.click('#meeting-menu')
+        expect(assistant).to_have_attribute('aria-checked','false')
+        assistant.click()
+        expect(assistant).to_have_attribute('aria-checked','true')
+        page.click('#meeting-sheet [data-close]')
+    assert page.evaluate("requests.find(x=>x.op==='start')") == expected_start
     view('all', 'all')
     assert not page.evaluate("requests.some(x=>x.op==='meeting_intent')")
     order = feed.locator('.transcript,.chat,.hint').evaluate_all("""els=>els.map(e=>
@@ -293,6 +357,166 @@ def exercise(page, screens, width):
         view(tab, tab)
     tools.locator('[data-layout=assistant]').click()
     page.click('#meeting-menu')
+    drive = page.locator('#meeting-drive')
+    sync = drive.get_by_role('switch', name='Sync to Google Drive', exact=True)
+    links = drive.get_by_role('button')
+    expected_drive = []
+
+    def check_drive(op=None, **values):
+        if op:
+            expected_drive.append({'op': op, 'meeting_id': '0'*32, **values})
+        assert page.evaluate("requests.filter(x=>x.op.startsWith('drive_'))") == expected_drive
+
+    # A user can exclude a meeting even before granting Drive access.
+    expect(links).to_have_count(0)
+    if width == 320:
+        expect(sync).to_have_attribute('aria-checked', 'false')
+        sync.click()
+        check_drive('drive_meeting', enabled=True)
+    expect(sync).to_have_attribute('aria-checked', 'true')
+    expect(drive).to_contain_text('Connect Drive in Settings')
+    sync.click()
+    check_drive('drive_meeting', enabled=False)
+    expect(sync).to_have_attribute('aria-checked', 'false')
+    page.evaluate('poll()')
+    expect(sync).to_have_attribute('aria-checked', 'false')
+    sync.click()
+    check_drive('drive_meeting', enabled=True)
+    page.evaluate("""() => {
+        window.driveState={connected:true,pending:true,available:false,assistant_available:false,issue:'',updated:0};
+        return poll();
+    }""")
+    expect(drive).to_contain_text('Sync pending')
+    expect(sync).to_have_attribute('aria-checked', 'true')
+    expect(links).to_have_count(0)
+    page.evaluate("""() => {
+        Object.assign(driveState,{pending:false,available:true,updated:Date.now()});
+        return poll();
+    }""")
+    expect(drive).to_contain_text('Last sync')
+    expect(drive.get_by_role('button', name='Copy link')).to_have_count(0)
+    assistant_link = drive.get_by_role('button', name='Open Assistant.json in Drive')
+    expect(assistant_link).to_have_count(0)
+    sheet = page.locator('#meeting-sheet')
+    preview = page.locator('#meeting-sheet[data-page=chatgpt]')
+    field = preview.locator('textarea#chatgpt-prompt')
+    single, both = page.evaluate('[window.drivePrompt,window.bothPrompt]')
+    def show_prompt(prompt):
+        drive.get_by_role('button', name='Open in ChatGPT').click()
+        expect(field).to_be_visible()
+        expect(field).not_to_be_editable()
+        assert field.evaluate('el=>el.readOnly')
+        assert field.input_value() == prompt
+        check_drive('drive_prompt')
+
+    def copy_from_preview(label, op, **values):
+        preview.get_by_role('button', name=label, exact=True).click()
+        expect(sheet).to_be_hidden()
+        check_drive(op, **values)
+        page.click('#meeting-menu')
+
+    # A new private file becoming available must not expand an already reviewed preview.
+    check_drive()
+    show_prompt(single)
+    copy_from_preview('Copy prompt', 'drive_copy_prompt', prompt=single)
+    show_prompt(single)
+    page.evaluate('() => { driveState.assistant_available=true; return poll(); }')
+    expect(field).to_have_value(single)
+    expect(preview.get_by_role('button', name='Copy links')).to_have_count(0)
+    check_drive()
+    copy_from_preview('Copy link', 'drive_copy', has_assistant=False)
+
+    # Only opening the preview again includes the private assistant conversation.
+    expect(assistant_link).to_be_visible()
+    page.evaluate("notice('')")
+    check('drive')
+    expect(assistant).to_have_attribute('aria-checked','true')
+    page.evaluate('window.failAssistant=true')
+    assistant.click()
+    expect(sheet.get_by_role('alert')).to_have_text('Could not save assistant preference')
+    expect(assistant).to_have_attribute('aria-checked','true')
+    assistant.click()
+    expect(assistant).to_have_attribute('aria-checked','false')
+    expect(sheet.get_by_role('alert')).to_have_count(0)
+    expect(sync).to_have_attribute('aria-checked','true')
+    expect(assistant_link).to_be_visible()
+    expect(drive.get_by_role('button',name='Open in ChatGPT')).to_be_visible()
+    check('assistant-off')
+    sheet.locator('[data-close]').click()
+    page.evaluate('poll()')
+    expect(page.locator('#composer')).to_be_hidden()
+    expect(page.locator('#ask-form,#prompts,[data-discuss],[data-follow-up]')).to_have_count(0)
+    expect(feed.locator('.chat.answer')).to_have_count(1)
+    expect(feed.locator('.hint')).to_have_count(3)
+    expect(feed.locator('[data-action=dismiss]')).to_have_count(3)
+    expect(page.locator('[data-stop]')).to_be_visible()
+    tools.locator('[data-layout=transcript]').click()
+    expect(feed.locator('.transcript')).to_have_count(3)
+    check('transcription-only')
+    tools.locator('[data-layout=assistant]').click()
+    page.click('#meeting-menu')
+    expect(assistant).to_have_attribute('aria-checked','false')
+    assistant.click()
+    expect(assistant).to_have_attribute('aria-checked','true')
+    expect(question).to_be_visible()
+    assert page.evaluate("requests.filter(x=>x.op==='meeting_assistant').slice(-2)") == [
+        {'op':'meeting_assistant','meeting_id':'0'*32,'enabled':False},
+        {'op':'meeting_assistant','meeting_id':'0'*32,'enabled':True}]
+    page.evaluate("window.failDrive=true")
+    sync.click()
+    check_drive('drive_meeting', enabled=False)
+    expect(drive.get_by_role('alert')).to_have_text('Could not save Drive preference')
+    expect(sync).to_have_attribute('aria-checked', 'true')
+    sync.click()
+    check_drive('drive_meeting', enabled=False)
+    expect(sync).to_have_attribute('aria-checked', 'false')
+    expect(drive.get_by_role('alert')).to_have_count(0)
+    # The native data still has links. While off, the UI must suppress all of them.
+    expect(links).to_have_count(0)
+    expect(drive).to_contain_text('Existing copies stay in Drive')
+    check('drive-off')
+    sheet.locator('[data-close]').click()
+    page.evaluate('poll()')
+    page.click('#meeting-menu')
+    expect(sync).to_have_attribute('aria-checked', 'false')
+    expect(links).to_have_count(0)
+    sync.click()
+    check_drive('drive_meeting', enabled=True)
+    expect(assistant_link).to_be_visible()
+    show_prompt(both)
+    check('chatgpt')
+    assert field.evaluate('el=>el.scrollHeight<=el.clientHeight+1'), 'Prompt should fit on the test screens'
+    page.evaluate('() => { driveState.pending=true; return poll(); }')
+    expect(preview.locator('#prompt-sync')).to_contain_text('Sync pending')
+    expect(field).to_have_value(both)
+    page.evaluate('() => { driveState.pending=false; return poll(); }')
+    expect(preview.locator('#prompt-sync')).to_be_empty()
+    field.select_text()
+    assert field.evaluate('el=>el.value.slice(el.selectionStart,el.selectionEnd)') == both
+    check_drive()
+    preview.locator('[data-close]').click()
+    expect(sheet).to_be_hidden()
+    check_drive()
+
+    page.click('#meeting-menu')
+    show_prompt(both)
+    copy_from_preview('Copy prompt', 'drive_copy_prompt', prompt=both)
+    show_prompt(both)
+    copy_from_preview('Copy links', 'drive_copy', has_assistant=True)
+    assistant_link.click()
+    expect(sheet).to_be_hidden()
+    check_drive('drive_open_assistant')
+    page.click('#meeting-menu')
+    drive.get_by_role('button', name='Open transcript in Drive').click()
+    expect(sheet).to_be_hidden()
+    check_drive('drive_open')
+    page.click('#meeting-menu')
+    show_prompt(both)
+    page.evaluate('() => { driveState.enabled=false; return poll(); }')
+    expect(sheet).to_be_hidden()
+    page.evaluate('() => { window.driveState={connected:false}; return poll(); }')
+    page.click('#meeting-menu')
+    expect(links).to_have_count(0)
     page.click('[data-intent]')
     role, goal = 'Presenter & lead', 'Agree who will run the pilot.'
     page.fill('#user-role', role)
@@ -385,6 +609,18 @@ def exercise(page, screens, width):
         '9'*32, '', 'e'*32, '', '9'*32]
     assert not page.evaluate("requests.some(x=>x.op==='ask')"), 'Draft sent without a user submit'
     check('discuss')
+    # Switching off keeps this thread selected without showing unrelated replies.
+    page.click('#meeting-menu')
+    assistant.click()
+    sheet.locator('[data-close]').click()
+    expect(question).to_have_count(0)
+    expect(feed.locator('.chat.answer')).to_have_count(0)
+    expect(feed.locator('.hint')).to_have_count(1)
+    page.click('#meeting-menu')
+    assistant.click()
+    sheet.locator('[data-close]').click()
+    expect(question).to_have_value(draft)
+    expect(page.locator('#topic')).to_contain_text('Who signs off')
     page.click('#ask-form [type=submit]')
     expect(feed).to_contain_text(draft)
     sent = page.evaluate("requests.filter(x=>x.op==='ask')")
@@ -442,6 +678,27 @@ def exercise(page, screens, width):
     expect(tools.locator('[data-layout=assistant]')).to_have_attribute('aria-pressed','true')
     expect(feed.locator('.chat.answer')).to_have_count(2)
     expect(feed.locator('.hint')).to_have_count(1)
+    # While off, read the same thread, return to history and reopen it.
+    page.click('#meeting-menu')
+    assistant.click()
+    expect(assistant).to_have_attribute('aria-checked', 'false')
+    sheet.locator('[data-close]').click()
+    page.evaluate('poll()')
+    expect(question).to_have_count(0)
+    expect(feed).to_contain_text(follow_up)
+    expect(feed.locator('.chat.answer [data-refs]')).to_have_count(2)
+    expect(follow).to_have_count(0)
+    page.click('#back')
+    expect(feed.locator('.chat.answer')).to_have_count(3)
+    feed.locator('.chat.user button.linked').first.click()
+    expect(feed.locator('.chat.answer')).to_have_count(2)
+    expect(feed).to_contain_text(follow_up)
+    check('read-only-thread')
+    page.click('#meeting-menu')
+    assistant.click()
+    sheet.locator('[data-close]').click()
+    expect(follow).to_have_count(1)
+    assert page.evaluate("requests.filter(x=>x.op==='ask')") == sent
     feed.locator('[data-action=dismiss]').click()
     expect(feed.locator('.hint')).to_have_count(2)
     expect(page.locator('#topic')).to_be_hidden()

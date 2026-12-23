@@ -31,6 +31,7 @@ final class RetryPolicy {
         savedRetries = 0;
     }
     synchronized void clearDiscussion() { failures.remove(Lane.DISCUSSION); }
+    synchronized void clearReview() { failures.remove(Lane.REVIEW); }
     synchronized boolean blocked(Lane lane) { return failures.containsKey(lane); }
     synchronized boolean waitingForTranscript() {
         Failure failure = failures.get(Lane.TRANSCRIBE);

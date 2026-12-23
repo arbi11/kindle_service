@@ -57,6 +57,21 @@ public final class ListeningService extends Service {
         return service!=null&&(service.importing||service.capturing||service.lanes.busy()||
             !service.meetingId.isEmpty()&&!service.paused);
     }
+    // Called from the native query worker, never from the capture thread. A
+    // saved meeting can have an active discussion while a different one records.
+    static void assistantChanged(String id){
+        ListeningService service=instance;
+        if(service==null||service.destroyed||service.api==null)return;
+        service.main.post(()->{
+            if(service.destroyed)return;
+            if(service.processAudio&&id.equals(service.meetingId)){
+                service.retries.clearReview();
+                service.refreshError(id);
+            }
+            service.schedule();
+        });
+        service.api.cancelStaleAssistant(id);
+    }
     @Override public int onStartCommand(Intent intent,int flags,int startId){
         if(intent==null){stopSelf();return START_NOT_STICKY;}
         String action=intent.getAction(),id=intent.getStringExtra("meeting_id");
@@ -93,7 +108,7 @@ public final class ListeningService extends Service {
                 // or unintentionally mark a pending import as analysed.
                 if(meetingId.isEmpty())meetingId=id;
                 retries.clearDiscussion();
-                if(WAKE.equals(action)&&id.equals(meetingId)&&recorder!=null){
+                if(WAKE.equals(action)&&session.optInt("assistant_enabled")==1&&id.equals(meetingId)&&recorder!=null){
                     flushCapture=true;
                     // A pending speech upload must not block a file question indefinitely.
                     main.postDelayed(()->{if(id.equals(meetingId))schedule();},4500);
@@ -101,7 +116,8 @@ public final class ListeningService extends Service {
             }
             int type=ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC;
             if(START.equals(action)||recorder!=null)type|=ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
-            startForeground(NOTICE,notification(START.equals(action)?"Listening through the microphone":"Preparing your assistant",START.equals(action)||capturing),type);
+            startForeground(NOTICE,notification(START.equals(action)?"Listening through the microphone":
+                asking?"Preparing your assistant":"Processing the recording",START.equals(action)||capturing),type);
             lock.acquire(6*60*60*1000L+60000);
             if(RESUME.equals(action)&&!capturing&&session.optInt("capture_active")==0){
                 try{Wav.recover(store,id);}catch(Exception failure){throw new IOException(Store.UNSAVED_TAIL);}
@@ -209,7 +225,7 @@ public final class ListeningService extends Service {
                     capturing=false;
                     if(destroyed)return;
                     if(!paused){
-                        try{startForeground(NOTICE,notification("Finishing the saved discussion"),ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);}
+                        try{startForeground(NOTICE,notification("Finishing the recording"),ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);}
                         catch(RuntimeException failure){
                             paused=true;
                             store.update("sessions",J.obj("status","interrupted","error","Android paused processing. Tap Analyse to resume."),"id=?",id);
@@ -254,7 +270,7 @@ public final class ListeningService extends Service {
         main.post(()->{
             if(destroyed||paused||!id.equals(meetingId)||!retries.current(lane,failure))return;
             refreshError(id);
-            note(failure.delaySeconds()>0?"Reconnecting to the assistant":"Meeting processing needs attention");
+            note(failure.delaySeconds()>0?(lane==Lane.TRANSCRIBE?"Retrying transcription":"Reconnecting to the assistant"):"Meeting processing needs attention");
             if(failure.delaySeconds()>0)main.postDelayed(()->{
                 if(!destroyed&&!paused&&id.equals(meetingId)&&retries.retry(lane,failure,capturing||importing)){
                     refreshError(id);
@@ -342,6 +358,8 @@ public final class ListeningService extends Service {
     }
 
     private boolean reviewNext(String id)throws Exception{
+        long epoch=store.assistantEpoch(id);
+        if(epoch<0)return false;
         List<JSONObject> pending=store.rows("SELECT id,ordinal,start,end,text,transcribed FROM current_evidence "+
             "WHERE meeting_id=? AND reviewed=0 ORDER BY ordinal LIMIT "+ReviewWindow.LIMIT,id);
         if(pending.isEmpty()&&!capturing){
@@ -358,14 +376,19 @@ public final class ListeningService extends Service {
         if(batch.silent()){
             store.update("evidence",J.obj("reviewed",1),"meeting_id=? AND ordinal<=?",id,String.valueOf(latest.optInt("ordinal")));
             store.update("sessions",J.obj("processed",latest.optDouble("end")),"id=?",id);
-        }else review(id,latest);
+        }else review(id,latest,epoch);
         return true;
     }
 
     private boolean answerNext(){
-        List<JSONObject> questions=store.queuedQuestions();
-        if(questions.isEmpty())return false;
-        JSONObject q=questions.get(0);
+        JSONObject q;
+        long epoch;
+        synchronized(store){
+            List<JSONObject> questions=store.queuedQuestions();
+            if(questions.isEmpty())return false;
+            q=questions.get(0);
+            epoch=store.assistantEpoch(q.optString("meeting_id"));
+        }
         String id=q.optString("meeting_id"),qid=q.optString("id");
         long required=q.optLong("audio_until");
         try{
@@ -382,10 +405,15 @@ public final class ListeningService extends Service {
             // Claim it exactly once before any network call (including search).
             ContentValues claim=new ContentValues();
             claim.put("status","thinking");claim.put("error","");
-            if(store.db().update("questions",claim,"id=? AND status='queued'",new String[]{qid})!=1)return true;
-            answer(q);
+            synchronized(store){
+                if(!store.assistantActive(id,epoch)||
+                    store.db().update("questions",claim,"id=? AND status='queued'",new String[]{qid})!=1)return true;
+            }
+            answer(q,epoch);
         }catch(Exception e){
-            store.questionError(qid,RetryPolicy.discussion(e,app.keys.redact(e)));
+            synchronized(store){
+                if(store.assistantActive(id,epoch))store.questionError(qid,RetryPolicy.discussion(e,app.keys.redact(e)));
+            }
         }
         return true;
     }
@@ -399,8 +427,9 @@ public final class ListeningService extends Service {
         if(discussionAgent==null)discussionAgent=new AgentRuntime(this,store,api);
         return discussionAgent;
     }
-    private void review(String id,JSONObject segment)throws Exception {
+    private void review(String id,JSONObject segment,long epoch)throws Exception {
         Store.Prompt prompt=store.context(id,segment,null);
+        if(prompt.assistantEpoch()!=epoch||!store.assistantActive(id,epoch))return;
         JSONObject context=prompt.payload();
         ClipQueue.attach(store,id,context,"");
         // A review that arrived late because of a queued gap should update
@@ -426,27 +455,32 @@ public final class ListeningService extends Service {
             }
         }
     }
-    private void answer(JSONObject question)throws Exception {
+    private void answer(JSONObject question,long epoch)throws Exception {
         AssistantSettings.Choice choice=store.assistant().discussion();
         // Only retries of pre-0.2.9 standalone searches use the old path.
-        if(question.optInt("web_search")==1){retryLegacySearch(question,choice);return;}
+        if(question.optInt("web_search")==1){retryLegacySearch(question,choice,epoch);return;}
         String qid=question.optString("id"),id=question.optString("meeting_id");List<JSONObject> anchors;
         if(question.optLong("audio_until")>0)anchors=store.rows("SELECT * FROM current_evidence WHERE meeting_id=? AND captured_at>=? ORDER BY ordinal LIMIT 1",id,String.valueOf(question.optLong("audio_until")));
         else anchors=store.rows("SELECT * FROM current_evidence WHERE meeting_id=? AND end<=? ORDER BY ordinal DESC LIMIT 1",id,String.valueOf(question.optDouble("elapsed")+.001));
         if(anchors.isEmpty()&&question.optLong("audio_until")>0)anchors=store.rows("SELECT * FROM current_evidence WHERE meeting_id=? ORDER BY ordinal DESC LIMIT 1",id);
         JSONObject anchor=anchors.isEmpty()?J.obj("id","","ordinal",0,"end",0):anchors.get(0);
         Store.Prompt prompt=store.context(id,anchor,question);
+        if(prompt.assistantEpoch()!=epoch||!store.assistantActive(id,epoch))return;
         JSONObject context=prompt.payload();
         ClipQueue.attach(store,id,context,qid);
         JSONArray cards=new JSONArray();for(JSONObject c:J.list(context.optJSONArray("cards"))){List<JSONObject> saved=store.rows("SELECT updated_at FROM cards WHERE id=?",c.optString("id"));if(!saved.isEmpty()&&saved.get(0).optLong("updated_at")<=question.optLong("created_at"))cards.put(c);}
         J.put(context,"cards",cards);J.put(context,"archived_subject_keys",new JSONArray());
-        store.update("questions",J.obj("elapsed",context.optDouble("elapsed_seconds")),"id=?",qid);
+        synchronized(store){
+            if(!store.assistantActive(id,epoch))return;
+            store.update("questions",J.obj("elapsed",context.optDouble("elapsed_seconds")),"id=? AND status='thinking'",qid);
+        }
         boolean permission=question.optInt("web_allowed")==1&&store.canResearch(qid,id);
         if(question.optInt("web_approved")==1){
             String query=QuestionWeb.approvedQuery(question,permission);
             note("Checking web sources");
             if(!store.stillAllowed(prompt))throw new IllegalStateException("File access changed. Ask again to search.");
-            JSONObject lookup=WebResearch.search(api,id,choice,query);
+            JSONObject lookup=WebResearch.search(api,id,epoch,choice,query);
+            if(!store.assistantActive(id,epoch))return;
             JSONObject combined=null;
             try{
                 // Synthesis runs through the ordinary discussion agent, without a
@@ -457,14 +491,18 @@ public final class ListeningService extends Service {
                 if(destroyed)throw failure;
                 // Keep the cited public answer if the synthesis call fails.
             }
-            store.update("questions",QuestionWeb.completed(lookup,combined),
-                "id=? AND status='thinking' AND web_approved=1",qid);
+            synchronized(store){
+                if(store.assistantActive(id,epoch))store.update("questions",QuestionWeb.completed(lookup,combined),
+                    "id=? AND status='thinking' AND web_approved=1",qid);
+            }
             return;
         }
         note("Thinking about your question");
         if(permission)J.put(context,"web_allowed",true);
         JSONObject answer=discuss(question,prompt,choice,permission);
-        store.proposedAnswer(qid,id,answer);
+        synchronized(store){
+            if(store.assistantActive(id,epoch))store.proposedAnswer(qid,id,answer);
+        }
     }
     private JSONObject discuss(JSONObject question,Store.Prompt prompt,AssistantSettings.Choice choice,boolean permission)throws Exception {
         JSONObject context=prompt.payload();
@@ -480,18 +518,21 @@ public final class ListeningService extends Service {
             }catch(Exception e){
                 String message=app.keys.redact(e);
                 store.receipt(id,qid,choice.model(),result,false,message);
-                if(attempt>0||paused||destroyed||context.has("web_result")||!(e instanceof IllegalArgumentException))throw e;
+                if(attempt>0||paused||destroyed||context.has("web_result")||!(e instanceof IllegalArgumentException)||!store.stillAllowed(prompt))throw e;
                 J.put(context,"validation_feedback","The answer was rejected: "+message+". Correct it using supplied evidence.");
             }
         }
     }
-    private void retryLegacySearch(JSONObject question,AssistantSettings.Choice choice)throws Exception{
-        store.requireWeb(question.getString("meeting_id"));
+    private void retryLegacySearch(JSONObject question,AssistantSettings.Choice choice,long epoch)throws Exception{
+        String mid=question.getString("meeting_id");
+        store.requireWeb(mid);
         note("Checking web sources");
-        JSONObject answer=WebResearch.search(api,question.getString("meeting_id"),choice,question.getString("question"));
-        store.update("questions",J.obj("status","done","answer",answer.getString("text"),
-            "citations",answer.getJSONArray("links").toString(),"error",""),
-            "id=? AND web_search=1 AND status='thinking'",question.getString("id"));
+        JSONObject answer=WebResearch.search(api,mid,epoch,choice,question.getString("question"));
+        synchronized(store){
+            if(store.assistantActive(mid,epoch))store.update("questions",J.obj("status","done","answer",answer.getString("text"),
+                "citations",answer.getJSONArray("links").toString(),"error",""),
+                "id=? AND web_search=1 AND status='thinking'",question.getString("id"));
+        }
     }
     // Only the main thread transitions into idle, after the producer has handed
     // over its last clip and every admitted worker has relinquished its lane.
@@ -500,6 +541,7 @@ public final class ListeningService extends Service {
         if(processAudio&&!paused){
             // A scheduled retry outlives recording and the current worker.
             if(retries.waitingForTranscript()||scheduleBackfill())return;
+            if(store.assistantEpoch(meetingId)<0)retries.clearReview();
             boolean pending=!store.rows("SELECT id FROM evidence WHERE meeting_id=? AND (transcribed=0 OR reviewed=0) LIMIT 1",meetingId).isEmpty();
             String message=retries.finish(pending);
             store.update("sessions",J.obj("status",message.isEmpty()?"done":"error","error",message),"id=?",meetingId);
@@ -516,6 +558,7 @@ public final class ListeningService extends Service {
             "id=? AND capture_active=0 AND status IN ('processing','importing')",meetingId);
         synchronized(this){if(reviewAgent!=null)reviewAgent.close();if(discussionAgent!=null)discussionAgent.close();}
         if(lock.isHeld())lock.release();
+        app.drive.changed();
         super.onDestroy();
     }
 }

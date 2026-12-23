@@ -17,7 +17,9 @@ Native dependencies include:
   [ML Kit Terms of Service](https://developers.google.com/ml-kit/terms).
   The Latin text model is packaged for on-device OCR. The SDK may send diagnostic and usage metrics to Google, as described in its privacy terms.
 - AndroidX libraries: Apache-2.0, with their embedded notices.
-- Google Play services/ML Kit support libraries: the terms referenced by their
+- Google Play services for [Android authorization](https://developer.android.com/identity/authorization),
+  [Google Picker](https://developers.google.com/workspace/drive/picker/guides/desktop-mobile-picker)
+  and ML Kit support libraries follow the terms referenced by their
   Maven publications, including the
   [Google APIs terms](https://developers.google.com/terms).
 

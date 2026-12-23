@@ -21,6 +21,17 @@ public class RetryPolicyTest {
         return policy.failed(TRANSCRIBE, new SSLProtocolException(TLS), TLS, live);
     }
 
+    @Test public void disablingAssistantInvalidatesOnlySuggestionTimers(){
+        RetryPolicy.Failure speech=interrupted(true);
+        RetryPolicy.Failure review=policy.failed(REVIEW,new SSLProtocolException(TLS),TLS,true);
+        policy.clearReview();
+        assertFalse(policy.retry(REVIEW,review,true));
+        assertFalse(policy.blocked(REVIEW));
+        assertTrue(policy.waitingForTranscript());
+        assertTrue(policy.retry(TRANSCRIBE,speech,true));
+        assertEquals("",policy.finish(false));
+    }
+
     @Test public void stopDuringLiveBackoffKeepsOldestClipPendingAndBoundsRequests() {
         RetryPolicy.Failure live = interrupted(true);
         assertEquals(15, live.delaySeconds());

@@ -24,7 +24,8 @@ final class BackupArchive implements AutoCloseable {
     interface Source { void read(String table, String[] columns, Row emit) throws Exception; }
     interface Sink { void insert(String table, JSONObject row) throws Exception; }
 
-    private static final String V1 = "the-quib-library-v1.bin", V2 = "the-quib-library-v2.bin", V3 = "the-quib-library-v3.bin";
+    private static final String V1 = "the-quib-library-v1.bin", V2 = "the-quib-library-v2.bin",
+        V3 = "the-quib-library-v3.bin", V4 = "the-quib-library-v4.bin";
     private static final long MIB = 1024L * 1024, MAX_DATA = 32 * 1024 * MIB;
     static final long MAX_ZIP = MAX_DATA + 256 * MIB;
     private static final int MAX_FILES = 100_000, MAX_ROWS = 1_000_000, MAX_ROW = 2 * 1024 * 1024;
@@ -48,21 +49,26 @@ final class BackupArchive implements AutoCloseable {
         "enhanced meeting_id payload created_at"
     );
     // Restore derived lines from the validated version payloads, never from the archive.
-    private static final List<String> V2_TABLES, V3_TABLES;
+    private static final List<String> V4_TABLES;
+    private static final Map<String,List<String>> FORMATS;
     static {
         List<String> tables = new ArrayList<>(V1_TABLES);
         tables.add("transcript_versions id meeting_id model payload created_at");
         tables.add("clip_fixes evidence_id text model created_at");
         tables.add("clip_outcomes evidence_id reason");
         tables.add("transcript_state meeting_id active revision");
-        V2_TABLES = List.copyOf(tables);
+        List<String> v2 = List.copyOf(tables);
         tables.add("meeting_guidance meeting_id user_role user_goal reset_at");
         tables.add("clip_flags evidence_id reason raw_text mark");
-        V3_TABLES = List.copyOf(tables);
+        List<String> v3 = List.copyOf(tables);
+        // Carry both choices per meeting. Accounts, remote IDs and queues stay local.
+        tables.replaceAll(spec -> spec.startsWith("sessions ") ? spec + " drive_sync assistant_enabled" : spec);
+        V4_TABLES = List.copyOf(tables);
+        FORMATS = Map.of(V1,V1_TABLES, V2,v2, V3,v3, V4,V4_TABLES);
     }
     private static final Set<String> INTEGER = Set.of("created_at","added_at","updated_at","captured_at","capture_active",
         "prepared","meeting_context","project_context","ordinal","transcribed","reviewed","human_confirmed","audio_until",
-        "web_search","web_allowed","web_approved","revision","reset_at");
+        "web_search","web_allowed","web_approved","revision","reset_at","drive_sync","assistant_enabled");
     private static final Set<String> REAL = Set.of("duration","processed","start","end","elapsed");
     private static final Set<String> OPTIONAL = Set.of("context_id","meeting_id","start","end","elapsed","evidence_id");
 
@@ -80,9 +86,9 @@ final class BackupArchive implements AutoCloseable {
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
         try (ZipOutputStream zip = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(target)))) {
             zip.setLevel(Deflater.BEST_SPEED);
-            zip.putNextEntry(new ZipEntry(V3));
+            zip.putNextEntry(new ZipEntry(V4));
             DataOutputStream out = new DataOutputStream(new BufferedOutputStream(new DigestOutputStream(zip, digest)));
-            for (String spec : V3_TABLES) {
+            for (String spec : V4_TABLES) {
                 String[] names = spec.split(" ");
                 String table = names[0];
                 String[] columns = Arrays.copyOfRange(names, 1, names.length);
@@ -139,13 +145,14 @@ final class BackupArchive implements AutoCloseable {
         try (ZipFile zip = new ZipFile(copy)) {
             require(zip.size() >= 2 && zip.size() <= MAX_FILES + 2);
             Enumeration<? extends ZipEntry> entries = zip.entries();
-            String version = zip.getEntry(V1) != null ? V1 : zip.getEntry(V2) != null ? V2 : V3;
-            ZipEntry database = next(entries, version);
+            ZipEntry database = entries.nextElement();
+            List<String> tables = FORMATS.get(database.getName());
+            require(tables != null);
             count(database.getSize());
             try (DataInputStream in = new DataInputStream(new BufferedInputStream(
                     new DigestInputStream(zip.getInputStream(database),digest)))) {
                 long remaining = database.getSize();
-                for (String spec : V1.equals(version) ? V1_TABLES : V2.equals(version) ? V2_TABLES : V3_TABLES) {
+                for (String spec : tables) {
                     String[] columns = spec.split(" ");
                     while (true) {
                         int size = in.readInt();
@@ -288,6 +295,11 @@ final class BackupArchive implements AutoCloseable {
             case "projects" -> projects++;
             case "sessions" -> {
                 meetings++;
+                for (String flag : List.of("drive_sync","assistant_enabled")) {
+                    if (restoring && !row.has(flag)) J.put(row,flag,1); // v1–v3
+                    long value = row.getLong(flag);
+                    require(value == 0 || value == 1);
+                }
                 require(Set.of("microphone","import").contains(row.getString("mode")));
                 require(row.getInt("capture_active") == 0 &&
                         Set.of("draft","interrupted","paused","ready","error","done").contains(row.getString("status")));

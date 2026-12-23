@@ -104,7 +104,7 @@ final class SharedImports {
             }
         }catch(Exception e){fail(id,e);}
     }
-    JSONObject start(String id,String project,JSONObject choices)throws Exception {
+    JSONObject start(String id,String project,JSONObject choices,Store.MeetingOptions settings)throws Exception {
         app.store.project(project);
         synchronized(this){JSONObject row=read(id);String status=row.optString("status");
             if(List.of("importing","done").contains(status))return view(id);
@@ -118,6 +118,7 @@ final class SharedImports {
                 if(index<0||index>=options.length())throw new IllegalArgumentException("Choose one Claude conversation from each export.");
                 J.put(item,"index",index);
             }
+            J.put(row,"drive_sync",settings.drive());J.put(row,"assistant_enabled",settings.assistant());
             J.put(row,"project_id",project);J.put(row,"status","importing");J.put(row,"error","");J.put(row,"progress","Starting import…");write(row);
         }
         app.files.submit(()->run(id));return view(id);
@@ -142,7 +143,7 @@ final class SharedImports {
                         }else if("pdf".equals(item.optString("kind"))){
                             source=Documents.pdf(app.store,project,new Documents.LocalFile(file,item.getString("name"),item.optString("mime")),value->progress(id,value));
                         }else if("recording".equals(item.optString("kind"))){
-                            source=app.store.newSession(project,item.getString("name"),"import");app.store.update("sessions",J.obj("original_file",file.getAbsolutePath()),"id=?",source);
+                            source=app.store.newSession(project,item.getString("name"),"import",Store.MeetingOptions.read(row));app.store.update("sessions",J.obj("original_file",file.getAbsolutePath()),"id=?",source);
                             JSONObject result=J.obj("meeting_id",source,"title",item.getString("name"));J.put(item,"retained",true);J.put(item,"result",result);added.put(result);update(id,J.obj("items",items));continue;
                         }else {
                             source=Documents.saveChat(app.store,project,new Documents.LocalFile(file,item.getString("name"),item.optString("mime")),

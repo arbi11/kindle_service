@@ -37,6 +37,10 @@ BRIDGE = r"""
     switch(x.op){
       case 'home':return {key_present:true,shared:[],active:[],
         projects:[{...project,meetings:state.meetings.length,last_call:now}]};
+      case 'shared_item':return state.shared||{id:x.id,title:'Recording',status:'ready',
+        items:[{kind:'recording',name:'Lecture.m4a'}]};
+      case 'shared_import':return state.shared={id:x.id,project_id:x.project_id,title:'Recording',
+        status:'error',error:'Please retry',drive_sync:x.drive_sync,assistant_enabled:x.assistant_enabled,items:[{kind:'recording',name:'Lecture.m4a'}]};
       case 'context_review':return state.meetings.filter(m=>!m.project_context||!m.meeting_context);
       case 'context_enable':
         for(const selection of x.meetings)Object.assign(find(selection.id),{meeting_context:1,project_context:1});
@@ -55,9 +59,14 @@ BRIDGE = r"""
       case 'meeting_history':return {sessions:state.meetings,session_count:state.meetings.length,has_more:false};
       case 'prepare_meeting':{
         if(x.project_id!==pid||find(meetings[0].id))throw Error('Unexpected prepared meeting');
-        const draft={...meetings[0],project_context:1,title:x.title,status:'draft',capture_active:0,duration:0};
+        const draft={...meetings[0],project_context:1,title:x.title,status:'draft',capture_active:0,duration:0,
+          assistant_enabled:Number(x.assistant_enabled!==false)};
         state.meetings.unshift(draft);
         return {meeting_id:draft.id};
+      }
+      case 'meeting_assistant':{
+        find(x.meeting_id).assistant_enabled=Number(x.enabled);
+        return {enabled:x.enabled};
       }
       case 'start':{
         const m=find(x.meeting_id);
@@ -263,10 +272,26 @@ def exercise(page, screens, width):
     close()
     page.click('[data-new-meeting]')
     page.fill('#meeting-title', 'Tape review')
+    sync = page.locator('#listen-form').get_by_role('switch', name='Sync to Google Drive')
+    expect(sync).to_be_checked()
+    expected = {'op':'prepare_meeting', 'project_id':'1'*32, 'title':'Tape review'}
+    if width == 320:
+        sync.click()
+        expected['drive_sync'] = False
+    if width == 740:
+        page.locator('#listen-form').get_by_role('switch',name='Assistant',exact=True).click()
+        expected['assistant_enabled'] = False
     page.click('#prepare-meeting')
     expect(tab).to_have_attribute('aria-pressed', 'true')
-    assert requests('prepare_meeting') == [
-        {'op':'prepare_meeting', 'project_id':'1'*32, 'title':'Tape review'}]
+    assert requests('prepare_meeting') == [expected]
+    if width == 740:
+        expect(bolt).to_have_count(0)
+        page.click('#meeting-menu')
+        control = sheet.get_by_role('switch',name='Assistant',exact=True)
+        expect(control).to_have_attribute('aria-checked','false')
+        control.click()
+        close()
+        expect(bolt).to_be_visible()
     expect(rows).to_have_count(0)
     choose([], mid)
     expect(rows).to_have_count(0)
@@ -530,6 +555,20 @@ def exercise(page, screens, width):
     expect(sheet).to_be_hidden()
     assert requests('context_enable')[-1]['meetings']==[{'id':other,'meeting_context':1,'project_context':0}]
     assert not requests('ask') and not requests('confirm_web')
+    # A recording shared into the app must keep a pre-import opt-out on retry.
+    page.evaluate("location.hash='#share/'+'d'.repeat(32)")
+    shared_assistant = page.locator('#shared-assistant')
+    expect(shared_assistant).to_be_checked()
+    shared_assistant.click()
+    sync = page.locator('#shared-drive')
+    expect(sync).to_be_checked()
+    sync.click()
+    page.locator('[data-share-project]').click()
+    expect(page.get_by_role('button', name='Retry import')).to_be_visible()
+    expect(sync).not_to_be_checked()
+    expect(shared_assistant).not_to_be_checked()
+    assert requests('shared_import') == [{'op':'shared_import','id':'d'*32,
+        'project_id':'1'*32,'choices':{},'drive_sync':False,'assistant_enabled':False}]
     assert not errors, errors
 
 

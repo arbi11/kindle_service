@@ -62,7 +62,7 @@ public final class MainActivity extends Activity {
             if(!initial&&web!=null)web.evaluateJavascript("location.hash="+JSONObject.quote(route),null);
         }catch(Exception e){incomingError=app.keys.redact(e);if(!initial&&web!=null)web.evaluateJavascript("window.checkIncoming?.()",null);}
     }
-    @Override protected void onResume(){super.onResume();visible=true;}
+    @Override protected void onResume(){super.onResume();visible=true;app.drive.checkLabels();}
     @Override protected void onPause(){visible=false;if(web!=null)web.evaluateJavascript("window.pauseEvidence?.()",null);super.onPause();}
     @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);transfers.save(out);out.putString("picker_request",pickerRequest);out.putString("picker_kind",pickerKind);out.putString("picker_project",pickerProject);out.putString("picker_meeting",pickerMeeting);out.putString("route",route);out.putString("start_request",startRequest);if(startValues!=null)out.putString("start_values",startValues.toString());}
     @Override protected void onDestroy(){queries.shutdown();if(web!=null){web.removeJavascriptInterface("NativeHost");web.destroy();web=null;}super.onDestroy();}
@@ -89,7 +89,7 @@ public final class MainActivity extends Activity {
             if(ListeningService.busy())throw new IllegalStateException("Finish or pause the current meeting first.");
             if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){startRequest=request;startValues=values;requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO,Manifest.permission.POST_NOTIFICATIONS},27);return;}
             String project=values.getString("project_id"),prepared=values.optString("meeting_id","");
-            String id=prepared.isEmpty()?store.newSession(project,J.text(values,"title",200,false),"microphone")
+            String id=prepared.isEmpty()?store.newSession(project,J.text(values,"title",200,false),"microphone",Store.MeetingOptions.read(values))
                 :store.activatePrepared(project,prepared);
             try{ListeningService.command(this,ListeningService.START,id);}
             catch(Exception e){
@@ -136,6 +136,20 @@ public final class MainActivity extends Activity {
         if(data.getData()!=null)selected.add(data.getData());
         if(selected.isEmpty()){reply(id,J.obj("cancelled",true),null);return;}
         if(selected.size()>20||"recording".equals(kind)&&selected.size()>1){reply(id,null,new IllegalArgumentException("recording".equals(kind)?"Choose one recording at a time.":"Choose up to 20 files at a time."));return;}
+        if("recording".equals(kind)){
+            // Decide before the session is inserted, so even its filename stays
+            // off Drive when the user opts out. No choice is needed for attachments.
+            boolean[] options={true,true};
+            new AlertDialog.Builder(this).setTitle("Import recording")
+                .setMultiChoiceItems(new String[]{"Sync to Google Drive","Assistant"},options,(dialog,index,checked)->options[index]=checked)
+                .setPositiveButton("Import",(dialog,which)->importSelected(id,kind,project,meeting,selected,new Store.MeetingOptions(options[0],options[1])))
+                .setNegativeButton(android.R.string.cancel,(dialog,which)->reply(id,J.obj("cancelled",true),null))
+                .setOnCancelListener(dialog->reply(id,J.obj("cancelled",true),null)).show();
+            return;
+        }
+        importSelected(id,kind,project,meeting,selected,new Store.MeetingOptions(true,true));
+    }
+    private void importSelected(String id,String kind,String project,String meeting,Set<Uri> selected,Store.MeetingOptions options){
         importing=true;app.files.submit(()->{
             JSONArray added=new JSONArray(),errors=new JSONArray(),archives=new JSONArray();int index=0;
             try {
@@ -159,7 +173,7 @@ public final class MainActivity extends Activity {
                             record=Documents.saveChat(store,project,file,choices==null?-1:0,"conversation_file");retained=true;
                             added.put(J.obj("name",filename,"source_id",record));
                         }else {
-                            record=store.newSession(project,file.title(),"import");store.update("sessions",J.obj("original_file",file.file().getAbsolutePath()),"id=?",record);retained=true;
+                            record=store.newSession(project,file.title(),"import",options);store.update("sessions",J.obj("original_file",file.file().getAbsolutePath()),"id=?",record);retained=true;
                             added.put(J.obj("name",filename,"meeting_id",record));
                         }
                     }catch(Exception e){errors.put(J.obj("name",filename,"message",app.keys.redact(e)));}
@@ -170,6 +184,35 @@ public final class MainActivity extends Activity {
                 reply(id,response,null);
             }catch(Exception e){reply(id,null,e);}finally{runOnUiThread(()->importing=false);}
         });
+    }
+    private void driveSettings(String id,String op){
+        if(!inForeground()||!route.equals("#settings")){
+            reply(id,null,new IllegalStateException("Open Settings to manage Drive sync."));return;
+        }
+        if(op.equals("drive_retry")){
+            app.drive.refresh(true);
+            reply(id,J.obj(),null);
+            return;
+        }
+        boolean disconnect=op.equals("drive_disconnect");
+        new AlertDialog.Builder(this)
+            .setTitle(disconnect?"Disconnect Google Drive?":"Sync meetings to Drive?")
+            .setMessage(disconnect?
+                "This stops future uploads. A request already sent may finish. Existing folders and documents stay in Drive.":
+                "Choose the private meeting notes folder in My Drive. The Quib syncs project names. Existing and new meetings sync by default. To exclude a meeting, turn off Sync to Google Drive in its ⋯ menu before connecting.\n\n"+
+                "For each included meeting, Drive gets the meeting name and two files. "+
+                "Transcript is a Google Doc of meeting speech. Assistant.json contains private suggestions, your questions and replies. These may quote sensitive information.\n\n"+
+                "Sync can replace edits to these files. Audio and attachments stay out of this sync.")
+            .setPositiveButton(disconnect?"Disconnect":"Choose folder",(dialog,which)->{
+                if(!inForeground()||!route.equals("#settings")){reply(id,J.obj("cancelled",true),null);return;}
+                try{
+                    if(disconnect)app.drive.disconnect();
+                    else DriveAuth.connect(this);
+                    reply(id,J.obj(),null);
+                }catch(RuntimeException error){reply(id,null,new IllegalStateException("Couldn’t update Google Drive. Check Google Play services."));}
+            })
+            .setNegativeButton(android.R.string.cancel,(dialog,which)->reply(id,J.obj("cancelled",true),null))
+            .setOnCancelListener(dialog->reply(id,J.obj("cancelled",true),null)).show();
     }
     public final class Bridge {
         @JavascriptInterface public void route(String value){
@@ -185,6 +228,9 @@ public final class MainActivity extends Activity {
             if(id.length()>100||raw.length()>1200000){reply(id,null,new IllegalArgumentException("The request is too large."));return;}
             try {
                 JSONObject values=new JSONObject(raw);String op=values.optString("op");
+                if(Set.of("drive_connect","drive_disconnect","drive_retry").contains(op)){
+                    runOnUiThread(()->driveSettings(id,op));return;
+                }
                 if("start".equals(op)){runOnUiThread(()->start(id,values));return;}
                 if("choose".equals(op)){runOnUiThread(()->choose(id,values));return;}
                 if(Set.of("export_files","export_knowledge","backup_library","restore_library","retranscribe").contains(op)){
@@ -233,9 +279,9 @@ public final class MainActivity extends Activity {
                     try {
                         Object result;
                         switch(op){
-                            case "home" -> {JSONObject h=store.home();J.put(h,"shared",app.shares.pending());if(!incomingError.isEmpty()){J.put(h,"share_error",incomingError);incomingError="";}result=h;}
+                            case "home" -> {JSONObject h=store.home();J.put(h,"drive",app.drive.status());J.put(h,"shared",app.shares.pending());if(!incomingError.isEmpty()){J.put(h,"share_error",incomingError);incomingError="";}result=h;}
                             case "shared_item" -> result=app.shares.view(values.optString("id"));
-                            case "shared_import" -> result=app.shares.start(values.optString("id"),values.optString("project_id"),values.optJSONObject("choices"));
+                            case "shared_import" -> result=app.shares.start(values.optString("id"),values.optString("project_id"),values.optJSONObject("choices"),Store.MeetingOptions.read(values));
                             case "shared_discard" -> {app.shares.discard(values.optString("id"));result=J.obj();}
                             case "usage" -> result=store.usage();
                             case "meeting_usage" -> result=store.meetingUsage(J.text(values,"meeting_id",32,true));
@@ -246,7 +292,7 @@ public final class MainActivity extends Activity {
                                 String mid=values.getString("id");
                                 if(!visible||!route.equals("#meeting/"+mid))throw new IllegalStateException("Reopen this meeting to change the transcript.");
                                 if(mid.equals(app.enhancing.get()))throw new IllegalStateException("Wait for transcription to finish.");
-                                result=TranscriptStore.change(store,values);
+                                result=TranscriptStore.change(store,values);app.drive.changed();
                             }
                             case "eleven_save" -> {
                                 if(!app.enhancing.get().isEmpty())throw new IllegalStateException("Wait for enhancement to finish.");
@@ -261,8 +307,60 @@ public final class MainActivity extends Activity {
                             }
                             case "project_save" -> result=J.obj("id",store.saveProject(values));
                             case "prepare_meeting" -> result=J.obj("meeting_id",
-                                store.prepareMeeting(values.getString("project_id"),J.text(values,"title",200,false)));
-                            case "meeting" -> result=store.sessionView(values.optString("id"));
+                                store.prepareMeeting(values.getString("project_id"),J.text(values,"title",200,false),Store.MeetingOptions.read(values)));
+                            case "meeting" -> {
+                                String mid=values.optString("id");
+                                JSONObject view=store.sessionView(mid);
+                                J.put(view,"drive",app.drive.status(mid));result=view;
+                            }
+                            case "drive_status" -> result=app.drive.status();
+                            case "drive_meeting","meeting_assistant" -> {
+                                String mid=J.text(values,"meeting_id",32,true);
+                                if(!mid.matches("[0-9a-f]{32}")||!requestRoute.equals("#meeting/"+mid)||!requestRoute.equals(route))
+                                    throw new IllegalStateException("Reopen this meeting to change its settings.");
+                                if(!(values.opt("enabled") instanceof Boolean enabled))
+                                    throw new IllegalArgumentException("Check the meeting settings.");
+                                if(op.equals("drive_meeting"))result=app.drive.setMeeting(mid,enabled);
+                                else{
+                                    store.setMeetingAssistant(mid,enabled);
+                                    ListeningService.assistantChanged(mid);
+                                    result=J.obj("enabled",enabled);
+                                }
+                            }
+                            case "drive_open","drive_open_assistant","drive_copy","drive_prompt","drive_copy_prompt" -> {
+                                String mid=J.text(values,"meeting_id",32,true);
+                                if(!mid.matches("[0-9a-f]{32}")||!route.equals("#meeting/"+mid))
+                                    throw new IllegalStateException("Reopen this meeting to access the transcript.");
+                                DriveText.Links links=app.drive.links(mid);
+                                String text=switch(op){
+                                    case "drive_open" -> links.url(false);
+                                    case "drive_open_assistant" -> links.url(true);
+                                    case "drive_prompt" -> links.prompt();
+                                    case "drive_copy_prompt" -> links.checkedPrompt(values.optString("prompt"));
+                                    default -> links.copyLinks(values.optBoolean("has_assistant"));
+                                };
+                                runOnUiThread(()->{
+                                    try{
+                                        if(!inForeground()||!route.equals("#meeting/"+mid)||!DriveAuth.connected(app))
+                                            throw new IllegalStateException();
+                                        if("drive_prompt".equals(op)){
+                                            reply(id,J.obj("prompt",text,"has_assistant",links.hasAssistant()),null);
+                                            return;
+                                        }
+                                        if("drive_open".equals(op)||"drive_open_assistant".equals(op)){
+                                            startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(text)));
+                                        }else{
+                                            String label="drive_copy_prompt".equals(op)?"ChatGPT prompt":"Meeting links";
+                                            ClipData clip=ClipData.newPlainText(label,text);
+                                            PersistableBundle extras=new PersistableBundle();
+                                            extras.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE,true);
+                                            clip.getDescription().setExtras(extras);
+                                            getSystemService(ClipboardManager.class).setPrimaryClip(clip);
+                                        }
+                                        reply(id,J.obj(),null);
+                                    }catch(RuntimeException error){reply(id,null,new IllegalStateException("Couldn’t open or copy the meeting links."));}
+                                });return;
+                            }
                             case "context_review","context_enable" -> {
                                 String project=J.text(values,"project_id",32,true);
                                 if(!requestRoute.equals(destination(project,"")))throw new IllegalStateException("Reopen the project.");

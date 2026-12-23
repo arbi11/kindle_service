@@ -72,9 +72,13 @@ final class AgentRuntime {
                     payload.put("store",false);payload.remove("previous_response_id");
                     if(!store.stillAllowed(current))throw new IOException("Meeting context changed. Ask again with the new settings.");
                     connection=api.connection("responses","application/json");requests.put(id,connection);
-                    usageId=store.startUsage(current.meetingId(),"answer_meeting_question".equals(expectedTool)?"discussion":"suggestions",expectedModel);
+                    usageId=api.beginAssistant(connection,current.meetingId(),current.assistantEpoch(),
+                        "answer_meeting_question".equals(expectedTool)?"discussion":"suggestions",expectedModel);
                     byte[] data=payload.toString().getBytes(StandardCharsets.UTF_8);connection.setFixedLengthStreamingMode(data.length);
-                    try(OutputStream out=connection.getOutputStream()){out.write(data);}
+                    try(OutputStream out=connection.getOutputStream()){
+                        if(!store.assistantActive(current.meetingId(),current.assistantEpoch()))throw new IOException(MeetingAssistant.OFF);
+                        out.write(data);
+                    }
                     int status=connection.getResponseCode();File folder=new File(app.getCacheDir(),"responses");if(!folder.isDirectory()&&!folder.mkdirs())throw new IOException("Response storage is unavailable.");
                     String responseId=J.id();response=new File(folder,responseId);
                     if(status>=300){String error=api.safeError(OpenAI.read(connection.getErrorStream(),100000),status);result(id,J.obj("error",error));return;}
@@ -83,7 +87,7 @@ final class AgentRuntime {
                     if(!run.equals(activeId))throw new IOException("The review was cancelled.");
                     result(id,J.obj("response_id",responseId,"status",status,"headers",J.obj("content-type",connection.getContentType())));response=null;
                 } catch(Exception e){result(id,J.obj("error",api.keys.redact(e)));}
-                finally{store.unreportedUsage(usageId);if(response!=null)response.delete();requests.remove(id);if(connection!=null)connection.disconnect();}
+                finally{if(connection!=null)api.releaseAssistant(connection);store.unreportedUsage(usageId);if(response!=null)response.delete();requests.remove(id);}
             });
         }
     }

@@ -1,6 +1,7 @@
 package com.arbi11.quib27;
 
 import java.io.*;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.security.MessageDigest;
@@ -33,7 +34,7 @@ public class BackupArchiveTest {
             "file",document.getPath(),"digest","example","detail","{}","created_at",2));
         data.put("sessions",J.obj("id",meeting,"project_id",project,"title","My call","mode","microphone","status","done",
             "capture_active",0,"prepared",0,"duration",12.75,"processed",12.75,"error","","capture_error","","capture_note","",
-            "original_file","","created_at",3,"focus_card","","project_context",0,"meeting_context",1));
+            "original_file","","created_at",3,"focus_card","","project_context",0,"meeting_context",1,"drive_sync",1,"assistant_enabled",1));
         data.put("meeting_files",J.obj("meeting_id",meeting,"source_id",source,"added_at",4));
         data.put("evidence",J.obj("id","seg_"+meeting+"_1","project_id",project,"meeting_id",meeting,"context_id",null,
             "ordinal",1,"locator","Recording","role","meeting","text","Original","start",0.0,"end",12.75,
@@ -133,7 +134,7 @@ public class BackupArchiveTest {
             addRevisions(model);
             save();
             try (ZipFile zip = new ZipFile(archive)) {
-                assertEquals("the-quib-library-v3.bin",zip.entries().nextElement().getName());
+                assertEquals("the-quib-library-v4.bin",zip.entries().nextElement().getName());
             }
             Map<String,JSONObject> restored = new LinkedHashMap<>();
             try (BackupArchive reader = new BackupArchive(tmp.newFolder())) {
@@ -173,19 +174,71 @@ public class BackupArchiveTest {
         assertThrows(IOException.class,this::save);
     }
 
+    @Test public void independentDriveAndAssistantChoicesSurviveWithoutAccountOrQueueState() throws Exception {
+        Map<String,List<Integer>> choices = Map.of(meeting,List.of(1,1), J.id(),List.of(1,0),
+                                                   J.id(),List.of(0,1), J.id(),List.of(0,0));
+        try (BackupArchive writer = new BackupArchive(home)) {
+            writer.write(archive,(table,columns,emit) -> {
+                assertFalse(table.startsWith("drive_"));
+                if ("projects".equals(table)) emit.accept(data.get("projects"));
+                if ("sessions".equals(table)) {
+                    for (var entry : choices.entrySet()) {
+                        emit.accept(new JSONObject(data.get(table).toString()).put("id",entry.getKey())
+                            .put("drive_sync",entry.getValue().get(0)).put("assistant_enabled",entry.getValue().get(1))
+                            .put("remote","private ID").put("token","private token"));
+                    }
+                }
+            });
+        }
+        Map<String,List<Integer>> restored = new HashMap<>();
+        try (BackupArchive reader = new BackupArchive(tmp.newFolder())) {
+            reader.read(archive,(table,row) -> {
+                if ("sessions".equals(table)) {
+                    assertEquals(J.keys(data.get(table)),J.keys(row));
+                    restored.put(row.getString("id"),List.of(row.getInt("drive_sync"),row.getInt("assistant_enabled")));
+                }
+            });
+        }
+        assertEquals(choices,restored);
+    }
+
+    @Test public void rejectsNonBinaryMeetingChoices() throws Exception {
+        data.get("sessions").put("drive_sync",2);
+        assertThrows(IOException.class,this::save);
+        data.get("sessions").put("drive_sync",1).put("assistant_enabled",-1);
+        assertThrows(IOException.class,this::save);
+    }
+
+    // This fixture has one project, source and meeting. Remove both v4-only
+    // flags (presence byte and 64-bit integer) from its length-prefixed meeting row.
+    private static byte[] legacySession(byte[] bytes) {
+        ByteBuffer rows = ByteBuffer.wrap(bytes);
+        for (int i=0; i<2; i++) {
+            int length = rows.getInt();
+            rows.position(rows.position()+length);
+            assertEquals(0,rows.getInt());
+        }
+        int start = rows.position(), length = rows.getInt(), end = rows.position()+length;
+        int flagsSize = 2 * (1 + Long.BYTES);
+        rows.putInt(start,length-flagsSize);
+        System.arraycopy(bytes,end,bytes,end-flagsSize,bytes.length-end);
+        return Arrays.copyOf(bytes,bytes.length-flagsSize);
+    }
+
     @Test public void readsPreviousFormatWithAudioAndEnhancedTranscript() throws Exception {
         save();
         File legacy=tmp.newFile();
         // v1 ended after enhanced. v2 ended after transcript_state.
-        for (int version : List.of(1,2)) {
-            int skip=version==1?24:8;
+        for (int version : List.of(1,2,3)) {
+            int skip=version==1?24:version==2?8:0;
             MessageDigest checks=MessageDigest.getInstance("SHA-256");
             try (ZipFile zip=new ZipFile(archive); ZipOutputStream out=new ZipOutputStream(new FileOutputStream(legacy))) {
                 for (ZipEntry entry : Collections.list(zip.entries())) {
                     if ("checksum.sha256".equals(entry.getName())) break;
                     byte[] bytes=zip.getInputStream(entry).readAllBytes();
                     String name=entry.getName();
-                    if ("the-quib-library-v3.bin".equals(name)) {
+                    if ("the-quib-library-v4.bin".equals(name)) {
+                        bytes=legacySession(bytes);
                         name="the-quib-library-v"+version+".bin";
                         assertArrayEquals(new byte[skip], Arrays.copyOfRange(bytes,bytes.length-skip,bytes.length));
                         bytes=Arrays.copyOf(bytes,bytes.length-skip);
@@ -204,6 +257,8 @@ public class BackupArchiveTest {
                 assertEquals(data.keySet(),restored.keySet());
                 assertEquals(payload,restored.get("enhanced").getString("payload"));
                 assertEquals("Original",restored.get("evidence").getString("text"));
+                assertEquals(1,restored.get("sessions").getInt("drive_sync"));
+                assertEquals(1,restored.get("sessions").getInt("assistant_enabled"));
             }
         }
     }

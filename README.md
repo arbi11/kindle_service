@@ -22,6 +22,11 @@ Add your own API key when you want summaries of articles or YouTube videos.
 
 ## Android meeting assistant
 
+[The Quib 0.2.18](docs/android-v0.2.18.md) adds two independent switches per
+meeting. Turn off the assistant to keep transcribing while retaining earlier
+replies. Connect Google Drive to sync transcripts and assistant history and
+copy a meeting prompt for ChatGPT.
+
 [The Quib 0.2.17](docs/android-v0.2.17.md) converts existing project and meeting
 files to searchable Markdown on the phone. You can keep using your library
 while it works. Saved originals and earlier citations stay available.

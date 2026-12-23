@@ -1,6 +1,7 @@
 'use strict';
 const $=s=>document.querySelector(s),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const marks={
+ cloud:'<path d="M6.5 19a5 5 0 0 1-.6-10 6.5 6.5 0 0 1 12.6 1.7A4.2 4.2 0 0 1 18 19Z"/>',
  cost:'<circle cx="12" cy="12" r="9.5"/><path d="M15 8.5c-1.6-1.2-6-1.4-6 1.2 0 3 6 1.6 6 4.6 0 2.5-4.4 2.5-6 1.2M12 6v1.6m0 8.8V18"/>',
  download:'<path d="M4 15v4c0 1 .8 2 2 2h12c1 0 2-1 2-2v-4M12 3v12m-5-5 5 5 5-5"/>',
  folder:'<path d="M2.5 6V5a2 2 0 0 1 2-2H10l2 3h7.5a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2ZM3 10h18"/>',
@@ -73,6 +74,7 @@ const date=v=>new Date(v).toLocaleDateString(undefined,{month:'short',day:'numer
 const topics=new Map();
 // A discussion belongs to Assistant. The other tabs always start an
 // independent question, even if a thread is still open in Assistant.
+const assistantEnabled=(m=session?.meeting)=>Boolean(m?.assistant_enabled??1);
 const currentTopic=()=>view==='assistant'?topics.get(route):null;
 const expandedReplies=new Set();
 let olderQuestions=[],threadPage=null,changes=[];
@@ -104,6 +106,8 @@ const shortcuts=[
 ];
 function setComposer(){
  const composer=$('#composer');if(!composer)return;
+ composer.hidden=!assistantEnabled();
+ if(composer.hidden){composer.replaceChildren();return;}
  if(!home?.key_present){composer.innerHTML='<p class="meta">Add your OpenAI API key in <a href="#settings">Settings</a> to ask questions.</p>';return;}
  composer.innerHTML=`<div id="topic" hidden></div>
   <form id="ask-form">
@@ -214,7 +218,7 @@ function webAnswer(q,follow){
  return '<p>'+result+esc(text.slice(at))+follow+'</p>';
 }
 async function askQuestion(text){
- if(!text.trim()||savingTopic)return;
+ if(!text.trim()||savingTopic||!assistantEnabled()||assistantWrites.has(route))return;
  const key=route,input=$('#question');
  const original=input.value;
  // Closing the sheet can race the native write. Never ask with stale permissions.
@@ -228,6 +232,7 @@ async function askQuestion(text){
   if(route!==key||!input.isConnected||input.value!==original)return;
   topics.delete(key);session.meeting.focus=null;threadPage=null;contextRevision++;
  }
+ if(!assistantEnabled()||assistantWrites.has(key))return;
  if(topic)data.discussion_id=topic.id;
  if($('#prompts').hasAttribute('data-web-on')&&session.meeting.web_mode==='ask')data.web_allowed=true;
  await api('ask',data);
@@ -273,7 +278,7 @@ function meetingDuration(v){
  return [h?h+'h':'',m||h?m+'m':'',s||!t?s+'s':''].filter(Boolean).join(' ');
 }
 function meetingLabel(m){
- return m.timed_title?'Meeting · '+meetingTime(m.created_at):m.title;
+ return m.timed_title?(m.timed_label||'Meeting · '+meetingTime(m.created_at)):m.title;
 }
 function meetingDetails(m,showProject=true,showTime=true){
  const status=m.capture_issue?'Check audio':m.status!=='done'?stateText(m):'';
@@ -346,6 +351,7 @@ document.addEventListener('input',e=>{
  if(historyFilter.trim()&&allMeetings.has_more)historyPage(true);
 });
 function startDialog(){
+ $('#listen-form').reset();
  $('#meeting-title').placeholder='Automatic · '+meetingTime(Date.now());
  $('#start-dialog').showModal();
 }
@@ -387,6 +393,9 @@ function sharedPage(){
  if(s.status==='done')return `<div class="page-title"><h1>Imported</h1></div><section class="panel panel-context">${(s.added||[]).map(a=>`<p>${esc(a.title)}${a.messages?` · ${a.messages} messages`:''}</p>`).join('')}</section><a class="button wide" href="#project/${s.project_id}">Open project</a>`;
  return `<div class="page-title"><h1>${busy?'Importing…':'Save to The Quib'}</h1></div><p class="lead">${esc(s.title)}</p>${busy?`<section class="panel panel-context"><p id="shared-progress" role="status">${esc(s.progress||'Preparing…')}</p>${destination?`<p class="meta">${esc(destination.title)}</p>`:''}</section><a href="#" class="button secondary wide">Your projects</a>`:s.status==='cancelled'?'<p class="meta">Shared import removed.</p><a href="#" class="button secondary wide">Your projects</a>':`
  ${archivePicker(s)}
+ ${s.items?.some(item=>item.kind==='recording'&&!item.retained)?`
+ <label class="meeting-choice">Assistant<input type="checkbox" id="shared-assistant" role="switch" ${s.assistant_enabled===false?'':'checked'}></label>
+ <label class="meeting-choice">Sync to Google Drive<input type="checkbox" id="shared-drive" role="switch" ${s.drive_sync===false?'':'checked'}></label>`:''}
  ${s.error?`<section class="panel panel-history"><p class="inline-error">${esc(s.error)}</p>${destination&&!s.invalid?`<button class="wide" data-share-project="${destination.id}">Retry import</button>`:''}</section>`:''}
  ${s.invalid||s.status==='error'&&destination?'':destination&&s.status==='ready'?`<button class="wide" data-share-project="${destination.id}">Add to ${esc(destination.title)}</button>`:`<section class="panel panel-record"><h2>Add to a project</h2>${home.projects.map(p=>`<button class="secondary wide share-project-choice" data-share-project="${p.id}">${esc(p.title)}</button>`).join('')}${home.projects.length?'<details><summary>New project</summary>':''}<form id="shared-project-form"><div class="field"><label for="shared-project-title">Project name</label><input id="shared-project-title" name="title" maxlength="160" required placeholder="Name your project"></div><button class="wide" type="submit">Create project &amp; import</button></form>${home.projects.length?'</details>':''}</section>`}
  <button class="plain" data-share-discard>Remove shared import</button>`}`;
@@ -399,7 +408,14 @@ function finishShared(){
  openSharedProject='#project/'+s.project_id;location.hash=added.length===1&&first.meeting_id?'#meeting/'+first.meeting_id:openSharedProject;
 }
 function renderShared(){if(!route.startsWith('#share/'))return;$('#main').innerHTML=sharedPage();finishShared();}
-async function beginShared(projectId,id=incoming.id,current=route){const value=await api('shared_import',{id,project_id:projectId,choices:selectedChats()});if(route===current&&incoming?.id===id){incoming=value;renderShared();}}
+async function beginShared(projectId,id=incoming.id,current=route){
+ if(current!==route||incoming?.id!==id)return;
+ const args={id,project_id:projectId,choices:selectedChats()};
+ if($('#shared-drive')?.checked===false)args.drive_sync=false;
+ if($('#shared-assistant')?.checked===false)args.assistant_enabled=false;
+ const value=await api('shared_import',args);
+ if(route===current&&incoming?.id===id){incoming=value;renderShared();}
+}
 window.checkIncoming=async()=>{const value=await api('home');if(value.share_error)notice(value.share_error,true);};
 function projectForm(p={}){return `<form id="project-form"><input type="hidden" name="id" value="${esc(p.id||'')}"><div class="field"><label for="project-title">Project name</label><input id="project-title" name="title" maxlength="160" required value="${esc(p.title||'')}" placeholder="For example, TVS"></div><div class="field"><label for="project-brief">Your role and goals</label><textarea id="project-brief" name="brief" maxlength="10000" rows="5" placeholder="My name is… I’m working on… During meetings I want help understanding…">${esc(p.brief||'')}</textarea></div><div class="field web-pref">
  <label for="web-mode">${icon('globe',16)} Web search</label>
@@ -601,7 +617,7 @@ function card(c,inThread=false){
    <button class="hide-note" data-card="${id}" data-action="dismiss">Dismiss ${icon('close',15)}</button>
   </div>
   <div class="title-line"><h3>${esc(c.title)}</h3>
-   ${home.key_present&&!c.prior_transcript&&!inThread?`<button class="talk" data-discuss="${id}" aria-pressed="${currentTopic()?.id===c.id}">${icon('talk',14)}Discuss</button>`:''}
+   ${assistantEnabled()&&home.key_present&&!c.prior_transcript&&!inThread?`<button class="talk" data-discuss="${id}" aria-pressed="${currentTopic()?.id===c.id}">${icon('talk',14)}Discuss</button>`:''}
   </div>
   ${briefNote(c)}
   ${c.proposal_count>1?`<button class="plain changes" data-changes="${id}" aria-haspopup="dialog">${icon(resolved?'done':'history',14)}${resolved?'Resolved':'Updated'} · View history${icon('next',13)}</button>`:resolved?'<p class="meta">Resolved</p>':''}
@@ -612,7 +628,7 @@ function card(c,inThread=false){
 function question(q,showTopic,last){
  const id=esc(q.id);
  const linked=showTopic&&q.discussion_title;
- const canOpen=linked&&q.discussion_id&&home.key_present&&!q.prior_transcript&&
+ const canOpen=linked&&q.discussion_id&&!q.prior_transcript&&
    notes().active.some(c=>c.id===q.discussion_id);
  const topicLabel=linked?`${icon('talk',13)}${esc(q.discussion_title)}`:'';
  const context=canOpen?`<button class="plain linked" data-discuss="${esc(q.discussion_id)}">${topicLabel}</button>`:
@@ -620,7 +636,7 @@ function question(q,showTopic,last){
  const searched=q.web_search&&q.status==='done';
  const badge=searched?`<div class="search-used">${icon('globe',13)}Web searched</div>`:'';
  const prior=q.prior_transcript?'<div class="meta">Earlier transcript</div>':'';
- const follow=home.key_present&&!q.prior_transcript&&last&&q.status==='done'&&q.answer&&q.can_follow_up!==false?
+ const follow=assistantEnabled()&&home.key_present&&!q.prior_transcript&&last&&q.status==='done'&&q.answer&&q.can_follow_up!==false?
   `<button class="plain" data-follow-up="${id}" aria-haspopup="dialog">Follow up ${icon('next',14)}</button>`:'';
  let reply;
  if(q.prior_transcript&&!q.answer)reply='<p class="muted">No reply was saved.</p>';
@@ -635,6 +651,8 @@ function question(q,showTopic,last){
   const body=lead?`<strong>${esc(lead)}</strong>${esc(visible.slice(lead.length))}`:esc(visible);
   const more=fold?`<button class="plain" data-expand-reply="${id}" aria-expanded="${expanded}">${expanded?'Show less':'Read more'}${icon(expanded?'up':'down',14)}</button>`:'';
   reply=`<p>${body}${more}${q.citations?.length?'&nbsp;'+sourceCount(q,true):''}${follow}</p>${searched?webSources(q):''}`;
+ }else if(!assistantEnabled()){
+  reply=`<p class="muted">${esc(q.error||'Assistant is off.')}</p>`;
  }else if(q.status==='awaiting_web'){
   reply=`<p class="muted">${esc(q.error||'A web search could help verify this.')}</p>
    <div class="search-actions"><button data-review-web="${id}" ${session.meeting.web_mode==='ask'?'':'disabled'}>${icon('globe',15)}Review search</button>
@@ -719,15 +737,16 @@ function feed(){
  if(items.length)return loadMore+items.map(i=>i.html).join('');
  if(topic)return loadMore;
  const m=session.meeting;
- const message=m.status==='ready'?'Your recording is ready to analyse.':
-  view==='transcript'?(m.capture_active?'Waiting for the first words…':'No speech transcribed.'):
+ const message=view==='assistant'&&!assistantEnabled()?'Assistant is off. Turn it on in the ⋯ menu.':
+  m.status==='ready'?'Your recording is ready to analyse.':
+  view==='transcript'||!assistantEnabled()?(m.capture_active?'Waiting for the first words…':'No speech transcribed.'):
   m.capture_active?'Listening along. Ask a question any time.':'Ask about this meeting.';
  return loadMore+`<p class="empty">${message}</p>`;
 }
 function feedState(){
  if(view==='transcript')return JSON.stringify([session.meeting.status,session.meeting.transcript_revision,session.meeting.enhancing,session.segments]);
  if(view==='files')return JSON.stringify([session.files,session.project_files,contextEnabled('meeting'),contextEnabled('project')]);
- return JSON.stringify([session.cards,session.card_total,view==='assistant'?session.questions:null,currentTopic(),session.meeting.capture_active,session.meeting.status,
+ return JSON.stringify([assistantEnabled(),session.cards,session.card_total,view==='assistant'?session.questions:null,currentTopic(),session.meeting.capture_active,session.meeting.status,
   view==='assistant'?null:session.segments]);
 }
 function position(el){
@@ -782,14 +801,170 @@ function sheet(name,title,html){
  if(!d.open)d.showModal();
  d.scrollTop=0;
 }
+function driveStamp(updated){
+ return updated?'Last sync '+date(updated)+' · '+meetingTime(updated):'';
+}
+const driveWrites=new Set(),assistantWrites=new Set();
+function meetingAssistant(){
+ const toggle=$('#meeting-sheet[open] [data-meeting-assistant]');
+ if(!toggle)return;
+ const enabled=assistantEnabled(),saving=assistantWrites.has(route);
+ toggle.setAttribute('aria-checked',String(enabled));
+ toggle.setAttribute('aria-disabled',String(saving));
+ toggle.querySelector('small').textContent=saving?'Saving…':enabled?'Suggestions and replies':'Suggestions and replies off';
+}
+function assistantChanged(){
+ // Keep the thread and draft. Close controls that start new work.
+ $('#meeting-sheet[open]:is([data-page=web],[data-page=prompts],[data-page=follow])')?.close();
+ setComposer();
+ meetingAssistant();
+ if($('#meeting-sheet[open][data-page=history]'))showHistory(true);
+}
+function meetingDrive(){
+ const panel=$('#meeting-sheet[open] #meeting-drive');
+ if(!panel)return;
+ const d=session.drive||{},enabled=d.enabled!==false,saving=driveWrites.has(route);
+ const toggle=panel.querySelector('[role=switch]');
+ toggle.setAttribute('aria-checked',String(enabled));
+ toggle.setAttribute('aria-disabled',String(saving));
+ const state=saving?'Saving…':!enabled?'No new uploads. Existing copies stay in Drive.':
+  !d.connected?'Connect Drive in Settings to sync.':
+  d.issue||(d.pending?'Sync pending':driveStamp(d.updated))||'Waiting for sync';
+ panel.querySelector('small').textContent=state;
+ for(const link of panel.querySelectorAll('.usage-actions button')){
+  link.hidden=saving||!enabled||!d.connected||!(link.dataset.drive==='open_assistant'?d.assistant_available:d.available);
+ }
+}
+async function changeMeetingSwitch(type){
+ const key=route,id=session.meeting.id,assistant=type==='assistant';
+ const writes=assistant?assistantWrites:driveWrites;
+ const updateSwitch=assistant?meetingAssistant:meetingDrive;
+ if(loading||key!=='#meeting/'+id||writes.has(key))return;
+ writes.add(key);
+ $('#meeting-'+type+'-error').hidden=true;
+ updateSwitch();
+ try{
+  const enabled=assistant?!assistantEnabled():session.drive?.enabled===false;
+  const result=await api(assistant?'meeting_assistant':'drive_meeting',{meeting_id:id,enabled});
+  if(key!==route||session?.meeting?.id!==id)return;
+  if(assistant){
+   session.meeting.assistant_enabled=Number(result.enabled);
+   assistantChanged();
+   if(feedState()!==feedSignature)renderFeed();
+  }else session.drive=result;
+ }catch(e){
+  if(key!==route)return;
+  const error=$('#meeting-sheet[open] #meeting-'+type+'-error');
+  if(error){error.hidden=false;error.textContent=e.message;}
+  else notice(e.message,true);
+ }finally{
+  writes.delete(key);
+  // A poll started before the preference was saved can still carry the old value.
+  if(key===route){contextRevision++;updateSwitch();}
+ }
+}
+function showChatGptPrompt({prompt,has_assistant:both}){
+ sheet('chatgpt','Open in ChatGPT',`
+  <label for="chatgpt-prompt">Paste this into ChatGPT with Google Drive connected.</label>
+  <textarea id="chatgpt-prompt" data-both="${!!both}" readonly rows="3" spellcheck="false" dir="ltr"></textarea>
+  <div id="prompt-sync" class="meta" role="status"></div>
+  <div class="chatgpt-actions">
+   <button class="secondary" data-drive="copy">${icon('link',16)}${both?'Copy links':'Copy link'}</button>
+   <button data-drive="copy_prompt">Copy prompt</button>
+  </div>`);
+ const field=$('#chatgpt-prompt');
+ field.value=prompt;
+ field.style.height=field.scrollHeight+2+'px';
+ promptSync(session.drive);
+}
+function promptSync(d){
+ const note=$('#meeting-sheet[open][data-page=chatgpt] #prompt-sync');
+ if(!note)return;
+ if(!d?.connected||d.enabled===false||!d.available){$('#meeting-sheet').close();return;}
+ const both=$('#chatgpt-prompt').dataset.both==='true';
+ note.textContent=d.issue||(d.pending?'Sync pending. Recent changes may be missing.':
+   !both&&d.assistant_available?'Assistant.json is ready. Reopen this box to include it.':'');
+}
+function driveSettings(d){
+ if(!d)return '';
+ const pending=d.pending-d.blocked;
+ const status=[pending?pending+' pending':'',d.blocked?d.blocked+' blocked':'',driveStamp(d.updated)];
+ return `<div class="row"><h2 id="drive-heading">Google Drive</h2>
+  <span class="meta">${d.connected?'Connected':'Optional'}</span></div>
+  <p class="meta">${d.connected?'Syncing to':'Choose the private folder'} <strong>My Drive → meeting notes</strong>.
+   Sync is on by default for existing and new meetings. Turn it off for any meeting in its ⋯ menu. Transcript saves speech and Assistant.json saves private suggestions, questions and replies. Folders follow name changes. Audio stays out of Drive.</p>
+  ${d.connected?`<div role="status" class="meta">${esc(status.filter(Boolean).join(' · ')||'Ready to sync')}
+   ${d.issue?`<div class="inline-error">${esc(d.issue)}</div>`:''}</div>
+   <div class="usage-actions">
+    <button class="plain" data-drive="retry">Sync now</button>
+    <button class="plain" data-drive="connect">Reconnect</button>
+    <button class="plain" data-drive="disconnect">Disconnect</button>
+   </div>`:`<button class="wide secondary" data-drive="connect">${icon('folder')}Connect Google Drive</button>`}
+ `;
+}
+async function refreshDrive(){
+ const panel=$('#drive-settings');
+ if(!panel||route!=='#settings')return;
+ const d=await api('drive_status');
+ if(!panel.isConnected||loading||JSON.stringify(home.drive)===JSON.stringify(d))return;
+ home.drive=d;
+ panel.innerHTML=driveSettings(d);
+}
+async function driveAction(b){
+ const action=b.dataset.drive,key=route;
+ if(action==='meeting')return changeMeetingSwitch('drive');
+ b.disabled=true;
+ try{
+  if(['open','open_assistant','copy','prompt','copy_prompt'].includes(action)){
+   if(!key.startsWith('#meeting/')||!session.drive?.connected||session.drive.enabled===false||driveWrites.has(key))return;
+   if(action==='open_assistant'?!session.drive.assistant_available:!session.drive.available)return;
+   const dialog=b.closest('#meeting-sheet[open]');
+   if(!dialog)return;
+   const args={meeting_id:session.meeting.id};
+   if(action==='copy')args.has_assistant=$('#chatgpt-prompt').dataset.both==='true';
+   if(action==='copy_prompt')args.prompt=$('#chatgpt-prompt').value;
+   const r=await api('drive_'+action,args);
+   if(key!==route||r.cancelled||!dialog.open||!b.isConnected)return;
+   if(action==='prompt')return showChatGptPrompt(r);
+   dialog.close();
+   if(action==='copy')toast(args.has_assistant?'Meeting links copied.':'Transcript link copied.');
+   if(action==='copy_prompt')toast('Prompt copied. Paste it into ChatGPT.');
+  }else if(key==='#settings'&&['connect','disconnect','retry'].includes(action)){
+   const r=await api('drive_'+action);
+   if(key!==route||r.cancelled)return;
+   await refreshDrive();
+   if(action==='retry')toast('Sync requested.');
+  }
+ }catch(error){
+  if(key===route){$('#meeting-sheet[open]')?.close();notice(error.message,true);}
+ }finally{if(b.isConnected)b.disabled=false;}
+}
 function showMenu(){
  const {earlier,more}=notes(),m=session.meeting;
  sheet('menu',meetingLabel(m),`<p class="meta menu-details">${esc(meetingDetails(m,true,!m.timed_title))}</p>
+  <div id="meeting-switches" class="permissions">
+   <button type="button" class="prompt-choice" role="switch" data-meeting-assistant aria-label="Assistant" aria-describedby="meeting-assistant-status">
+    ${icon('spark')}<strong>Assistant<small id="meeting-assistant-status" role="status"></small></strong><i aria-hidden="true"></i>
+   </button>
+   <p class="inline-error" id="meeting-assistant-error" role="alert" hidden></p>
+   <div id="meeting-drive">
+   <button type="button" class="prompt-choice" role="switch" data-drive="meeting" aria-label="Sync to Google Drive" aria-describedby="meeting-drive-status">
+    ${icon('cloud')}<strong>Sync to Google Drive<small id="meeting-drive-status" role="status"></small></strong><i aria-hidden="true"></i>
+   </button>
+   <p class="inline-error" id="meeting-drive-error" role="alert" hidden></p>
+   <div class="usage-actions">
+    <button class="plain" data-drive="open" aria-label="Open transcript in Drive" hidden>Transcript${icon('external',14)}</button>
+    <button class="plain" data-drive="open_assistant" aria-label="Open Assistant.json in Drive" hidden>Assistant.json${icon('external',14)}</button>
+    <button class="plain" data-drive="prompt" hidden>Open in ChatGPT</button>
+   </div>
+   </div>
+  </div>
   <button class="prompt-choice" data-rename-meeting>${icon('edit')}Rename meeting</button>
   <button class="prompt-choice" data-intent>${icon('person')}My role and goal<span>${m.user_role||m.user_goal?'Edit':'Set'}</span></button>
   <button class="prompt-choice" data-kb="notes">${icon("done")}Decisions &amp; next steps</button>
   ${meetingTools()}<button class="prompt-choice" data-meeting-costs>${icon('cost')}Meeting costs<span>${icon('next',16)}</span></button>
   <button class="prompt-choice" data-history>${icon('history')}Earlier suggestions<span>${earlier.length+more}</span></button>`);
+ meetingDrive();meetingAssistant();
 }
 function renameMeeting(){
  const m=session.meeting;
@@ -1225,7 +1400,9 @@ function adoptMeeting(next,initial=false){
    $('#meeting-sheet[open]:is([data-page=web],[data-page=prompts],[data-page=follow])')?.close();
   }
  }
+ const switchChanged=!initial&&assistantEnabled()!==assistantEnabled(next.meeting);
  session=next;
+ if(switchChanged)assistantChanged();
  if(savingTopic&&!initial&&!revised)return;
  const focus=next.meeting.focus;
  const active=focus&&!focus.prior_transcript&&!next.cards.some(c=>c.id===focus.id&&c.prior_transcript)?focus:null;
@@ -1240,6 +1417,8 @@ function refreshMeeting(next){
  const revised=prev.meeting.transcript_revision!==next.meeting.transcript_revision;
  if(revised||prev.meeting.status!==next.meeting.status)recovery.invalidate();
  adoptMeeting(next);meetingStatus();
+ if(JSON.stringify(prev.drive)!==JSON.stringify(next.drive))meetingDrive();
+ promptSync(next.drive);
  if(meetingLabel(next.meeting)!==meetingLabel(prev.meeting))$('#bar-content h1').textContent=meetingLabel(next.meeting);
  if($('#meeting-sheet[open][data-page=menu]')&&(prev.meeting.status!==next.meeting.status||
     prev.meeting.enhancing!==next.meeting.enhancing||revised))showMenu();
@@ -1368,9 +1547,10 @@ function settingsPage(){return `<section class="model-settings" aria-labelledby=
   </div>
  </form>
  </section>
+ ${home.drive?`<section class="panel panel-context usage-section" id="drive-settings" aria-labelledby="drive-heading">${driveSettings(home.drive)}</section>`:''}
  ${librarySettings()}
  <section class="panel panel-context usage-section" aria-labelledby="usage-heading"><h2 id="usage-heading">API usage</h2><div id="usage-panel">${usagePanel()}</div></section>
- <details class="panel panel-history app-info" id="data-info"><summary><h2>Data &amp; app info</h2></summary><div class="data-notes"><p>Projects and recordings stay on this phone. Audio and selected context go directly to OpenAI for transcription and replies. Web search sends only the query you review. Sources open in your browser. Manual retranscription sends only the audio you confirm to OpenAI or ElevenLabs. Exports stay local until you choose where to send them.</p><p>Your API keys are encrypted using Android Keystore.</p><p>Files are read on this phone. Google ML Kit may send diagnostic and usage metrics to Google. OCR can misread text; check important numbers in the original. Charts and diagrams aren’t interpreted.</p><p>Up to 150 unique files or chats per project, including meeting files. PDFs support up to 50 MB and 300 pages. Other files support up to 32 MB. Text extraction is limited to 500,000 characters per document. Recordings support up to 300 MB and 6 hours.</p>${home.key_present?'<button class="plain" data-clear-key>Remove API key</button>':''}</div></details><p class="meta app-version">The Quib · ${esc(home.version)}</p>`;}
+ <details class="panel panel-history app-info" id="data-info"><summary><h2>Data &amp; app info</h2></summary><div class="data-notes"><p>Projects and recordings are stored on this phone. Optional Drive sync copies project and meeting names, transcripts, suggestions and private assistant conversations into your Google Drive. Audio and attachments are excluded from sync. Disconnecting leaves existing Drive copies in place. Audio and selected context go directly to OpenAI for transcription and replies. Web search sends only the query you review. Sources open in your browser. Manual retranscription sends only the audio you confirm to OpenAI or ElevenLabs. Exports stay local until you choose where to send them.</p><p>Your API keys are encrypted using Android Keystore.</p><p>Files are read on this phone. Google ML Kit may send diagnostic and usage metrics to Google. OCR can misread text; check important numbers in the original. Charts and diagrams aren’t interpreted.</p><p>Up to 150 unique files or chats per project, including meeting files. PDFs support up to 50 MB and 300 pages. Other files support up to 32 MB. Text extraction is limited to 500,000 characters per document. Recordings support up to 300 MB and 6 hours.</p>${home.key_present?'<button class="plain" data-clear-key>Remove API key</button>':''}</div></details><p class="meta app-version">The Quib · ${esc(home.version)}</p>`;}
 async function load(){if(loading)return;loading=true;const requestedRoute=location.hash;pauseEvidence();
  if(requestedRoute!==route){
   if(requestedRoute.startsWith('#meeting/'))backToAll=route==='#meetings';
@@ -1400,7 +1580,7 @@ async function poll(){
  polling=true;
  try{if(route.startsWith('#meeting/')){
    const key=route,revision=contextRevision,next=await api('meeting',{id:key.split('/')[1]});
-   if(route===key&&!loading&&revision===contextRevision&&!contextWrite){
+   if(route===key&&!loading&&revision===contextRevision&&!contextWrite&&!driveWrites.has(key)&&!assistantWrites.has(key)){
     refreshMeeting(next);
     await refreshMarkdownPreview(next.files,next.project_files);
     await refreshChangedReply();
@@ -1413,7 +1593,10 @@ async function poll(){
    if(page?.sessions.some(processingMeeting))await historyPage(false);
    if(route.startsWith('#project/')&&page===project)await refreshProjectMarkdown(page);
   }
-  else if(route==='#settings'&&(!usage||Date.now()-usage.updated_at>10000)){await refreshUsage();}else if(!route){
+  else if(route==='#settings'){
+   await refreshDrive();
+   if(route==='#settings'&&(!usage||Date.now()-usage.updated_at>10000))await refreshUsage();
+  }else if(!route){
    const next=await api('home');
    if(!route&&!loading&&$('#shared-inbox')){
     const changed=JSON.stringify(home.projects)!==JSON.stringify(next.projects);
@@ -1435,7 +1618,6 @@ window.goBack=()=>{
 if(route.startsWith('#meeting/')&&session)location.hash=backToAll?'#meetings':'#project/'+session.meeting.project_id;else if(route.startsWith('#edit/'))location.hash='#project/'+project.project.id;else if(route==='#settings'&&history.length>1)history.back();else location.hash='';};
 $('#back').onclick=goBack;$('#clear-notice').onclick=()=>notice('');$('#close-source').onclick=pauseEvidence;$('#source-dialog').addEventListener('close',()=>{$('#source-dialog audio')?.pause();});
 $('#cancel-start').onclick=()=>$('#start-dialog').close();
-$('#start-dialog').addEventListener('close',()=>$('#listen-form').reset());
 document.addEventListener('input',e=>{if(e.target.id==='api-key')syncSettings(e.target.form);if(e.target.id==='question'){drafts.set(route,e.target.value);resizeDraft();}});
 document.addEventListener('submit',async e=>{e.preventDefault();const form=e.target,formId=form.getAttribute('id'),button=form.querySelector('button[type="submit"]');if(button?.disabled)return;button&&(button.disabled=true);notice('');
  try{const v=Object.fromEntries(new FormData(form));
@@ -1444,7 +1626,10 @@ document.addEventListener('submit',async e=>{e.preventDefault();const form=e.tar
   else if(formId==='listen-form'){
    const prepare=e.submitter?.id==='prepare-meeting';
    $('#start-dialog').close();if(!prepare)notice('Opening the microphone…');
-   const r=await api(prepare?'prepare_meeting':'start',{project_id:project.project.id,title:v.title.trim()});
+   const args={project_id:project.project.id,title:v.title.trim()};
+   if(!v.drive_sync)args.drive_sync=false;
+   if(!v.assistant_enabled)args.assistant_enabled=false;
+   const r=await api(prepare?'prepare_meeting':'start',args);
    notice('');location.hash='#meeting/'+r.meeting_id;
   }
   else if(formId==='settings-form'){home=await api('settings_save',v);$('#api-key').value='';toast('Settings saved.');await load();}
@@ -1455,7 +1640,7 @@ document.addEventListener('submit',async e=>{e.preventDefault();const form=e.tar
   else if(formId==='rename-form')await saveName(form,v);
   else if(formId==='intent-form')await saveIntent(form,v);
   else if(formId==='web-form'){
-   if(!v.query.trim())return;
+   if(!assistantEnabled()||assistantWrites.has(route)||!v.query.trim())return;
    await api('confirm_web',{id:v.id,query:v.query.trim()});
    if(form.isConnected)$('#meeting-sheet').close();
    await questionChanged(v.id);
@@ -1465,6 +1650,9 @@ document.addEventListener('click',async e=>{
  const b=e.target.closest('button');
  if(!b||b.disabled||b.type==='submit'&&b.form||b.hasAttribute('data-close'))return;
  if(b.hasAttribute('data-more-meetings'))return historyPage(true);
+ if(b.hasAttribute('data-meeting-assistant'))return changeMeetingSwitch('assistant');
+ if(b.dataset.drive)return driveAction(b);
+ if((!assistantEnabled()||assistantWrites.has(route))&&b.matches('#prompts,[data-retry-question],[data-follow-up],[data-review-web],[data-skip-web],[data-ask],[data-kb=retry]'))return;
  if(b.dataset.kb)return knowledgeClick(b);
  if(b.dataset.context){await changeContext(b.dataset.context);return;}
  if(b.hasAttribute('data-meeting-chat'))return showMeetingChat();

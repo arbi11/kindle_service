@@ -19,6 +19,8 @@
  <form id="listen-form">
   <label for="meeting-title">Meeting title (optional)</label>
   <input id="meeting-title" name="title" maxlength="200" autocomplete="off">
+  <label class="meeting-choice">Assistant<input type="checkbox" name="assistant_enabled" role="switch" checked></label>
+  <label class="meeting-choice">Sync to Google Drive<input type="checkbox" name="drive_sync" role="switch" checked></label>
   <div class="actions"><button type="button" class="secondary" id="cancel-start">Cancel</button><button type="submit">Start listening</button></div>
   <button type="submit" class="plain wide" id="prepare-meeting">Add files first</button>
  </form>

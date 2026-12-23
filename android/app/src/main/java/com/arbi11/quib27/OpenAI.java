@@ -8,6 +8,28 @@ import java.nio.charset.StandardCharsets;
 
 final class OpenAI {
     final KeyStore keys;final Store store;
+    // Only assistant requests register here. Transcription has its own lifetime,
+    // including when a user is asking about a different saved meeting.
+    private record Run(String meetingId,long epoch){}
+    private final java.util.concurrent.ConcurrentMap<HttpsURLConnection,Run> assistantRequests=
+        new java.util.concurrent.ConcurrentHashMap<>();
+    String beginAssistant(HttpsURLConnection connection,String id,long epoch,String kind,String model)throws IOException{
+        synchronized(store){
+            if(!store.assistantActive(id,epoch))throw new InterruptedIOException(MeetingAssistant.OFF);
+            assistantRequests.put(connection,new Run(id,epoch));
+            return store.startUsage(id,kind,model);
+        }
+    }
+    void releaseAssistant(HttpsURLConnection connection){
+        assistantRequests.remove(connection);
+        connection.disconnect();
+    }
+    void cancelStaleAssistant(String id){
+        assistantRequests.forEach((connection,run)->{
+            if(id.equals(run.meetingId())&&!store.assistantActive(id,run.epoch())&&assistantRequests.remove(connection,run))
+                connection.disconnect();
+        });
+    }
     OpenAI(KeyStore keys,Store store){this.keys=keys;this.store=store;}
     String key() throws Exception {String value=keys.get();if(value.isBlank())throw new IllegalArgumentException("Save your OpenAI API key in Settings to enable the assistant.");return value;}
     HttpsURLConnection connection(String path,String type)throws Exception {
