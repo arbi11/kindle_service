@@ -89,7 +89,7 @@ final class ExportText {
     static void chat(Store store,String project,String source,String label,boolean md,OutputStream output)throws Exception {
         ExportText doc=new ExportText(md,output);
         doc.heading(label);
-        for(JSONObject row:store.rows("SELECT role,text FROM evidence WHERE project_id=? AND context_id=? ORDER BY ordinal",project,source))
+        for(JSONObject row:store.rows("SELECT role,text FROM knowledge_current WHERE project_id=? AND context_id=? ORDER BY ordinal",project,source))
             doc.block(row.optString("role"),row.optString("text"));
         doc.finish();
     }

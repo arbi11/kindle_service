@@ -5,7 +5,6 @@ import android.database.sqlite.SQLiteDatabase;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.time.Instant;
 import java.util.*;
 import org.json.*;
 
@@ -30,23 +29,24 @@ final class KnowledgeFiles {
             File target=new File(stage,"Original - "+title);
             Files.copy(original(store,item).toPath(),target.toPath());return target;
         }
-        File md=new File(stage,title+".md");
-        try(BufferedWriter out=Files.newBufferedWriter(md.toPath(),StandardCharsets.UTF_8);
-                Cursor c=store.db().rawQuery("SELECT locator,role,text FROM evidence WHERE context_id=? AND project_id=? ORDER BY ordinal",
-                    new String[]{item.optString("id"),item.optString("project_id")})){
-            out.write("# "+literal(item.optString("title"))+"\n\nImported "+Instant.ofEpochMilli(item.optLong("created_at"))+"\n");
-            while(c.moveToNext()){
-                out.write("\n## "+literal(c.getString(0))+"\n\n");
-                if("assistant".equals(c.getString(1)))out.write("*Earlier assistant answer · unverified*\n\n");
-                out.write(literal(c.getString(2))+"\n");
+        File md=new File(stage,title+(title.toLowerCase(Locale.ROOT).endsWith(".md")?"":".md"));
+        String[] scope={item.optString("id"),item.optString("project_id")};
+        try(BufferedWriter out=Files.newBufferedWriter(md.toPath(),StandardCharsets.UTF_8)){
+            try(Cursor cache=store.db().rawQuery("SELECT m.body FROM file_markdown m JOIN sources s ON s.id=m.source_id "+
+                    "WHERE s.id=? AND s.project_id=? ORDER BY m.ordinal",scope)){
+                if(cache.moveToFirst()){
+                    do{out.write(cache.getString(0));}while(cache.moveToNext());
+                    return md;
+                }
+            }
+            // Do not make the user wait for background work to export the last usable text.
+            out.write(MarkdownDocument.header(item));
+            try(Cursor c=store.db().rawQuery("SELECT locator,role,text FROM knowledge_current "+
+                    "WHERE context_id=? AND project_id=? ORDER BY ordinal",scope)){
+                while(c.moveToNext())out.write(MarkdownDocument.section(c.getString(0),c.getString(1),c.getString(2)));
             }
         }
         return md;
-    }
-    // Keep headings, lists and tables. Neutralize embedded HTML and Markdown links in untrusted text.
-    static String literal(String value){
-        return value==null?"":value.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;")
-            .replace("[","&#91;").replace("]","&#93;");
     }
     // Document IDs may be keyed by original bytes or by a specific extraction.
     // Compare the actual ordered citation targets before reserving another copy.
@@ -79,13 +79,19 @@ final class KnowledgeFiles {
             File copy=null;
             try{
                 boolean unchanged;
-                try(Cursor saved=db.rawQuery("SELECT ordinal,locator,role,text FROM evidence "+
+                try(Cursor saved=db.rawQuery("SELECT ordinal,locator,role,text FROM knowledge_current "+
                         "WHERE context_id=? AND project_id=? ORDER BY ordinal",new String[]{id,project})){
                     unchanged=samePassages(saved,result!=null?result.chat().units():parsed.units());
                 }
                 if(unchanged){
                     JSONObject info=result!=null?ChatInput.details(result.chat(),"share_link"):parsed.detail();
-                    db.execSQL("UPDATE sources SET detail=? WHERE id=? AND project_id=?",new Object[]{info.toString(),id,project});
+                    // A manual refresh can clear an earlier fallback without losing revision offsets.
+                    if(MarkdownDocument.detail(item).has("markdown_revisions")){
+                        int last=item.optInt("active_from",1)-1+(result!=null?result.chat().units():parsed.units()).length();
+                        MarkdownDocument.metadata(item,info,last,false);
+                    }
+                    db.execSQL("UPDATE sources SET detail=?,markdown=CASE WHEN markdown='saved_text' THEN 'ready' ELSE markdown END "+
+                        "WHERE id=? AND project_id=?",new Object[]{info.toString(),id,project});
                     db.setTransactionSuccessful();
                     return J.obj("changed",false);
                 }

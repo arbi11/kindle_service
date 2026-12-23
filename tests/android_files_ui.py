@@ -29,6 +29,10 @@ BRIDGE = r"""
   const questions=[];
   window.requests=[];
   window.pick=[];
+  window.finishMigration=i=>{
+    const c=state.contexts.find(c=>c.id===ids[i]);
+    Object.assign(c,{markdown:'ready',indexing:0,first_id:'ctx_'+ids[i]+'_3'});
+  };
   function respond(x){
     switch(x.op){
       case 'home':return {key_present:true,shared:[],active:[],
@@ -38,6 +42,12 @@ BRIDGE = r"""
         for(const selection of x.meetings)Object.assign(find(selection.id),{meeting_context:1,project_context:1});
         return {updated:x.meetings.length};
       case 'export_knowledge':return {cancelled:false};
+      case 'retry_markdown':{
+        const c=state.contexts.find(s=>s.id===x.source_id);
+        if(x.project_id!==pid||x.meeting_id&&!find(x.meeting_id))throw Error('Wrong source scope');
+        c.markdown='pending';
+        return {queued:true};
+      }
       case 'meeting_takeaways':return [{key:'due',kind:'commitment',state:'tentative',revision:12,
            text:'Target is Friday',citation_ids:['ctx_'+ids[1]+'_1']}];
       case 'edit_takeaway':return [{...x,user_reviewed:true,kind:'commitment',citation_ids:['ctx_'+ids[1]+'_1']}];
@@ -77,7 +87,7 @@ BRIDGE = r"""
         let file=state.contexts.find(c=>c.id===id);
         if(!file){
           file={id,kind:'chat',title:paste?'Pasted text':claude?'Claude review':'Launch plan & risks',meetings:[],
-                first_id:'ctx_'+id+'_1',created_at:now+10,detail:JSON.stringify({
+                markdown:'ready',first_id:'ctx_'+id+'_1',created_at:now+10,detail:JSON.stringify({
                     format:paste?'text':claude?'claude-json':'json',messages:paste?0:4,
                     import_method:paste?'paste':'share_link'})};
           state.contexts.push(file);
@@ -96,7 +106,7 @@ BRIDGE = r"""
           let file=state.contexts.find(c=>c.id===ids[i]);
           if(!file){
             file={id:ids[i],kind:['xlsx','pdf','docx'][i],title:titles[i],meetings:[],
-              first_id:'ctx_'+ids[i]+'_1',created_at:now+i,detail:JSON.stringify({passages:5})};
+              markdown:['ready','saved_text','failed'][i],first_id:'ctx_'+ids[i]+'_1',created_at:now+i,detail:JSON.stringify({passages:5})};
             state.contexts.push(file);
           }
           if(m&&!belongs(file,m.id))file.meetings.push({id:m.id,title:m.title});
@@ -105,9 +115,13 @@ BRIDGE = r"""
         return {added,selected:added.length,errors:[],archives:[]};
       }
       case 'source':{
-        const source=state.contexts.find(c=>c.first_id===x.id);
-        return {id:x.id,document:{...source,original:1,passages:2},ordinal:1,source_title:source.title,role:'document',locator:'Balances · A1:B2',
-          text:'Calculated balance 12500'};
+        const [,id,no]=x.id.split('_'),ordinal=Number(no),source=state.contexts.find(c=>c.id===id);
+        const current=Number(source.first_id.split('_')[2]),historical=ordinal<current;
+        if(ordinal>current+1)throw Error('Past last passage');
+        return {id:x.id,document:{...source,original:1,passages:2,historical:Number(historical),
+          first_ordinal:historical?1:current,current_id:source.first_id},ordinal,source_title:source.title,
+          role:'document',locator:'Balances · A1:B2',
+          text:ordinal>=3?'Reprocessed text '+ordinal:'Calculated balance 12500'};
       }
       case 'set_context':{
         if([x.project_context,x.meeting_context].some(v=>typeof v!=='boolean'))
@@ -228,10 +242,25 @@ def exercise(page, screens, width):
             'meeting_context':meeting_on, 'project_context':project_on}]
         expect(button).to_be_enabled()
 
-    # A project-only attachment must not appear in either meeting's Files list.
+    # Project-only attachments appear once and stay outside the meeting group.
     details.locator('summary').first.click()
     choose([2])
-    expect(details).to_contain_text('Investment policy.docx')
+    policy = details.locator('.source-row', has_text='Investment policy.docx')
+    preview = page.locator('#source-dialog')
+    expect(policy).to_contain_text('Conversion failed')
+    policy.click()
+    expect(preview).to_contain_text('saved text and citations')
+    page.click('[data-kb=retry-markdown]')
+    expect(preview).to_contain_text('Retry queued')
+    expect(policy).to_contain_text('Preparing Markdown')
+    assert requests('retry_markdown') == [{'op':'retry_markdown','source_id':'c'*32,'project_id':'1'*32}]
+    page.evaluate('finishMigration(2)')
+    page.evaluate('poll()')
+    expect(policy).to_contain_text('Markdown ready')
+    expect(preview).to_contain_text('Earlier citation')
+    expect(preview).to_contain_text('Calculated balance')
+    expect(preview.locator('[data-kb=md]')).to_have_text('Save current Markdown')
+    close()
     page.click('[data-new-meeting]')
     page.fill('#meeting-title', 'Tape review')
     page.click('#prepare-meeting')
@@ -251,6 +280,36 @@ def exercise(page, screens, width):
     expect(page.locator('#file-access')).to_contain_text('off')
     assert not requests('start')
     check('prepared-files')
+    expect(rows.first).to_contain_text('Markdown from saved text')
+    rows.first.click()
+    expect(preview).to_contain_text('Markdown uses the saved text')
+    expect(preview.locator('[data-kb=refresh]')).to_have_text('Reprocess with OCR')
+    check('markdown-retry')
+    page.click('[data-kb=retry-markdown]')
+    expect(preview).to_contain_text('Retry queued')
+    assert requests('retry_markdown')[-1]=={
+        'op':'retry_markdown','project_id':'1'*32,'source_id':'b'*32,'meeting_id':mid}
+    page.evaluate('poll()')
+    expect(rows.first).to_contain_text('Preparing Markdown')
+    page.evaluate('finishMigration(1)')
+    page.evaluate('poll()')
+    expect(rows.first).to_contain_text('Markdown ready')
+    expect(preview).to_contain_text('Earlier citation')
+    expect(preview).to_contain_text('Calculated balance')
+    check('markdown-earlier')
+    preview.get_by_role('button',name='Open current version').click()
+    expect(preview).to_contain_text('Reprocessed text 3')
+    expect(preview.locator('.kb-pager')).to_contain_text('1 / 2')
+    expect(preview.get_by_role('button',name='Previous')).to_be_disabled()
+    preview.get_by_role('button',name='Next').click()
+    expect(preview).to_contain_text('Reprocessed text 4')
+    expect(preview.locator('.kb-pager')).to_contain_text('2 / 2')
+    expect(preview.get_by_role('button',name='Next')).to_be_disabled()
+    preview.get_by_role('button',name='Previous').click()
+    expect(preview).to_contain_text('Reprocessed text 3')
+    close()
+    expect(page.locator('#file-access')).to_contain_text('off')
+    assert not requests('refresh_source') and not requests('export_knowledge')
     # The Files action is available before recording. Invalid private chat links
     # keep the field available, and attaching a chat doesn't re-enable context.
     expect(add_chat).to_contain_text('ChatGPT link')
@@ -448,7 +507,11 @@ def exercise(page, screens, width):
     page.click('[data-kb=notes]')
     expect(sheet).to_contain_text('Target is Friday')
     sheet.locator('[data-file]').click()
-    expect(page.locator('#source-dialog')).to_contain_text('Calculated balance')
+    expect(preview).to_contain_text('Calculated balance')
+    expect(preview).to_contain_text('Earlier citation')
+    preview.get_by_role('button',name='Next').click()
+    expect(preview.get_by_role('button',name='Next')).to_be_disabled()
+    expect(preview).to_contain_text('Earlier citation')
     page.click('#close-source')
     sheet.locator('[data-correct]').click()
     page.fill('#note-text','Awaiting sign-off on date')

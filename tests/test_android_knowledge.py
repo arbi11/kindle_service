@@ -22,8 +22,14 @@ class Probe {
         Store store = new Store();
         phase = "upgrade";
         KnowledgeIndex.create(store.db());
+        phase = "markdown";
+        KnowledgeIndex.upgradeMarkdown(store.db());
         phase = "index";
-        KnowledgeIndex.rebuild(store);
+        for(String id : List.of("book","hidden","other"))KnowledgeIndex.reindex(store.db(),id);
+        for(String action : List.of("book","missing","failure")){
+            phase = action;
+            KnowledgeIndex.reindex(store.db(),"book");
+        }
         phase = "search";
         KnowledgeIndex.search(store,new FileAccess(),new AttachmentRanking(),
             new LinkedHashSet<>(List.of("ctx_book_1","ctx_hidden_1")),p->{});
@@ -58,10 +64,12 @@ class Store {
     }
 }
 class SQLiteException extends RuntimeException {}
+class SQLiteFullException extends SQLiteException {}
 class Cursor implements AutoCloseable {
     private int ordinal;
     private final int count;
     Cursor(String sql){count=sql.startsWith("SELECT e.ordinal,e.locator")?120:0;}
+    public boolean moveToFirst(){return !Probe.phase.equals("missing");}
     public int getCount(){return count;}
     public boolean moveToNext(){return ++ordinal<=count;}
     public int getInt(int index){return ordinal;}
@@ -70,6 +78,7 @@ class Cursor implements AutoCloseable {
 }
 class SQLiteDatabase {
     void execSQL(String sql,Object... args){
+        if(Probe.phase.equals("failure")&&sql.startsWith("INSERT INTO knowledge_fts"))throw new SQLiteException();
         StringJoiner out = new StringJoiner("\t").add(Probe.phase).add(sql);
         for(Object arg:args)out.add(arg.toString());
         System.out.println(out);
@@ -78,9 +87,6 @@ class SQLiteDatabase {
     void delete(String table,String where,String[] args){
         execSQL("DELETE FROM "+table+" WHERE "+where,(Object[])args);
     }
-    void beginTransactionNonExclusive(){}
-    void setTransactionSuccessful(){}
-    void endTransaction(){}
 }
 """
 
@@ -103,6 +109,10 @@ class AndroidKnowledgeTest(unittest.TestCase):
         return [self.db.execute(sql, args).fetchall() for sql, args in self.statements[phase]]
 
     def setUp(self):
+        self.populate()
+        self.replay("markdown")
+
+    def populate(self):
         self.db = sqlite3.connect(":memory:")
         self.addCleanup(self.db.close)
         self.db.execute("PRAGMA foreign_keys=ON")
@@ -138,6 +148,93 @@ class AndroidKnowledgeTest(unittest.TestCase):
         self.db.execute("DELETE FROM sources WHERE id='new'")
         self.assertEqual(self.ids("knowledge_pending"), [])
 
+    def test_existing_index_remains_online_until_conversion(self):
+        self.populate()
+        self.db.execute("INSERT INTO knowledge_fts(ref,body,locator) SELECT id,text,locator FROM evidence")
+        self.db.execute("DELETE FROM knowledge_pending")
+        self.replay("markdown")
+        self.assertEqual(self.db.execute(
+            "SELECT active_from,markdown,markdown_attempts FROM sources WHERE id='book'"
+        ).fetchone(), (1,"pending",0))
+        self.assertEqual(self.ids("knowledge_pending"), [])
+        self.assertEqual([r[1] for r in self.replay("search")[1]], ["ctx_book_2", "ctx_book_3"])
+
+    def convert(self):
+        self.db.execute("UPDATE sources SET active_from=4 WHERE id='book'")
+        self.db.executemany(
+            "INSERT INTO evidence(id,project_id,context_id,ordinal,locator,text) VALUES(?, 'p','book',?,?,?)",
+            [("ctx_book_4", 4, "New cover", "Corrected opening"),
+             ("ctx_book_5", 5, "Grid", "Early forecast"),
+             ("ctx_book_6", 6, "Final", "Final forecast")])
+        self.db.executemany("INSERT INTO file_markdown VALUES ('book',?,?)",
+                            [(0,"# Budget"), (1,"## New cover"), (2,"## Café budget\nEarly forecast")])
+
+    def test_replacement_keeps_historical_ids_and_indexes_only_active_content(self):
+        self.replay("index")
+        self.convert()
+        self.replay("book")
+        self.replay("book")
+        expected=["ctx_book_4","ctx_book_5","ctx_book_6"]
+        self.assertEqual(self.ids("knowledge_fts","ref"),expected+["ctx_hidden_1","ctx_other_1"])
+        self.assertEqual(self.db.execute(
+            "SELECT body FROM knowledge_fts WHERE ref='ctx_book_6'").fetchone(), ("Final forecast",))
+        self.assertEqual(self.db.execute(
+            "SELECT ordinal FROM knowledge_current WHERE context_id='book' ORDER BY ordinal").fetchall(),
+            [(1,), (2,), (3,)])
+        exact, matches, _, samples = self.replay("search")
+        self.assertEqual([(r[1],r[2],r[4]) for r in exact],[("ctx_book_1","Overview","Cover")])
+        # FTS can match the Markdown heading, while the evidence remains quotable verbatim.
+        self.assertEqual([(r[1],r[2]) for r in matches],[("ctx_book_5","Early forecast")])
+        self.assertEqual([r[1] for r in samples],expected)
+        self.assertEqual([r[1] for r in self.replay("pending")[0]],expected)
+        self.assertEqual(self.ids("knowledge_pending"), [])
+
+    def test_restore_rebuilds_only_selected_edition_after_cache_loss(self):
+        self.convert()
+        self.replay("index")
+        # Restore only persisted source identity, active offset and evidence. The
+        # ordinary v10 source trigger enqueues restored files without restoring FTS.
+        tables=("projects","sources","evidence")
+        rows={name:self.db.execute("SELECT * FROM "+name).fetchall() for name in tables}
+        self.db.execute("DELETE FROM projects")
+        self.assertEqual(self.ids("file_markdown","source_id"),[])
+        self.assertEqual(self.ids("knowledge_fts","ref"),[])
+        for table in tables:
+            placeholders=",".join("?" for _ in rows[table][0])
+            self.db.executemany("INSERT INTO "+table+" VALUES("+placeholders+")",rows[table])
+        self.assertEqual(self.ids("knowledge_pending"),["book","hidden","other"])
+        self.assertEqual([r[1] for r in self.replay("pending")[0]],["ctx_book_4","ctx_book_5","ctx_book_6"])
+        self.db.execute("INSERT INTO file_markdown VALUES ('book',2,'## Café budget')")
+        self.replay("index")
+        exact,matches,_,_=self.replay("search")
+        self.assertEqual([r[1] for r in exact],["ctx_book_1"])
+        self.assertEqual([r[1] for r in matches],["ctx_book_5"])
+        self.assertFalse(self.db.execute("PRAGMA foreign_key_check").fetchall())
+
+    def test_unavailable_fts_retains_scoped_fallback_after_replacement(self):
+        self.replay("index")
+        self.convert()
+        self.replay("failure")
+        self.assertEqual(self.ids("knowledge_pending"),["book"])
+        self.assertEqual(self.ids("knowledge_fts","ref"),["ctx_hidden_1","ctx_other_1"])
+        self.replay("book")
+        self.assertEqual(self.ids("knowledge_pending"),[])
+        self.db.execute("DROP TABLE knowledge_fts")
+        self.replay("missing")
+        self.assertEqual(self.ids("knowledge_pending"),["book"])
+        self.assertEqual([r[1] for r in self.replay("pending")[0]],["ctx_book_4","ctx_book_5","ctx_book_6"])
+
+    def test_interrupted_conversion_rolls_back_every_change(self):
+        self.replay("index")
+        self.db.execute("SAVEPOINT migration")
+        self.convert()
+        self.replay("book")
+        self.db.execute("ROLLBACK TO migration")
+        self.assertEqual(self.ids("file_markdown","source_id"),[])
+        self.assertEqual([r[1] for r in self.replay("search")[1]],["ctx_book_2","ctx_book_3"])
+        self.assertEqual(self.ids("knowledge_pending"),[])
+        self.assertEqual(self.db.execute("SELECT active_from FROM sources WHERE id='book'").fetchone(),(1,))
+
     def test_pinned_quotes_fts_and_sampling_respect_scope(self):
         self.replay("index")
         exact, matches, retry, samples = self.replay("search")
@@ -162,17 +259,21 @@ class AndroidKnowledgeTest(unittest.TestCase):
         self.assertIn("id=?", plan[inner])
 
     def test_range_locator_loads_matched_body_outside_summary_sample(self):
+        self.db.execute("UPDATE sources SET active_from=4 WHERE id='book'")
         self.db.executemany(
             "INSERT INTO evidence(id,project_id,context_id,ordinal,locator,text) VALUES(?,?,?,?,?,?)",
-            [(f"ctx_book_{n}", "p", "book", n, "Rows 101-120" if n == 57 else "Overview", "Data")
-             for n in range(4, 121)])
+            [(f"ctx_book_{n}", "p", "book", n, "Rows 101-120" if n == 60 else "Overview", "Data")
+             for n in range(4, 124)])
         self.replay("index")
         _, locators, candidates = self.replay("location")
         self.assertEqual(len(locators), 120)
         self.assertEqual(locators[56], (57, "Rows 101-120"))
         self.assertEqual(len(candidates), 14)
-        self.assertIn("ctx_book_57", [r[1] for r in candidates])
-        self.assertNotIn("ctx_book_58", [r[1] for r in candidates])
+        # Ordinal 57 in this edition is permanent citation 60.
+        self.assertIn("ctx_book_60", [r[1] for r in candidates])
+        self.assertNotIn("ctx_book_57", [r[1] for r in candidates])
+        self.assertEqual(candidates[0][1], "ctx_book_4")
+        self.assertEqual(candidates[-1][1], "ctx_book_123")
 
     def test_deletion_removes_indexed_text_even_on_project_cascade(self):
         self.replay("index")

@@ -68,12 +68,13 @@ final class Backup {
                         validateTranscriptLinks(db);
                         TranscriptStore.afterRestore(store);
                         Store.seedPriorRevisions(db);
+                        MarkdownMigration.afterRestore(store);
                         db.setTransactionSuccessful();
                     } finally {
                         db.endTransaction();
                     }
                     archive.commitFiles();
-                    ((QuibApp)store.app).files.submit(()->KnowledgeIndex.rebuild(store));
+                    MarkdownJob.schedule(store.app);
                     return result;
                 }
             }

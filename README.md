@@ -22,8 +22,9 @@ Add your own API key when you want summaries of articles or YouTube videos.
 
 ## Android meeting assistant
 
-[The Quib 0.2.16](docs/android-v0.2.16.md) adds searchable project material,
-persistent suggestions, private threads, audio recovery and reviewable decisions.
+[The Quib 0.2.17](docs/android-v0.2.17.md) converts existing project and meeting
+files to searchable Markdown on the phone. You can keep using your library
+while it works. Saved originals and earlier citations stay available.
 It builds on [live advice and transcript recovery](ANDROID.md#live-advice) and the
 [Android 0.2.12 milestone](docs/android-v0.2.12.md). Meeting-assistant updates
 stay on **0.2.x**. The combined app with Reading, Meeting and Library is

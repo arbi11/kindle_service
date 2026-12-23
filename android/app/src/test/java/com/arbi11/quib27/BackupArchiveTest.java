@@ -83,6 +83,37 @@ public class BackupArchiveTest {
         }
     }
 
+    @Test public void restoredMarkdownSourceKeepsItsBytesMeetingGrantAndBothCitationTargets() throws Exception {
+        String first="ctx_"+source+"_1",current="ctx_"+source+"_2";
+        data.get("sources").put("detail",MarkdownDocument.metadata(data.get("sources"),J.obj("format","pdf"),1,true).toString());
+        data.get("questions").put("citations",new org.json.JSONArray().put(J.obj("id",first,"quote","Old wording")).toString());
+        try(BackupArchive writer=new BackupArchive(home)){
+            writer.write(archive,(table,columns,emit)->{
+                if(data.containsKey(table))emit.accept(new JSONObject(data.get(table).toString()));
+                if("evidence".equals(table))for(int i=1;i<=2;i++)emit.accept(J.obj("id",i==1?first:current,"project_id",project,
+                    "meeting_id",null,"context_id",source,"ordinal",i,"locator","Page 1","role","document",
+                    "text",i==1?"Old wording":"New wording","start",null,"end",null,"file","","captured_at",0,
+                    "transcribed",1,"reviewed",1));
+            });
+        }
+        Map<String,JSONObject> restored=new HashMap<>();
+        try(BackupArchive reader=new BackupArchive(tmp.newFolder())){
+            reader.read(archive,(table,row)->restored.put("evidence".equals(table)?row.getString("id"):table,row));
+            reader.commitFiles();
+        }
+        JSONObject item=restored.get("sources");
+        assertArrayEquals(Files.readAllBytes(document.toPath()),Files.readAllBytes(new File(item.getString("file")).toPath()));
+        assertEquals(source,restored.get("meeting_files").getString("source_id"));
+        assertEquals(0,restored.get("sessions").getInt("project_context"));
+        assertEquals(source,restored.get("questions").getString("file_scope"));
+        assertTrue(restored.get("questions").getString("citations").contains(first));
+        assertEquals("Old wording",restored.get(first).getString("text"));
+        assertEquals("New wording",restored.get(current).getString("text"));
+        MarkdownDocument.describe(item,1,2);
+        assertEquals(1,item.getInt("historical"));
+        assertEquals(current,item.getString("current_id"));
+    }
+
     private void addRevisions(String model) throws Exception {
         String id = J.id(), evidence = data.get("evidence").getString("id");
         JSONObject copy = J.obj("model", model, "text", "Meeting retranscribed",

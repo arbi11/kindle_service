@@ -21,20 +21,72 @@ function knowledgeGroups(files){
  }).join('');
  return groups+(fileTotal()?'':'<div class="no-files">'+icon('clip',26)+'<strong>No meeting files yet</strong><span>PDF, Word, PowerPoint, Excel, CSV, HTML, text, Markdown or images</span></div>');
 }
+function markdownLabel(c){
+ switch(c.markdown){
+  case 'pending':return 'Preparing Markdown';
+  case 'ready':return c.indexing?'Markdown · basic search':'Markdown ready';
+  case 'saved_text':return 'Markdown from saved text';
+  case 'failed':return 'Conversion failed';
+  default:return c.indexing?'Indexing · search available':c.first_id?'Ready':'Needs attention';
+ }
+}
+function markdownNote(c){
+ switch(c.markdown){
+  case 'pending':return 'Preparing Markdown on this phone. You can still use the saved text.';
+  case 'ready':return c.indexing?'Markdown ready. Basic search is available.':'Markdown ready for search and export on this phone.';
+  case 'saved_text':return 'Couldn’t read the original again. Markdown uses the saved text.';
+  case 'failed':return 'Conversion failed. Your saved text and citations are still available.';
+  default:return '';
+ }
+}
 function sourceTools(s){
  const c=s.document;
  if(!c)return '';
- const d=sourceInfo(c),ordinal=Number(s.ordinal),total=c.passages;
- const step=(n,label)=>'<button class="plain" '+(n<1||n>total?'disabled':'data-file="ctx_'+esc(c.id)+'_'+n+'"')+'>'+label+'</button>';
+ // Ordinals are permanent citation IDs. A new extraction can begin after the last old passage.
+ const d=sourceInfo(c),first=Number(c.first_ordinal)||1,page=Number(s.ordinal)-first+1,total=Number(c.passages);
+ const step=(n,label)=>'<button class="plain" '+(n<1||n>total?'disabled':'data-file="ctx_'+esc(c.id)+'_'+(first+n-1)+'"')+'>'+label+'</button>';
  const method=[d.method,d.coverage,c.created_at?new Date(c.created_at).toLocaleString():'',d.last_locator?'Through '+d.last_locator:''].filter(Boolean).join(' · ');
- return '<section class="kb-source" data-id="'+esc(c.id)+'">'+
-  (total>1?'<div class="kb-pager">'+step(ordinal-1,'Previous')+'<span>'+ordinal+' / '+total+'</span>'+step(ordinal+1,'Next')+'</div>':'')+
-  '<p class="meta">'+esc(method)+'</p>'+(d.warning?'<p class="source-alert">'+esc(d.warning)+'</p>':'')+
-  '<div class="kb-actions"><button class="plain" data-kb="md">Save Markdown</button>'+
+ const note=markdownNote(c),retry=c.markdown==='failed'||c.markdown==='saved_text';
+ const historical=c.historical?'<div class="kb-actions"><span class="meta">Earlier citation</span>'+
+  (c.current_id?'<button class="plain" data-file="'+esc(c.current_id)+'">Open current version</button>':'')+'</div>':'';
+ return '<section class="kb-source" data-id="'+esc(c.id)+'" data-passage="'+esc(s.id)+'" data-markdown="'+esc(c.markdown)+'">'+
+  historical+
+  (total>1?'<div class="kb-pager">'+step(page-1,'Previous')+'<span>'+page+' / '+total+'</span>'+step(page+1,'Next')+'</div>':'')+
+  (!c.historical&&method?'<p class="meta">'+esc(method)+'</p>':'')+
+  (!c.historical&&d.warning?'<p class="source-alert">'+esc(d.warning)+'</p>':'')+
+  (note?'<p class="meta kb-state">'+esc(note)+'</p>':'')+
+  '<div class="kb-actions">'+(retry?'<button class="plain" data-kb="retry-markdown">Retry conversion</button>':'')+
+  '<button class="plain" data-kb="md">'+(c.historical?'Save current Markdown':'Save Markdown')+'</button>'+
   (c.original?'<button class="plain" data-kb="original">Save original</button>':'')+
   (c.shared||c.original&&c.kind!=='chat'?'<button class="plain" data-kb="refresh">'+
     (c.shared?'Refresh link':['pptx','pdf','image'].includes(c.kind)?'Reprocess with OCR':'Reprocess')+'</button>':'')+
   '</div><p role="status" class="meta"></p></section>';
+}
+// Refresh only pending rows. Keep the selected citation, draft forms and the user's scroll position.
+async function refreshProjectMarkdown(page){
+ const details=$('#context-details[open]');
+ if(!details||!page?.contexts)return;
+ if(!page.contexts.some(c=>c.markdown==='pending'))return refreshMarkdownPreview(page.contexts);
+ const next=await api('project',{id:page.project.id});
+ if(!details.isConnected||page!==project||loading)return;
+ const rows=new Map([...details.querySelectorAll('.source-row[data-file]')].map(el=>[el.dataset.file,el]));
+ const sources=new Map(next.contexts.map(c=>[c.id,c]));
+ page.contexts=page.contexts.map(c=>{
+  const updated=sources.get(c.id),el=rows.get(c.first_id);
+  if(c.markdown!=='pending'||!updated||updated.markdown==='pending'||!el)return c;
+  el.outerHTML=contextFile(updated,true);
+  return updated;
+ });
+ await refreshMarkdownPreview(page.contexts);
+}
+async function refreshMarkdownPreview(files,otherFiles){
+ const box=$('#source-dialog[open] .kb-source[data-markdown=pending]');
+ if(!box||box.hasAttribute('aria-busy'))return;
+ const match=c=>c.id===box.dataset.id;
+ const source=files?.find(match)||otherFiles?.find(match);
+ if(!source||source.markdown==='pending')return;
+ const latest=await api('source',{id:box.dataset.passage});
+ if(box.isConnected&&$('#source-dialog').open&&!box.hasAttribute('aria-busy'))box.outerHTML=sourceTools(latest);
 }
 async function knowledgeTransfer(button,key){
  const box=button.closest('.kb-source'),message=box.querySelector('[role=status]');
@@ -43,8 +95,25 @@ async function knowledgeTransfer(button,key){
  if(meeting)args.meeting_id=session.meeting.id;
  const controls=box.querySelectorAll('button');
  controls.forEach(b=>b.disabled=true);
+ box.setAttribute('aria-busy','true');
  try{
-  if(action==='refresh'){
+  if(action==='retry-markdown'){
+   const result=await api('retry_markdown',args);
+   if(route!==key||!result.queued)return;
+   box.dataset.markdown='pending';
+   box.querySelector('.kb-state').textContent=markdownNote({markdown:'pending'});
+   button.remove();
+   if(!meeting){
+    const item=project.contexts.find(c=>c.id===args.source_id);
+    if(item){
+     item.markdown='pending';
+     const row=[...document.querySelectorAll('#context-details [data-file]')].find(el=>el.dataset.file===item.first_id);
+     if(row)row.outerHTML=contextFile(item,true);
+    }
+   }
+   message.textContent='Retry queued.';
+   return;
+  }else if(action==='refresh'){
    message.textContent='Checking for changes…';
    const result=await api('refresh_source',args);
    if(route!==key)return;
@@ -56,7 +125,7 @@ async function knowledgeTransfer(button,key){
    message.textContent=result?.cancelled?'':'Saved';
   }
  }catch(e){message.textContent=e.message;}
- finally{controls.forEach(b=>b.disabled=!b.hasAttribute('data-kb')&&!b.hasAttribute('data-file'));}
+ finally{box.removeAttribute('aria-busy');controls.forEach(b=>b.disabled=!b.hasAttribute('data-kb')&&!b.hasAttribute('data-file'));}
 }
 async function reviewAccess(key){
  const project_id=project.project.id,rows=await api('context_review',{project_id});

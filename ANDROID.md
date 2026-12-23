@@ -4,9 +4,10 @@ A personal assistant for in-person meetings and saved recordings. The Quib
 stores your library on this phone. It uses your OpenAI API account for the
 original transcript and assistant.
 
-**v0.2.16 (version code 18)** keeps original suggestions on the timeline,
-moves private discussion into threads, and improves file search and audio recovery.
-Read the [24 changes and verification guide](docs/android-v0.2.16.md) or jump to
+**v0.2.17 (version code 19)** automatically converts existing project and
+meeting files to Markdown and rebuilds their search index on this phone.
+Read the [upgrade guide](docs/android-v0.2.17.md), review the
+[24 changes in 0.2.16](docs/android-v0.2.16.md) or jump to
 [Files](#meeting-files), [Live advice](#live-advice) or [Transcript review](#enhance-a-saved-transcript).
 The [0.2.12 milestone](docs/android-v0.2.12.md) documents the original upgrade path.
 [Selective exports](#export-selected-data) and [library backups](#back-up-and-restore-the-library)
@@ -14,7 +15,7 @@ work without an API key.
 
 ## Update The Quib on your Samsung S24
 
-1. Finish any active meeting before opening the signed 0.2.16 update.
+1. Finish any active meeting before opening the signed 0.2.17 update.
    Keep the existing app installed and open the signed APK from My Files. The Android name
    changed from **quib27** to **The Quib** in v0.2.6.
 2. Choose **Update**. The signed build uses the original package ID
@@ -289,7 +290,7 @@ from the destination phone. **The backup is unencrypted.** Keep it private.
 The backup contains projects, briefs, context, meeting links, recordings,
 files, original transcripts, accepted corrections, saved versions, the primary
 selection, speaker names, discussions, suggestion history, role and goal,
-and held or manually marked clips. Versions 0.2.14 through 0.2.16 write backup format v3,
+and held or manually marked clips. Versions 0.2.14 through 0.2.17 write backup format v3,
 read v2 from 0.2.13 and read v1 from 0.2.12. The search index rebuilds on restore. Decisions & next steps, including your edits,
 and detailed retry and coverage records stay on the source phone. API keys, app preferences, usage counters and pending
 shared imports stay on the source device. A missing referenced file stops
@@ -351,6 +352,15 @@ older items without an explicit file citation. Affected **Discuss** selections
 are cleared. A change cannot recall information already sent.
 
 ### Check a source
+
+Open the updated app once. Android schedules conversion across all projects
+and meetings in the background, including files you have turned off for the
+assistant. Your access choices stay in effect. You can use the saved text
+during **Preparing Markdown**. Check for **Markdown ready** in Files.
+If an original is unreadable, **Markdown from saved text** means the app
+indexed its previously saved passages. Open the file for **Retry conversion**.
+Earlier citations open the passage originally used. Choose **Open current
+version** to see updated text. Imported chats use their saved turns.
 
 Files shows the total library size for this project. Each file appears once.
 Chats show which switch applies. A visible file can still be off for the
@@ -758,10 +768,10 @@ python3 build_android.py --debug
 ```
 
 The builder runs the signing checks, agent tests, Android unit tests and release
-lint, then creates `dist/quib27-android-0.2.16-debug.apk`, its SHA-256 file and a build
+lint, then creates `dist/quib27-android-0.2.17-debug.apk`, its SHA-256 file and a build
 record. This development APK is intended for an emulator. Use the signed GitHub
 APK to update the existing phone app. A local signed build with the original
-publisher credentials omits `--debug` and produces `dist/quib27-android-0.2.16.apk`.
+publisher credentials omits `--debug` and produces `dist/quib27-android-0.2.17.apk`.
 The Gradle wrapper is pinned to Gradle 8.13 with its distribution checksum. Build
 products, generated agent assets, API keys and signing files are excluded from Git.
 
@@ -779,7 +789,7 @@ local development APK, then repeat on any signed build before delivery.
 Use the actual APK path and your Chromium executable.
 
 ```sh
-apk=dist/quib27-android-0.2.16-debug.apk
+apk=dist/quib27-android-0.2.17-debug.apk
 for screen in meeting history settings web files export library recovery; do
   python3 "tests/android_${screen}_ui.py" --apk "$apk" \
     --chromium /usr/bin/chromium --screens "artifacts/android-${screen}" || exit 1

@@ -419,7 +419,7 @@ function contextFile(c,showOrigin=false,scopeLabel=""){
  const locator=origins||c.first_locator||(d.passages?`${d.passages} passage${d.passages===1?'':'s'}`:'');
  const provider=d.format?.startsWith('claude-')?'Claude':d.import_method==='share_link'?'ChatGPT':'';
  const imported=c.created_at?new Date(c.created_at).toLocaleDateString():'';
- const meta=[provider,summary,scopeLabel,showOrigin?locator:d.last_locator||locator,d.messages?'':d.coverage,imported,c.indexing?'Indexing · search available':c.first_id?'Ready':'Needs attention'].filter(Boolean).join(' · ');
+ const meta=[provider,summary,scopeLabel,showOrigin?locator:d.last_locator||locator,d.messages?'':d.coverage,imported,markdownLabel(c)].filter(Boolean).join(' · ');
  const warning=d.warning&&d.warning!==routineOcrNote?`<span class="source-alert">${esc(d.warning)}</span>`:'';
  const info=`<span class="file-kind">${esc(type.toUpperCase())}</span>
   <span class="file-info"><strong dir="auto">${esc(c.title)}</strong><span class="meta">${esc(meta)}</span>${warning}</span>`;
@@ -1370,7 +1370,7 @@ function settingsPage(){return `<section class="model-settings" aria-labelledby=
  </section>
  ${librarySettings()}
  <section class="panel panel-context usage-section" aria-labelledby="usage-heading"><h2 id="usage-heading">API usage</h2><div id="usage-panel">${usagePanel()}</div></section>
- <details class="panel panel-history app-info" id="data-info"><summary><h2>Data &amp; app info</h2></summary><div class="data-notes"><p>Projects and recordings stay on this phone. Audio and selected context go directly to OpenAI for transcription and replies. Web search sends only the query you review. Sources open in your browser. Manual retranscription sends only the audio you confirm to OpenAI or ElevenLabs. Exports stay local until you choose where to send them.</p><p>Your API keys are encrypted using Android Keystore.</p><p>Files are read on this phone. Google ML Kit may send diagnostic and usage metrics to Google. OCR can misread text; check important numbers in the original. Charts and diagrams aren’t interpreted.</p><p>Up to 20 unique files or chats per project, including meeting files. PDFs support up to 50 MB and 300 pages. Other files support up to 32 MB. Text extraction is limited to 500,000 characters per document. Recordings support up to 300 MB and 6 hours.</p>${home.key_present?'<button class="plain" data-clear-key>Remove API key</button>':''}</div></details><p class="meta app-version">The Quib · ${esc(home.version)}</p>`;}
+ <details class="panel panel-history app-info" id="data-info"><summary><h2>Data &amp; app info</h2></summary><div class="data-notes"><p>Projects and recordings stay on this phone. Audio and selected context go directly to OpenAI for transcription and replies. Web search sends only the query you review. Sources open in your browser. Manual retranscription sends only the audio you confirm to OpenAI or ElevenLabs. Exports stay local until you choose where to send them.</p><p>Your API keys are encrypted using Android Keystore.</p><p>Files are read on this phone. Google ML Kit may send diagnostic and usage metrics to Google. OCR can misread text; check important numbers in the original. Charts and diagrams aren’t interpreted.</p><p>Up to 150 unique files or chats per project, including meeting files. PDFs support up to 50 MB and 300 pages. Other files support up to 32 MB. Text extraction is limited to 500,000 characters per document. Recordings support up to 300 MB and 6 hours.</p>${home.key_present?'<button class="plain" data-clear-key>Remove API key</button>':''}</div></details><p class="meta app-version">The Quib · ${esc(home.version)}</p>`;}
 async function load(){if(loading)return;loading=true;const requestedRoute=location.hash;pauseEvidence();
  if(requestedRoute!==route){
   if(requestedRoute.startsWith('#meeting/'))backToAll=route==='#meetings';
@@ -1402,6 +1402,7 @@ async function poll(){
    const key=route,revision=contextRevision,next=await api('meeting',{id:key.split('/')[1]});
    if(route===key&&!loading&&revision===contextRevision&&!contextWrite){
     refreshMeeting(next);
+    await refreshMarkdownPreview(next.files,next.project_files);
     await refreshChangedReply();
     const costs=$('#meeting-sheet[open] #cost-panel');
     if(costs&&Date.now()-Number(costs.dataset.checked||0)>5000)refreshCosts();
@@ -1410,6 +1411,7 @@ async function poll(){
   else if(route.startsWith('#project/')||route==='#meetings'){
    const page=route==='#meetings'?allMeetings:project;
    if(page?.sessions.some(processingMeeting))await historyPage(false);
+   if(route.startsWith('#project/')&&page===project)await refreshProjectMarkdown(page);
   }
   else if(route==='#settings'&&(!usage||Date.now()-usage.updated_at>10000)){await refreshUsage();}else if(!route){
    const next=await api('home');

@@ -12,7 +12,7 @@ import java.util.regex.*;
 
 final class Store extends SQLiteOpenHelper {
     final Context app;
-    Store(Context context){super(context,"quib27.sqlite3",null,10);app=context.getApplicationContext();setWriteAheadLoggingEnabled(true);}
+    Store(Context context){super(context,"quib27.sqlite3",null,11);app=context.getApplicationContext();setWriteAheadLoggingEnabled(true);}
     @Override public void onConfigure(SQLiteDatabase db){db.setForeignKeyConstraintsEnabled(true);}
     @Override public void onCreate(SQLiteDatabase db){
         String[] schema={
@@ -40,6 +40,7 @@ final class Store extends SQLiteOpenHelper {
         addMeetingUsage(db);
         ensureMeetingTitles(db);
         upgradeKnowledge(db);
+        KnowledgeIndex.upgradeMarkdown(db);
     }
     @Override public void onUpgrade(SQLiteDatabase db,int oldVersion,int newVersion){
         if(oldVersion<2)createUsage(db);
@@ -58,6 +59,7 @@ final class Store extends SQLiteOpenHelper {
             ensureMeetingTitles(db);
         }
         if(oldVersion<10)upgradeKnowledge(db);
+        if(oldVersion<11)KnowledgeIndex.upgradeMarkdown(db);
     }
     private static void upgradeKnowledge(SQLiteDatabase db){
         TranscriptStore.createAttempts(db);
@@ -332,9 +334,10 @@ final class Store extends SQLiteOpenHelper {
         return J.obj("tracking_since",Long.parseLong(one("SELECT value FROM settings WHERE name='usage_since'").optString("value")),"month_start",start,"month_end",end,
             "month",usageTotals(start,end),"total",usageTotals(0,Long.MAX_VALUE),"by_kind",J.array(groups),"pricing_date",Usage.PRICING_DATE,"updated_at",System.currentTimeMillis());
     }
-    private static final String SOURCE_FIELDS="EXISTS(SELECT 1 FROM knowledge_pending WHERE id=c.id) AS indexing,c.id,c.kind,c.title,c.url,c.detail,c.created_at,"+
-        "(SELECT id FROM evidence WHERE context_id=c.id ORDER BY ordinal LIMIT 1) AS first_id,"+
-        "(SELECT locator FROM evidence WHERE context_id=c.id ORDER BY ordinal LIMIT 1) AS first_locator ";
+    private static final String SOURCE_FIELDS="CASE c.markdown WHEN 'prepared' THEN 'pending' ELSE c.markdown END AS markdown,"+
+        "EXISTS(SELECT 1 FROM knowledge_pending WHERE id=c.id) AS indexing,c.id,c.kind,c.title,c.url,c.detail,c.created_at,"+
+        "(SELECT id FROM evidence WHERE context_id=c.id AND ordinal>=c.active_from ORDER BY ordinal LIMIT 1) AS first_id,"+
+        "(SELECT locator FROM evidence WHERE context_id=c.id AND ordinal>=c.active_from ORDER BY ordinal LIMIT 1) AS first_locator ";
     JSONObject projectView(String id){
         List<JSONObject> sources=rows("SELECT "+SOURCE_FIELDS+"FROM sources c WHERE c.project_id=? AND c.kind!='brief' "+
             "ORDER BY c.created_at,c.rowid",id);
@@ -443,14 +446,14 @@ final class Store extends SQLiteOpenHelper {
         if(!"brief".equals(kind)&&one("SELECT count(*) AS n FROM sources WHERE project_id=? AND kind!='brief'",projectId).optInt("n")>=150)throw new IllegalArgumentException("Use up to 150 context sources in a project.");
         String id=J.id();SQLiteDatabase database=db();database.beginTransaction();
         try {
-            insert("sources",J.obj("id",id,"project_id",projectId,"kind",kind,"title",title,"url",url,"file",file,"digest",digest,"detail",detail.toString(),"created_at",System.currentTimeMillis()));
+            insert("sources",J.obj("id",id,"project_id",projectId,"kind",kind,"title",title,"url",url,"file",file,"digest",digest,"markdown","prepared","detail",detail.toString(),"created_at",System.currentTimeMillis()));
             for(int i=0;i<units.length();i++) {
                 JSONObject u=units.optJSONObject(i);if(u==null||u.optString("text").isBlank()||u.optString("text").length()>12000)throw new IllegalArgumentException("Invalid source passage.");
                 insert("evidence",J.obj("id","ctx_"+id+"_"+(i+1),"project_id",projectId,"context_id",id,"ordinal",i+1,"locator",u.optString("locator"),"role",u.optString("role"),"text",u.optString("text"),"transcribed",1,"reviewed",1));
             }
             database.setTransactionSuccessful();
         }finally{database.endTransaction();}
-        if(!"brief".equals(kind))((QuibApp)app).files.submit(()->KnowledgeIndex.rebuild(this));
+        if(!"brief".equals(kind))MarkdownJob.schedule(app);
         return id;
     }
     synchronized String prepareMeeting(String projectId,String title){
@@ -725,7 +728,11 @@ final class Store extends SQLiteOpenHelper {
         if(!e.isNull("context_id")&&!"brief".equals(e.optString("source_kind"))){
             String sid=e.optString("context_id");
             JSONObject meta=one("SELECT id,kind,title,created_at,detail,length(file)>0 AS original,length(url)>0 AS shared,"+
-                "(SELECT count(*) FROM evidence WHERE context_id=?) AS passages FROM sources WHERE id=?",sid,sid);
+                "CASE markdown WHEN 'prepared' THEN 'pending' ELSE markdown END AS markdown,"+
+                "EXISTS(SELECT 1 FROM knowledge_pending WHERE id=s.id) AS indexing,"+
+                "(SELECT max(ordinal) FROM evidence WHERE context_id=s.id) AS last_ordinal FROM sources s WHERE id=?",sid);
+            MarkdownDocument.describe(meta,e.optInt("ordinal"),meta.optInt("last_ordinal"));
+            meta.remove("last_ordinal");
             J.put(e,"document",meta);
         }
         if(id.startsWith("seg_")){

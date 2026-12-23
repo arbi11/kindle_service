@@ -268,10 +268,13 @@ public final class MainActivity extends Activity {
                                 if(!requestRoute.equals(destination(project,"")))throw new IllegalStateException("Reopen the project.");
                                 result=op.equals("context_review")?J.array(KnowledgeFiles.exceptions(store,project)):KnowledgeFiles.enable(store,values);
                             }
-                            case "refresh_source" -> {
+                            case "refresh_source","retry_markdown" -> {
                                 String project=J.text(values,"project_id",32,true),meeting=values.optString("meeting_id");
                                 if(!requestRoute.equals(destination(project,meeting)))throw new IllegalStateException("Reopen this source.");
-                                result=KnowledgeFiles.refresh(store,values,message->progress(id,message));
+                                if(!meeting.isEmpty()&&!project.equals(store.session(meeting).optString("project_id")))
+                                    throw new IllegalArgumentException("This source belongs to another project.");
+                                result=op.equals("retry_markdown")?MarkdownMigration.retry(store,values):
+                                        KnowledgeFiles.refresh(store,values,message->progress(id,message));
                             }
                             case "edit_takeaway" -> result=store.editTakeaway(values);
                             case "meeting_takeaways" -> result=store.takeaways(J.text(values,"meeting_id",32,true));

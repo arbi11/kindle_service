@@ -32,7 +32,7 @@ Keep meeting-assistant updates on **0.2.x**. Reserve **0.3.x** for the combined
 app with Reading, Meeting and Library.
 The [milestone record](docs/android-v0.2.12.md) identifies the signed build,
 its checks and the remaining device tests. Keep `android-v0.2.12` on the
-shipped source. The current release is [**0.2.16 (version code 18)**](docs/android-v0.2.16.md).
+shipped source. The current release is [**0.2.17 (version code 19)**](docs/android-v0.2.17.md).
 Verify capture and upgrade behavior on a physical device. The desktop
 reader has its own version history.
 
@@ -41,6 +41,12 @@ reader has its own version history.
   publisher certificate via the Android APK workflow on main. Do not create
   another app or send a separately installed build unless explicitly requested.
 
+- **SQLite schema 11** adds per-source Markdown state, a disposable Markdown
+  cache and a view of current passages. The Android job processes one source
+  per turn on the file executor. Keep earlier evidence IDs and source links.
+  Use `knowledge_current` for ordinary retrieval and resolve exact citations
+  against authorized evidence. Revision starts travel in the v3 source detail.
+  Restore selects the active revision before rebuilding the cache and index.
 - **SQLite schema 10** adds a disposable FTS4 passage index, advice priorities,
   clip retries, attempts and per-answer coverage. Rebuild search after restore.
   The portable archive remains v3. New meetings enable both file groups.
@@ -286,8 +292,8 @@ wrapper downloads its pinned distribution on first
 use. These commands build the emulator development APK. Use the signed GitHub
 build for updating the app on the S24. A debug APK has a different signing identity.
 
-The 0.2.16 local debug output is `dist/quib27-android-0.2.16-debug.apk`.
-A signed build of this version produces `dist/quib27-android-0.2.16.apk` with
+The 0.2.17 local debug output is `dist/quib27-android-0.2.17-debug.apk`.
+A signed build of this version produces `dist/quib27-android-0.2.17.apk` with
 `.apk.sha256` and `.build.json` files.
 Keep installers out of the source tree. Install the signed update over the
 current phone app without uninstalling.

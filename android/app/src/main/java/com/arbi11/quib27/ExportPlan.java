@@ -122,7 +122,7 @@ final class ExportPlan {
             if("chat".equals(source.getString("kind"))){
                 if(single||linked)continue;
                 // A retained chat file can contain unrelated conversations.
-                long bytes=store.one("SELECT sum(length(CAST(text AS BLOB))) AS n FROM evidence "+
+                long bytes=store.one("SELECT sum(length(CAST(text AS BLOB))) AS n FROM knowledge_current "+
                     "WHERE project_id=? AND context_id=?",project,sourceId).optLong("n");
                 if(bytes==0){missing++;continue;}
                 add("chat:"+sourceId,"context",label,project,owners,bytes,true,
