@@ -9,5 +9,5 @@ public final class QuibApp extends Application {
     SharedImports shares;
     final java.util.concurrent.atomic.AtomicReference<String> enhancing=new java.util.concurrent.atomic.AtomicReference<>("");
     final ExecutorService files=Executors.newSingleThreadExecutor();
-    @Override public void onCreate(){super.onCreate();keys=new KeyStore(this);store=new Store(this);store.recover();shares=new SharedImports(this);files.submit(()->Transfers.cleanup(this));}
+    @Override public void onCreate(){super.onCreate();keys=new KeyStore(this);store=new Store(this);store.recover();shares=new SharedImports(this);files.submit(()->Transfers.cleanup(this));files.submit(()->KnowledgeIndex.rebuild(store));}
 }

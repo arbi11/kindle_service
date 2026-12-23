@@ -73,6 +73,7 @@ final class Backup {
                         db.endTransaction();
                     }
                     archive.commitFiles();
+                    ((QuibApp)store.app).files.submit(()->KnowledgeIndex.rebuild(store));
                     return result;
                 }
             }

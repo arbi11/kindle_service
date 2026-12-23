@@ -17,6 +17,8 @@ final class TranscriptStore {
     static final String ORIGINAL="original", CORRECTED="corrected";
     static final String OPENAI="gpt-transcribe", SCRIBE="scribe_v3";
 
+    static void createAttempts(SQLiteDatabase db){ClipQueue.create(db);}
+
     static void create(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE transcript_versions(id TEXT PRIMARY KEY,meeting_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,"+
             "model TEXT NOT NULL,payload TEXT NOT NULL,created_at INTEGER NOT NULL)");
@@ -100,7 +102,7 @@ final class TranscriptStore {
         if(ordinal==0)throw new IllegalArgumentException("No words were returned. The previous transcript is unchanged.");
     }
 
-    static void record(Store store,String evidenceId,String text,String reason){
+    static void record(Store store,String evidenceId,String text,String reason,int leadMs){
         SQLiteDatabase db=store.db();
         db.beginTransaction();
         try{
@@ -110,7 +112,9 @@ final class TranscriptStore {
                 db.execSQL("UPDATE clip_flags SET reason=?,raw_text=? WHERE evidence_id=?",new Object[]{reason,text,evidenceId});
             }
             store.update("evidence",J.obj("text",flagged?"":text,"transcribed",1),"id=?",evidenceId);
-            outcome(db,evidenceId,flagged?"empty":reason);
+            outcome(db,evidenceId,flagged||reason.equals("possible_speech")||reason.equals("quiet")?"empty":reason);
+            db.execSQL("DELETE FROM clip_retries WHERE evidence_id=?",new Object[]{evidenceId});
+            ClipQueue.attempt(db,evidenceId,reason,"",leadMs,-1);
             db.setTransactionSuccessful();
         }finally{db.endTransaction();}
     }
@@ -129,6 +133,7 @@ final class TranscriptStore {
         JSONObject state=state(store,mid);
         J.put(meeting,"transcript_revision",state.optLong("revision"));
         J.put(meeting,"primary",state.optString("primary"));
+        ClipQueue.addStatus(store,meeting);
         if(!editable(meeting))return;
         JSONObject info=store.one("SELECT count(DISTINCT ordinal-seq) AS n,coalesce(sum(end-start),0) AS seconds FROM "+
             "(SELECT ordinal,start,end,row_number() OVER (ORDER BY ordinal) AS seq FROM evidence e "+
@@ -156,10 +161,13 @@ final class TranscriptStore {
     }
 
     static List<JSONObject> clips(Store store,String mid,boolean files){
-        return store.rows("SELECT e.id,e.ordinal,e.start,e.end,e.text,e.transcribed,coalesce(nullif(g.reason,''),o.reason,'') AS reason,"+
+        return store.rows("SELECT e.id,e.ordinal,e.start,e.end,e.text,e.transcribed,coalesce(nullif(g.reason,''),"+
+            "CASE WHEN r.next_retry_at>0 THEN 'retrying' WHEN o.reason='empty' THEN "+
+            "(SELECT outcome FROM clip_attempts a WHERE a.evidence_id=e.id ORDER BY a.id DESC LIMIT 1) END,o.reason,'') AS reason,"+
+            "(SELECT count(*) FROM clip_attempts a WHERE a.evidence_id=e.id) AS attempts,"+
             "coalesce(g.mark,'') AS mark,f.text AS fix,f.model AS fix_model"+(files?",e.file,e.meeting_id":",g.raw_text")+
             " FROM evidence e LEFT JOIN clip_outcomes o ON o.evidence_id=e.id LEFT JOIN clip_fixes f ON f.evidence_id=e.id"+
-            " LEFT JOIN clip_flags g ON g.evidence_id=e.id"+
+            " LEFT JOIN clip_flags g ON g.evidence_id=e.id LEFT JOIN clip_retries r ON r.evidence_id=e.id"+
             " WHERE e.meeting_id=? ORDER BY e.ordinal",mid);
     }
     static JSONObject catalog(Store store,String mid){

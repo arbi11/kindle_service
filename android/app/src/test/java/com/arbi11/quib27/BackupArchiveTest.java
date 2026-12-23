@@ -54,6 +54,35 @@ public class BackupArchiveTest {
         }
     }
 
+    @Test public void roundTripsHtmlOriginalAndReprocessedPassageWithoutAnIndex() throws Exception {
+        for (String ext : List.of(".html", ".bin")) {
+            File original = new File(document.getParentFile(), J.id() + ext);
+            Files.write(original.toPath(), "<h1>Quarterly report</h1>".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            String digest = MeetingFile.fileKey(original) + ":" + "f".repeat(64);
+            data.put("sources", J.obj("id",source,"project_id",project,"kind","html","title","Report",
+                "url","","file",original.getPath(),"digest",digest,"created_at",2,"detail",
+                J.obj("format","html","reprocessed",true).toString()));
+            data.put("evidence", J.obj("id","ctx_"+source+"_10000","project_id",project,
+                "meeting_id",null,"context_id",source,"ordinal",10000,"locator","Section 10000",
+                "role","document","text","月".repeat(12000),"start",null,"end",null,
+                "file","","captured_at",0,"transcribed",1,"reviewed",1));
+            save();
+            Map<String,JSONObject> restored = new LinkedHashMap<>();
+            try (BackupArchive reader = new BackupArchive(tmp.newFolder())) {
+                reader.read(archive, restored::put);
+                reader.commitFiles();
+            }
+            JSONObject imported = restored.get("sources"), passage = restored.get("evidence");
+            assertEquals(digest, imported.getString("digest"));
+            assertEquals("Report.html", MeetingFile.savedName(imported));
+            assertEquals("ctx_"+source+"_10000", passage.getString("id"));
+            assertEquals("月".repeat(12000), passage.getString("text"));
+            File copy = new File(imported.getString("file"));
+            assertArrayEquals(Files.readAllBytes(original.toPath()), Files.readAllBytes(copy.toPath()));
+            assertEquals("# Quarterly report", MeetingFile.html(copy).getJSONObject(0).getString("text"));
+        }
+    }
+
     private void addRevisions(String model) throws Exception {
         String id = J.id(), evidence = data.get("evidence").getString("id");
         JSONObject copy = J.obj("model", model, "text", "Meeting retranscribed",

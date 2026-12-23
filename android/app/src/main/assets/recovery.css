@@ -69,3 +69,5 @@
  .tx-footer{position:static}
  .sheet[data-page^=tx-]{max-height:95dvh}
 }
+#meeting-error .tx-retry,.tx-coverage{font-size:12px;color:var(--muted);line-height:1.5;font-variant-numeric:tabular-nums}
+.tx-coverage summary{color:var(--accent);cursor:pointer;padding:4px 0}

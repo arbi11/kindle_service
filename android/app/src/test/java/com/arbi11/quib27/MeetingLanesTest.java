@@ -25,7 +25,7 @@ public class MeetingLanesTest {
                 }else if(lane==Lane.TRANSCRIBE){
                     if(!answerStarted.await(5,TimeUnit.SECONDS))throw new TimeoutException("question did not start");
                     if(audio.get()<3){audio.incrementAndGet();return true;}
-                }else if(audio.get()==3&&reviews.compareAndSet(0,1)){
+                }else if(lane==Lane.REVIEW&&audio.get()==3&&reviews.compareAndSet(0,1)){
                     reviewed.countDown();
                 }
                 return false;
@@ -44,8 +44,8 @@ public class MeetingLanesTest {
         }finally{release.countDown();}
     }
     @Test public void rapidNotificationsBecomeOnePendingWakeupPerLane()throws Exception{
-        CountDownLatch started=new CountDownLatch(3),release=new CountDownLatch(1);
-        AtomicIntegerArray calls=new AtomicIntegerArray(3);
+        CountDownLatch started=new CountDownLatch(Lane.values().length),release=new CountDownLatch(1);
+        AtomicIntegerArray calls=new AtomicIntegerArray(Lane.values().length);
         Tasks tasks=new Tasks(){
             @Override public boolean step(Lane lane)throws Exception{
                 calls.incrementAndGet(lane.ordinal());
@@ -65,7 +65,7 @@ public class MeetingLanesTest {
         }finally{release.countDown();}
     }
     @Test public void reviewFailureDoesNotSpinOrStopOtherTasks()throws Exception{
-        AtomicIntegerArray calls=new AtomicIntegerArray(3);
+        AtomicIntegerArray calls=new AtomicIntegerArray(Lane.values().length);
         Tasks tasks=new Tasks(){
             @Override public boolean step(Lane lane){
                 calls.incrementAndGet(lane.ordinal());

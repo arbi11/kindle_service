@@ -22,8 +22,8 @@ Add your own API key when you want summaries of articles or YouTube videos.
 
 ## Android meeting assistant
 
-The **0.2.15** development version adds [meeting history and renaming](ANDROID.md#find-and-name-a-meeting),
-[ChatGPT and Claude links in Files](ANDROID.md#meeting-files) and [cost estimates per meeting](ANDROID.md#meeting-costs).
+[The Quib 0.2.16](docs/android-v0.2.16.md) adds searchable project material,
+persistent suggestions, private threads, audio recovery and reviewable decisions.
 It builds on [live advice and transcript recovery](ANDROID.md#live-advice) and the
 [Android 0.2.12 milestone](docs/android-v0.2.12.md). Meeting-assistant updates
 stay on **0.2.x**. The combined app with Reading, Meeting and Library is
@@ -32,8 +32,8 @@ planned for **0.3.x**.
 **The Quib for Android** provides microphone listening for in-person
 meetings, saved-recording imports and a personal live assistant on the phone.
 Use your own OpenAI API key and add project briefs, PDFs, ChatGPT or Claude
-conversations. **All** combines speech, questions and suggestions in time
-order. **Transcript** and **Assistant** filter the same conversation.
+conversations. **All** keeps speech and original suggestions in time
+order. **Transcript** includes clip review. **Assistant** holds private exchanges.
 
 **Discuss** keeps a suggestion in focus
 for follow-ups in that meeting. You can [choose a model and effort](ANDROID.md#models-and-effort)
@@ -43,9 +43,9 @@ a [web search](ANDROID.md#web-search). Review and confirm the public query
 before any lookup, or turn off web search for the whole project.
 
 The [Files tab](ANDROID.md#meeting-files) lets you attach documents
-before, during or after a meeting. Suggestions
-and chat use that meeting’s files by default. Other project imports require
-separate opt-in for each meeting.
+before, during or after a meeting. New meetings start with project and meeting context on.
+Existing meetings keep their individual settings. You can check coverage, browse
+passages and save Markdown while keeping stored originals.
 
 After recording, [review gaps or retranscribe](ANDROID.md#enhance-a-saved-transcript)
 selected clips or the whole meeting with OpenAI GPT-Transcribe or ElevenLabs

@@ -35,7 +35,7 @@ final class SharedImports {
         try {
             if(pending().length()>=10)throw new IllegalArgumentException("Finish or remove a pending shared import first.");
             CharSequence value=intent.getCharSequenceExtra(Intent.EXTRA_TEXT);String text=value==null?"":value.toString();
-            if(text.isBlank()&&intent.getStringExtra(Intent.EXTRA_HTML_TEXT)!=null)text=org.jsoup.Jsoup.parse(intent.getStringExtra(Intent.EXTRA_HTML_TEXT)).wholeText();
+            if(text.isBlank()&&intent.getStringExtra(Intent.EXTRA_HTML_TEXT)!=null)text=MeetingFile.htmlText(intent.getStringExtra(Intent.EXTRA_HTML_TEXT));
             String subject=intent.getStringExtra(Intent.EXTRA_SUBJECT);if(subject!=null&&!subject.isBlank())J.put(row,"title",subject.substring(0,Math.min(200,subject.length())));
             String url=ChatShares.sharedUrlInText(text);
             LinkedHashSet<Uri> uris=new LinkedHashSet<>();
@@ -80,6 +80,12 @@ final class SharedImports {
                     String kind="application/pdf".equals(mime)?"pdf":mime!=null&&(mime.startsWith("audio/")||mime.startsWith("video/"))?"recording":"conversation";
                     Documents.LocalFile file=Documents.copy(app,uri,kind);
                     try{
+                        if("conversation".equals(kind)){
+                            try{
+                                String ext=MeetingFile.extension(file.title(),mime);
+                                if(!"html".equals(ext))kind="attachment";
+                            }catch(IllegalArgumentException ignored){ /* JSON, ZIP or chat export. */ }
+                        }
                         JSONArray options="conversation".equals(kind)?ClaudeArchive.choices(file.file(),file.title(),file.mimeType()):null;
                         items.put(fileItem(file,kind,options));
                     }catch(Exception e){file.file().delete();throw e;}
@@ -131,7 +137,9 @@ final class SharedImports {
                     if(item.optBoolean("retained")){added.put(item.getJSONObject("result"));continue;}
                     try {
                         File file=new File(item.getString("path"));if(!file.isFile())throw new IOException("Share this file again from the original app.");String source;
-                        if("pdf".equals(item.optString("kind"))){
+                        if("attachment".equals(item.optString("kind"))){
+                            source=Documents.attach(app.store,project,"",new Documents.LocalFile(file,item.getString("name"),item.optString("mime")),value->progress(id,value));
+                        }else if("pdf".equals(item.optString("kind"))){
                             source=Documents.pdf(app.store,project,new Documents.LocalFile(file,item.getString("name"),item.optString("mime")),value->progress(id,value));
                         }else if("recording".equals(item.optString("kind"))){
                             source=app.store.newSession(project,item.getString("name"),"import");app.store.update("sessions",J.obj("original_file",file.getAbsolutePath()),"id=?",source);

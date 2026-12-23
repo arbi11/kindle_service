@@ -148,7 +148,7 @@ final class ClaudeArchive {
                     J.put(row,key,blocks);
                 }else if("index".equals(key)&&json.peek()==JsonToken.NUMBER){
                     J.put(row,"index",json.nextInt());
-                }else if(List.of("uuid","parent_message_uuid","sender","text","content").contains(key)&&json.peek()==JsonToken.STRING){
+                }else if(List.of("uuid","parent_message_uuid","sender","text","content","created_at").contains(key)&&json.peek()==JsonToken.STRING){
                     String value=json.nextString();total+=value.length();J.put(row,key,value);
                 }else if(List.of("hidden","is_hidden","is_deleted","truncated").contains(key)&&json.peek()==JsonToken.BOOLEAN)
                     J.put(row,key,json.nextBoolean());

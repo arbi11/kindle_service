@@ -36,6 +36,29 @@ final class LiveAdvice {
         return valid;
     }
 
+    static boolean reviewable(JSONObject note){
+        return Set.of("constraint","question","decision","disagreement","commitment").contains(note.optString("kind"))
+                &&note.optJSONArray("citation_ids")!=null&&note.optJSONArray("citation_ids").length()>0;
+    }
+    static int priority(JSONObject note){
+        if("resolved".equals(note.optString("state")))return 0;
+        return switch(note.optString("kind")){
+            case "constraint","decision","disagreement","commitment" -> 2;
+            case "question" -> 1;
+            default -> 0;
+        };
+    }
+    static JSONObject correct(JSONObject note,JSONObject values){
+        String state=J.text(values,"state",16,true);
+        if(!reviewable(note)||!STATES.contains(state)||state.equals("retired"))
+            throw new IllegalArgumentException("Choose a valid status.");
+        J.put(note,"text",J.text(values,"text",240,true));
+        J.put(note,"state",state);
+        J.put(note,"user_reviewed",true);
+        // Keep the original references. The user's edited summary is never a new citation.
+        return note;
+    }
+
     private static final Pattern WORD=Pattern.compile("[\\p{L}\\p{M}\\p{N}]+");
     private static final Set<String> FILLER=Set.of("a","the","to","of","is","are","do","does",
             "can","could","would","you","we","please","us","just","our","that","this");
@@ -70,10 +93,20 @@ final class LiveAdvice {
         return false;
     }
 
+    private static int usefulness(JSONObject candidate){
+        return switch(candidate.optString("kind")){
+            case "clarify","challenge" -> 3;
+            case "commitment","say","observe","relate" -> 2;
+            default -> 1;
+        };
+    }
+
     // Resolutions never compete for the sole visible slot. Suppress a late
     // suggestion while keeping its supported state change for the next review.
     static void select(List<JSONObject> updates,Collection<JSONObject> existing,JSONObject context,
                        Collection<JSONObject> evidence,String mid,boolean superseded){
+        // Stable ordering preserves the model's ranking within each class.
+        updates.sort(Comparator.comparingInt(LiveAdvice::usefulness).reversed());
         boolean published=false;
         for(Iterator<JSONObject> it=updates.iterator();it.hasNext();){
             JSONObject u=it.next();

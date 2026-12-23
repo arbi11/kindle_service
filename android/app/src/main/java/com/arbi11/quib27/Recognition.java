@@ -45,6 +45,13 @@ final class Recognition {
         return level==PcmActivity.Level.LOW?"low_input":"speech";
     }
 
+    static String blankReason(PcmActivity.Level activity) {
+        return switch(activity){
+            case CLEAR -> "possible_speech";
+            case LOW -> "quiet";
+            default -> "empty";
+        };
+    }
     private static String normalize(String text){
         return SEPARATORS.matcher(text.toLowerCase(Locale.ROOT)).replaceAll(" ").strip();
     }

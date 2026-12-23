@@ -80,9 +80,27 @@ final class RetryPolicy {
     static String discussion(Exception error, String redacted) {
         return label(Lane.DISCUSSION)+explain(error, redacted).message;
     }
+    /** Delay per clip, independent of progress on newer clips. A negative value
+     * means stop the lane. Zero means this transient clip used its retry budget. */
+    static int clipDelay(Exception error,String redacted,int previousFailures,boolean live){
+        if(!explain(error,redacted).temporary)return -1;
+        if(previousFailures>=SAVED_RETRIES.length)return 0;
+        return live?(previousFailures==0?15:30):SAVED_RETRIES[previousFailures];
+    }
+    static String category(Exception error,String redacted){
+        // Do not persist raw HTTP response bodies, credentials or device details.
+        String lower=redacted.toLowerCase(Locale.ROOT);
+        if(error instanceof SSLHandshakeException||error instanceof SSLPeerUnverifiedException||
+            lower.contains("certificate")||lower.contains("trust anchor"))return "certificate";
+        if(error instanceof SSLException||lower.contains("ssl")||lower.contains("tls")||lower.contains("bad_record_mac"))return "connection_interrupted";
+        if(error instanceof SocketTimeoutException||lower.contains("timed out"))return "timeout";
+        if(lower.contains("openai http 429"))return "rate_or_quota";
+        if(lower.contains("openai http "))return "service";
+        return explain(error,redacted).temporary?"connection":"request_or_storage";
+    }
     private static String label(Lane lane) {
         return switch(lane) {
-            case TRANSCRIBE -> "Transcription · ";
+            case TRANSCRIBE, BACKFILL -> "Transcription · ";
             case REVIEW -> "Suggestions · ";
             case DISCUSSION -> "Discussion · ";
         };

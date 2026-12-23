@@ -4,17 +4,17 @@ A personal assistant for in-person meetings and saved recordings. The Quib
 stores your library on this phone. It uses your OpenAI API account for the
 original transcript and assistant.
 
-**v0.2.15 (version code 17)** is in development. It adds
-[searchable meeting history and renaming](#find-and-name-a-meeting),
-[conversation links under Files](#meeting-files) and [meeting costs](#meeting-costs).
-It retains [live advice](#live-advice) and [transcript review](#enhance-a-saved-transcript).
+**v0.2.16 (version code 18)** keeps original suggestions on the timeline,
+moves private discussion into threads, and improves file search and audio recovery.
+Read the [24 changes and verification guide](docs/android-v0.2.16.md) or jump to
+[Files](#meeting-files), [Live advice](#live-advice) or [Transcript review](#enhance-a-saved-transcript).
 The [0.2.12 milestone](docs/android-v0.2.12.md) documents the original upgrade path.
 [Selective exports](#export-selected-data) and [library backups](#back-up-and-restore-the-library)
 work without an API key.
 
 ## Update The Quib on your Samsung S24
 
-1. When the signed 0.2.15 update is available, finish any active meeting.
+1. Finish any active meeting before opening the signed 0.2.16 update.
    Keep the existing app installed and open the signed APK from My Files. The Android name
    changed from **quib27** to **The Quib** in v0.2.6.
 2. Choose **Update**. The signed build uses the original package ID
@@ -44,14 +44,15 @@ Live and saved meetings open on **All**. Switching tabs keeps your draft.
 
 | Tab | Contents |
 | --- | --- |
-| **All** (default) | Speech, questions, replies and suggestions in time order. **Review gaps** opens missing clips after recording. |
+| **All** (default) | Speech and each original suggestion in recording order. **Review gaps** opens missing clips after recording. |
 | **Transcript** | Read versions, listen to saved clips and correct text. Tap a grouped gap to see individual clips. |
-| **Assistant** | Your questions, replies and suggestions. Answers follow your question directly. |
-| **Files** | Attach files or a ChatGPT or Claude conversation. Tap an item to read its first extracted passage. |
+| **Assistant** | All private questions and replies, including separate discussions linked to suggestions. |
+| **Files** | Attach files or a ChatGPT or Claude conversation. Review Meeting, Project and Chats, including disabled groups. Tap an item for a preview. |
 
 Tap the source count beside a suggestion or at the end of a reply to see
 supporting quotes. Open a passage to inspect the project text or play a
-recording clip.
+recording clip. Scroll up to load older items. The app keeps your place as late
+speech arrives. Tap **Jump to live** to return to the ongoing conversation.
 
 ### Find and name a meeting
 
@@ -84,30 +85,42 @@ These preferences apply to this meeting only. Edit them when your role changes.
 They take priority over the general project brief. They cannot identify who is
 speaking or recover your side of a call if your audio source omits it.
 
-The feed shows at most one current suggestion. **Ask this** gives a question,
+**Ask this** gives a question,
 **Say this** a line or demonstration cue, and **Observe** an implication.
 **Challenge** tests an assumption and **Clarify** points out an ambiguity.
 **Explain**, **Connect** and **Remember** cover concepts, related evidence
 and commitments. Older **Check** cards still work. A review can record what
 changed without displaying anything.
 
-Tap **Discuss** to keep a suggestion in focus. Tap **×** to clear it,
-**Dismiss** to hide the suggestion, or **Discuss** on another item to switch.
+Use **⋯ → Decisions & next steps** to review proposals, open questions,
+constraints and commitments during or after a call. Tap a source to check
+the original passage. Choose **Review** to edit the summary and status.
+A date mentioned as a target can remain **Proposed**. Reviewing a note
+never changes the transcript. These notes are local to this installation.
+A transcript change sets reviewed items aside until you review them again.
+An older meeting may have few notes because earlier releases retained only
+recent working notes. No background model call reconstructs missing notes.
+
+Tap **Discuss** beside an idea to open its thread in **Assistant**, including
+the original sources and earlier replies. **New question** or Back leaves
+the thread. Sending from another tab opens a standalone question in
+**Assistant**. Your questions and replies stay out of **All**.
+
 Choose **⚡ Quick prompts** for **Ask next**, **What to say**, **Explain**,
 **Challenge**, **Clarify** or **Impact**. Each inserts an editable draft.
 Review it before tapping Send.
 
-The latest eligible reply offers **Follow up → Go deeper** or **Another angle**
-while its topic is active. Repeated requests invite a different implication
-or question. Ask explicitly to rephrase the same point. An explicit new
-subject can override an older pin for that answer.
+The latest eligible reply offers **Follow up → Go deeper**, **Another angle**
+and **Search again**. Search again copies the question into an empty draft
+so you can adjust the wording or file access before sending. Use **Read more**
+to expand a long reply. A clearly named new subject can override an older
+selection for that answer.
 
-Suggestions appear at the time of the speech they cite. A late answer or
-edit alone cannot push one to the end. Find older and resolved items under
-**⋯ → Earlier suggestions**. The app estimates when the topic has changed
-by comparing words in recent speech with the suggestion and its quotes.
-Open commitments are exempt from these age and topic checks. Dismissed
-items stay out of both lists.
+Suggestions stay beside the speech they cite after topic changes and after
+the meeting ends. Tap **Updated** or **Resolved** to see the original,
+revisions and supporting passages. **⋯ → Earlier suggestions** is a shortcut
+to older ideas. **Dismiss** hides an idea and briefly offers **Undo**.
+Saved exchanges remain in **Assistant**.
 
 Tap anywhere on a meeting row to open it. This version does not offer
 meeting deletion.
@@ -128,10 +141,23 @@ try a new transcription. No model can recover sound the microphone never capture
 
 Live clips normally last 15 seconds. Imports and interrupted or final clips can
 have different lengths. Clips shorter than 0.1 seconds can only be processed
-as part of a longer recording. A gap means the saved clip lacks text.
-**Quiet audio skipped** means the local filter skipped it. **No words returned**
-means the provider returned empty text. **Transcription failed** marks a failed
-attempt. Older blanks show **No transcript** because their cause was not recorded.
+as part of a longer recording. A completed meeting can still have gaps.
+**Review gaps** shows their combined duration and opens the saved clips by
+time range. **Transcript versions** shows how many original clips contain words.
+
+| Clip label | What it means |
+| --- | --- |
+| **No signal** | The local check found near-silence or an isolated click and skipped recognition. |
+| **Likely silence** | Recognition returned no words and the local activity check found little evidence of speech. |
+| **Possible speech · no words** | Recognition returned nothing despite significant audio activity. Listen before deciding whether to retry. |
+| **No words returned** | The provider returned a blank result with no further classification. |
+| **Very low input** or **Possible echo** | The proposed wording is held for review. |
+| **Retrying transcription** | The app has scheduled another attempt on the saved audio. |
+| **Retries exhausted** | This clip used its automatic attempts. Play it or choose **Retranscribe**. |
+| **Transcription stopped** or **Retry paused** | Check the meeting status, resolve any reported problem and use **Analyse** to continue. |
+
+An older blank with no recorded reason shows **No transcript**. The app
+doesn't infer what happened to that clip from later results.
 
 ### Review questionable speech
 
@@ -140,7 +166,7 @@ the audio source. The app measures the signal and cannot tell who was speaking.
 It can miss a quiet voice or mistake background sound for speech.
 
 During initial recognition the app holds back unusually low-level results
-and likely echoes of recognition instructions. Open **Review gaps** or tap
+and likely echoes of recognition instructions or overlapping words. Open **Review gaps** or tap
 the clip in **Transcript** to listen. **Accept text** puts the held text into
 Corrected and makes that version primary. **Retranscribe** requests a new pass.
 You can also mark a clip **Unreliable** or **No speech**. Both hide its wording
@@ -175,6 +201,12 @@ is a separate request. Manual requests never retry or change providers automatic
   intervals, up to about five minutes each, shortened for higher sample rates
   to keep each upload below 25 MB. Timestamps cover the submitted intervals.
   The discussion model's reasoning effort does not apply to audio transcription.
+  For selected clips or gaps, **Include up to 1 s of preceding audio** is
+  off by default. It can help recover a phrase that crossed a clip boundary.
+  The preceding clip must have recognized, unmarked original speech and no
+  correction. The added audio is capped at half the target clip's length.
+  The confirmation includes the extra time in the estimate. Check the
+  proposed text for repeated words before applying it.
 
 ### Review, apply or undo
 
@@ -219,12 +251,19 @@ the picker to include those meetings.
 | Assistant discussion, Suggestions & insights | Saved questions and answers, or suggestions excluding dismissed items |
 | References & citations | Saved quotes, source locations and eligible web links |
 | Meeting information | JSON with the title, creation time, duration, recording source and status |
+| Transcript diagnostics | Optional JSON with original clip times and outcomes, correction models, automatic attempt history, and gaps and supplied speech ranges for each completed answer. Excludes spoken words, messages, audio, paths and raw errors. |
 | Meeting files and project documents | Original attachments in their saved formats |
 
 Choose **Plain text** (TXT) or **Markdown** (MD) for text outputs. Selecting
 references does not automatically add the cited documents. Quotes and
 answers can contain sensitive material even when the originals are omitted.
 Review your choices before sharing.
+
+Diagnostics cover processing on this device from 0.2.16 onward. Older clips
+may have an outcome without an attempt history. Backups retain the original
+audio, transcripts, basic outcomes and corrections. The local retry schedule,
+detailed attempt history and reply coverage stay on this installation.
+Export diagnostics separately if you want to keep them when moving phones.
 
 The count reflects **output files**. An attachment linked to several
 meetings in one project counts once. Sizes are estimates before compression.
@@ -250,9 +289,9 @@ from the destination phone. **The backup is unencrypted.** Keep it private.
 The backup contains projects, briefs, context, meeting links, recordings,
 files, original transcripts, accepted corrections, saved versions, the primary
 selection, speaker names, discussions, suggestion history, role and goal,
-and held or manually marked clips. Versions 0.2.14 and 0.2.15 write backup format v3,
-read v2 from 0.2.13 and read v1 from 0.2.12. Temporary assistant notes
-are discarded on restore. API keys, app preferences, usage counters and pending
+and held or manually marked clips. Versions 0.2.14 through 0.2.16 write backup format v3,
+read v2 from 0.2.13 and read v1 from 0.2.12. The search index rebuilds on restore. Decisions & next steps, including your edits,
+and detailed retry and coverage records stay on the source phone. API keys, app preferences, usage counters and pending
 shared imports stay on the source device. A missing referenced file stops
 the backup. The archive supports up to 32 GiB of uncompressed library
 data, 100,000 media files and 1,000,000 database rows.
@@ -289,13 +328,17 @@ a copy at import time and lists it under **Project context**. A conversation
 already stored in the same project can be linked without copying its text again.
 
 Tap **⚡** to control what automatic suggestions and chat can use. Both
-file switches are saved separately for each meeting. The defaults also
-apply to existing meetings when you upgrade.
+file switches are saved separately for each meeting. Both start on for new
+meetings. Older meetings retain their choices. In the project, expand
+**Project context → Review meeting access** to select the exceptions that
+should use both groups. Check the list before applying the change.
+**Files → Manage access** edits a single meeting. **Follow up → Search again**
+lets you resend the question under the current permissions.
 
 | Switch | Default | Includes |
 | --- | --- | --- |
 | **Add meeting context** | On | Files attached to this meeting, even if they also appear in the project. |
-| **Add project context** | Off | Other project imports, including chats, pasted notes and files from earlier meetings. |
+| **Add project context** | On | Other project imports, including chats, pasted notes and files from earlier meetings. |
 
 If you turn meeting context off, project context cannot re-enable those
 same attachments. Both switches leave the project brief, current transcript
@@ -307,23 +350,38 @@ requests exclude those that may contain restricted file material, including
 older items without an explicit file citation. Affected **Discuss** selections
 are cleared. A change cannot recall information already sent.
 
+### Check a source
+
+Files shows the total library size for this project. Each file appears once.
+Chats show which switch applies. A visible file can still be off for the
+assistant. Open a row to page through text, check the extraction method
+and coverage, and save Markdown or the stored original where available.
+The app searches a local full-text index of passages. It sends selected
+excerpts to your configured model, subject to your file switches.
+
+**Refresh link** fetches the current public snapshot. It cannot see later
+private turns. **Reprocess** extracts text again from a saved original.
+For images, PDFs and supported slide images it can run on-device OCR.
+Changed text creates a version so existing citations still open. An unchanged
+refresh reuses the source. Older files remain searchable during indexing.
+
 ### File formats and limits
 
-Select up to 20 files at a time. Each project holds up to 20 distinct
+Select up to 20 files at a time. Each project holds up to 150 distinct
 sources across all meetings and project imports. A file linked to multiple
 meetings counts once. **Add files** extracts text on the phone, up to
-500,000 characters and 1,000 passages per file.
+500,000 characters and 10,000 passages per file.
 
-For a comparison, the app selects up to 12 passages from up to four files.
+For a comparison, the app selects up to 12 passages from up to 12 files.
 Name the files and locations to narrow the search, for example “Compare
 slide 3 in Review.pptx with rows 8–12 in Balances.xlsx.”
 
 | Format | What to check |
 | --- | --- |
-| PDF, still JPEG, PNG, WebP | On-device Latin OCR. Check numbers against the original. PDF citations include page numbers. Charts and diagrams need a text explanation. |
-| DOCX, PPTX | Use unencrypted files. Citations point to paragraphs or slides. |
+| PDF, still JPEG, PNG, WebP | Embedded PDF text where supported and on-device Latin OCR. Check numbers against the original. PDF citations include page numbers. Charts and diagrams need a text explanation. |
+| DOCX, PPTX | Use unencrypted files. Citations point to paragraphs or slides. OCR can read supported embedded slide images. Notes, hidden slides and unsupported media can be absent. |
 | XLSX | Citations identify the sheet and rows. Values include cell addresses. Formula results come from the saved file and may be stale or missing. |
-| TXT, Markdown, CSV | Use UTF-8 or UTF-16 with a byte order mark. CSV citations identify rows. |
+| TXT, Markdown, HTML, CSV | Use UTF-8 or UTF-16 with a byte order mark. CSV citations identify rows. |
 
 PDFs are limited to 50 MB and 300 pages. Other documents are limited to
 32 MB each. Large Office files can also exceed internal extraction limits.
@@ -393,8 +451,8 @@ are snapshots. Later messages, uploaded files and some content may be absent.
 The file and link download limit is 32 MB. The ZIP reader looks only for
 one `conversations.json` (up to 64 MB uncompressed) and never extracts archive
 paths. An export can list up to 10,000 conversations. Each selected chat must
-have both user and assistant text, up to 1,000,000 characters and 1,000
-passages. The existing limit of 20 context sources per project applies.
+have both user and assistant text, up to 1,000,000 characters and 10,000
+passages. The existing limit of 150 context sources per project applies.
 
 ## Q27 icon
 
@@ -446,7 +504,7 @@ filename and is available as project evidence without inventing speaker roles.
 You can select several PDFs or text/chat files in one Android file-picker visit
 (long-press a file to start selecting). Files are processed in order. If one fails,
 the others are kept and the failed filenames are shown. Unsaved pasted text and
-links remain in place during attachment refresh. Up to 20 context files can
+links remain in place during attachment refresh. Up to 150 context files can
 be attached to a project. Recordings are still selected one at a time.
 
 Shared-link failures now report unavailable content or the actual HTTP error and
@@ -472,8 +530,8 @@ key. This update does not change the database format.
 1. Create a project. In its brief, explain your role, what the project is about,
    the names/terms to recognize, and what matters to you in meetings.
 2. Expand **Project context** to attach documents, import a public ChatGPT or
-   Claude share link, or paste conversation text. Enable
-   **⚡ → Add project context** in the meeting to use these imports.
+   Claude share link, or paste conversation text. Check **Files → Manage access**
+   before asking a question that uses project material.
 3. Tap **Start listening**, optionally enter a title and confirm. Allow
    microphone access while using the app and allow notifications.
    Place the phone where the room's
@@ -584,10 +642,13 @@ Do not uninstall the previous app to update it.
 - Microphone audio is saved in roughly 15-second WAV clips. The timer shows
   elapsed recording time. Text arrives in batches after transcription. Network
   and model time add latency.
-- Transcription, automatic reviews and discussion run independently. Asking
-  a question closes the current clip early and waits for that audio to be
-  transcribed, even when you allow a search proposal. The question stays
-  anchored to that point when retried.
+- Asking a question closes the current clip early. The assistant allows about
+  four seconds for that clip to arrive, then can use available speech and
+  permitted files. A deferred clip can release the question sooner. The
+  question stays anchored to the recording position where you asked it.
+  Open **Incomplete transcript at reply** to see which recent spans were
+  missing at the time. Recovering those words later preserves the original
+  answer. Ask again if the new information matters.
 - Reviews normally run after 28 seconds of consecutive transcribed clips with
   speech. A question mark at a clip boundary can trigger a review after 15
   seconds. If the next spoken clip is already ready, the review includes it.
@@ -597,12 +658,21 @@ Do not uninstall the previous app to update it.
   microphone and import clips. It measures signal energy. Quiet speech may
   be missed and background noise can still reach transcription. The original
   clips remain on the phone. Blank transcripts skip automatic review.
-- A temporary network interruption during initial transcription leaves the
-  audio queued locally. Live processing can retry after 15 seconds. Once
-  stopped, an affected clip has a budget of two automatic retries. A fresh
-  failure after stopping uses delays of 3 and 10 seconds. Check the error
-  and tap **Analyse** to resume any remaining backlog. Certificate errors
-  require attention. Manual enhancement has no automatic retries.
+- An eligible clip can include up to 400 ms of the preceding recorded audio
+  to preserve word boundaries. This adds up to about 2.7% to a typical
+  15-second upload. The app compares overlapping words and keeps the saved
+  audio and its timestamps intact.
+- After a temporary connection failure, **Audio saved · Retrying** shows the
+  next scheduled time. New clips can proceed while a separate worker retries
+  up to three queued gaps. Recovered text returns to its original position.
+  Reviews proceed in order and wait for earlier clips to finish or exhaust
+  their attempts before reviewing later speech.
+- Each clip has two automatic retries. Delays are 15 then 30 seconds while
+  listening, or 3 then 10 seconds when scheduling after capture. Stopping
+  preserves the remaining retry budget. Eight consecutive connection failures
+  pause further attempts. Certificate or account errors also require
+  attention. Check the error and tap **Analyse** to resume the backlog.
+  Manual enhancement has no automatic retries.
 - **Import** copies the recording into private app storage first.
   Tap **Analyse** to begin. Android decodes it into 90-second clips.
   Processing can be paused and resumed. Supported formats depend on Android's
@@ -626,7 +696,8 @@ keys out of the reading UI and Pi agent. Automatic Android backup and device
 transfer are disabled. There is no Quib27 account, hosted database or desktop sync.
 
 Initial transcription sends the audio clip and a short instruction directly
-to OpenAI. Previous speech and project prose are excluded. To opt into spelling
+to OpenAI. A clip may include the short audio overlap described above.
+Neither earlier transcript text nor project prose is included. To opt into spelling
 hints, write a separate line in the project brief such as `Vocabulary: Ada, Nori`.
 `Terms` also works. Separate up to eight one- or two-word terms with commas or
 semicolons, up to 96 characters together. Manual
@@ -687,10 +758,10 @@ python3 build_android.py --debug
 ```
 
 The builder runs the signing checks, agent tests, Android unit tests and release
-lint, then creates `dist/quib27-android-0.2.15-debug.apk`, its SHA-256 file and a build
+lint, then creates `dist/quib27-android-0.2.16-debug.apk`, its SHA-256 file and a build
 record. This development APK is intended for an emulator. Use the signed GitHub
 APK to update the existing phone app. A local signed build with the original
-publisher credentials omits `--debug` and produces `dist/quib27-android-0.2.15.apk`.
+publisher credentials omits `--debug` and produces `dist/quib27-android-0.2.16.apk`.
 The Gradle wrapper is pinned to Gradle 8.13 with its distribution checksum. Build
 products, generated agent assets, API keys and signing files are excluded from Git.
 
@@ -708,7 +779,7 @@ local development APK, then repeat on any signed build before delivery.
 Use the actual APK path and your Chromium executable.
 
 ```sh
-apk=dist/quib27-android-0.2.15-debug.apk
+apk=dist/quib27-android-0.2.16-debug.apk
 for screen in meeting history settings web files export library recovery; do
   python3 "tests/android_${screen}_ui.py" --apk "$apk" \
     --chromium /usr/bin/chromium --screens "artifacts/android-${screen}" || exit 1

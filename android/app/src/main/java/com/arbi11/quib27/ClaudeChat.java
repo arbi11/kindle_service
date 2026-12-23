@@ -106,9 +106,9 @@ final class ClaudeChat {
             if(total>1000000)throw new IllegalArgumentException("This Claude chat exceeds 1,000,000 characters. Paste a shorter excerpt.");
             String role="human".equals(sender)?"user":sender;
             human|=role.equals("user");assistant|=role.equals("assistant");
-            String locator="Claude · Message "+(++count)+" · "+role;
+            String locator="Claude · Message "+(++count)+" · "+role+ChatInput.turnTime(row);
             for(JSONObject part:J.list(ChatInput.chunks(text,role,locator)))units.put(part);
-            if(units.length()>1000)throw new IllegalArgumentException("This Claude chat exceeds 1,000 passages. Paste a shorter excerpt.");
+            if(units.length()>ChatInput.MAX_UNITS)throw new IllegalArgumentException("This Claude chat exceeds 10,000 passages. Paste a shorter excerpt.");
         }
         if(!human||!assistant)throw new IllegalArgumentException(INCOMPLETE);
         return new ChatInput.Parsed(name.substring(0,Math.min(200,name.length())),units,count,format);

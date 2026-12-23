@@ -69,6 +69,38 @@ final class DiscussionMemory {
     private final JSONObject discussion;
     private final AttachmentRanking files;
     private final String kind,topic,action;
+    private final String redirected;
+    private final boolean subjectChanged;
+    AttachmentRanking ranking(){return files;}
+    Set<String> references(){
+        Set<String> ids=new LinkedHashSet<>(pinned);ids.addAll(revisit);return ids;
+    }
+
+    // A correction like “it's in the slides” supplies a location, not a replacement subject.
+    // Stay in the same thread. Do not inherit text from an inaccessible history row.
+    private static String redirectSubject(String question,JSONObject discussion,List<JSONObject> history,Set<String> terms){
+        if(!AttachmentRanking.redirects(question))return "";
+        for(JSONObject prior:history){
+            if(discussion!=null&&prior.optInt("same_discussion")!=1)continue;
+            if(discussion==null&&MeetingNotes.discussion(prior)!=null)continue;
+            String text=prior.optString("question");
+            if(AttachmentRanking.redirects(text))continue;
+            Set<String> words=parse(text).topics();
+            if(words.isEmpty()&&discussion!=null)words=terms(discussion.optString("title"));
+            if(words.isEmpty())continue;
+            terms.clear();terms.addAll(words);
+            // An abbreviation in a short question may be spelled out in the previous reply.
+            // Reuse nearby entities only as retrieval hints, never as facts.
+            String answer=prior.optString("answer");
+            var m=Pattern.compile("\\b\\p{Lu}[\\p{L}\\p{N}]*([ -]\\p{Lu}[\\p{L}\\p{N}]+){1,3}").matcher(answer);
+            while(m.find()&&terms.size()<10){
+                String nearby=answer.substring(Math.max(m.start()-28,0),Math.min(m.end()+28,answer.length()));
+                if(!Collections.disjoint(words,terms(nearby)))terms.addAll(terms(m.group()));
+            }
+            return text.substring(0,Math.min(text.length(),400));
+        }
+        return "";
+    }
     private boolean repeated;
     private double previousElapsed=-1;
 
@@ -79,8 +111,12 @@ final class DiscussionMemory {
         String question=request.optString("question");
         Request intent=parse(question);
         direct=intent.topics();
+        redirected=redirectSubject(question,discussion,history,direct);
         action=intent.action();
         subject=discussion==null?new LinkedHashSet<>():terms(discussion.optString("title")+" "+discussion.optString("text"));
+        subjectChanged=discussion!=null&&!direct.isEmpty()&&Collections.disjoint(subject,direct)
+            &&(!redirected.isEmpty()||action.equals("answer")&&history.stream().anyMatch(h->h.optInt("same_discussion")==1));
+        if(subjectChanged)subject.clear();
         if(discussion!=null)addReferences(pinned,discussion.optJSONArray("citation_ids"));
         boolean advice=ADVICE.contains(action);
         // With no intervening speech (especially in a saved meeting), a brief
@@ -143,7 +179,9 @@ final class DiscussionMemory {
             turns.add(new Turn(view,ids));
         }
         Collections.reverse(turns);
-        if(discussion!=null){kind="discussion";topic=discussion.optString("title");}
+        if(!redirected.isEmpty()){kind="follow_up";topic=redirected;}
+        else if(subjectChanged){kind="question";topic=question;}
+        else if(discussion!=null){kind="discussion";topic=discussion.optString("title");}
         else if(previous!=null&&!latest){kind="follow_up";topic=previous;}
         else if(latest||direct.isEmpty()){
             kind="latest_speech";topic="Most recent transcribed speech";
@@ -234,6 +272,9 @@ final class DiscussionMemory {
     void finish(JSONObject context,List<JSONObject> support){
         MeetingNotes.markLatestSpeech(context,recent);
         if(discussion!=null)J.put(context,"discussion",discussion);
+        if(!redirected.isEmpty())J.put(context,"requested_source_correction",true);
+        if(files.retried())J.put(context,"retried_local_search",true);
+        if(subjectChanged)J.put(context,"new_subject_in_thread",true);
         Map<String,JSONObject> selected=new LinkedHashMap<>();
         List<Hit> anchors=new ArrayList<>();
         for(String id:pinned)if(cited.containsKey(id))anchors.add(cited.get(id));

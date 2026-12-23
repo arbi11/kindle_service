@@ -23,6 +23,34 @@ public class PcmActivityTest {
         return file;
     }
 
+    @Test public void shortTailOverlapChangesOnlyTheTemporaryUpload()throws Exception{
+        File previous=clip(16000,16000,i->(int)(800*Math.sin(2*Math.PI*i/16)));
+        File tail=clip(16000,4800,i->(int)(2000*Math.sin(2*Math.PI*i/16)));
+        byte[] original=Files.readAllBytes(tail.toPath());
+        File temporary;
+        try(ClipBoundary joined=ClipBoundary.prepare(temp.getRoot(),tail,.3,previous)){
+            temporary=joined.file;
+            assertEquals(150,joined.leadMs);
+            assertEquals(.45,joined.seconds,.0001);
+            assertEquals(44+2*7200,temporary.length());
+            byte[] upload=Files.readAllBytes(temporary.toPath());
+            assertArrayEquals(java.util.Arrays.copyOfRange(original,44,original.length),
+                java.util.Arrays.copyOfRange(upload,44+2*2400,upload.length));
+        }
+        assertFalse(temporary.exists());
+        assertArrayEquals(original,Files.readAllBytes(tail.toPath()));
+        assertEquals("possible_speech",Recognition.blankReason(PcmActivity.blankActivity(tail)));
+        File quiet=clip(16000,16000,i->i%2==0?9:-9);
+        assertEquals("quiet",Recognition.blankReason(PcmActivity.blankActivity(quiet)));
+        try(ClipBoundary joined=ClipBoundary.prepare(temp.getRoot(),tail,.3,quiet)){
+            assertEquals(tail,joined.file);
+            assertEquals(0,joined.leadMs);
+        }
+        try(ClipBoundary manual=ClipBoundary.manual(temp.getRoot(),previous,1,quiet)){
+            assertEquals(500,manual.leadMs);
+        }
+    }
+
     @Test public void ignoresDigitalSilenceAndNearZeroNoiseWithOffset()throws Exception{
         assertFalse(PcmActivity.hasSignal(clip(16000,16000,i->0)));
         assertFalse(PcmActivity.hasSignal(clip(16000,16000,i->-32000)));

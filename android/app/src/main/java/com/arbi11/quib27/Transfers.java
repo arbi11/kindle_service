@@ -72,7 +72,7 @@ final class Transfers {
         operation=op;request=id;
         try{
             if(!screen.inForeground())throw new IllegalStateException("Open The Quib to choose a destination.");
-            if(!op.equals("export_files")&&(!args.optBoolean("confirmed")||ListeningService.busy()||!app.enhancing.get().isEmpty()))
+            if(!op.equals("export_files")&&!op.equals("export_knowledge")&&(!args.optBoolean("confirmed")||ListeningService.busy()||!app.enhancing.get().isEmpty()))
                 throw new IllegalStateException("Finish recording and processing before transferring the library.");
             if(op.equals("restore_library")){
                 picker(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
@@ -93,6 +93,8 @@ final class Transfers {
                         File archive=new File(stage,"The Quib backup "+LocalDate.now()+".zip");
                         Backup.write(app.store,archive);
                         files=List.of(archive);
+                    }else if(op.equals("export_knowledge")){
+                        files=List.of(KnowledgeFiles.write(app.store,args,stage));
                     }else files=ExportPlan.write(app.store,args,stage);
                     if(files.isEmpty()||files.size()>2)throw new IOException("Choose files to export.");
                     for(File file:files)if(!file.isFile()||!stage.getCanonicalFile().equals(file.getCanonicalFile().getParentFile()))

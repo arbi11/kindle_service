@@ -15,7 +15,11 @@ final class PcmActivity {
         return measure(file)!=Level.SILENT;
     }
 
-    static Level measure(File file)throws IOException {
+    static Level measure(File file)throws IOException {return measure(file,false);}
+    // Recheck a blank recognition result with a stricter, longer activity
+    // threshold. Treat this only as a review hint, never evidence of speech.
+    static Level blankActivity(File file)throws IOException {return measure(file,true);}
+    private static Level measure(File file,boolean blank)throws IOException {
         try(DataInputStream in=new DataInputStream(new BufferedInputStream(new FileInputStream(file),32768))){
             // Only filter the canonical little-endian, mono PCM16 clips written
             // by Wav.Writer. Leave other layouts to the transcription service.
@@ -40,9 +44,9 @@ final class PcmActivity {
                 in.readFully(frame,0,size);
                 bytes-=size;
                 meter.add(frame,0,size);
-                if(meter.clear())return Level.CLEAR;
+                if(!blank&&meter.clear())return Level.CLEAR;
             }
-            return meter.level();
+            return blank?meter.blankActivity():meter.level();
         }catch(EOFException truncated){return Level.UNKNOWN;}
     }
 
@@ -87,6 +91,12 @@ final class PcmActivity {
             samples=0;sum=squares=0;power=0;
         }
         boolean clear(){return signal&&(voiced>=12||strong>=4);}
+        Level blankActivity(){
+            Level signal=level();
+            if(signal!=Level.CLEAR)return signal;
+            // Short clicks and a constant low noise floor are common on laptop feeds.
+            return strong>=8||voiced>=20&&voiced*10<frames*9 ? Level.CLEAR : Level.LOW;
+        }
         Level level(){
             if(samples>0)finishFrame();
             if(!signal)return Level.SILENT;

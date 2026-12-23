@@ -71,6 +71,29 @@ function stateText(m){if(m.status==='starting')return 'Starting microphone';if(m
 const date=v=>new Date(v).toLocaleDateString(undefined,{month:'short',day:'numeric'});
 // Drafts and follow-up targets belong to one meeting, independently of its view.
 const topics=new Map();
+// A discussion belongs to Assistant. The other tabs always start an
+// independent question, even if a thread is still open in Assistant.
+const currentTopic=()=>view==='assistant'?topics.get(route):null;
+const expandedReplies=new Set();
+let olderQuestions=[],threadPage=null,changes=[];
+const changedReplies=new Set();
+function uniqueRows(rows){
+ return [...new Map(rows.map(row=>[row.id,row])).values()];
+}
+function allQuestions(){
+ return uniqueRows([...olderQuestions,...session.questions]);
+}
+function shownQuestions(){
+ const topic=currentTopic();
+ if(!topic)return allQuestions();
+ const older=threadPage?.id===topic.id?threadPage.rows:[];
+ const matches=allQuestions().filter(q=>q.discussion_id?q.discussion_id===topic.id:q.discussion_title===topic.title);
+ return uniqueRows([...older,...matches]).sort((a,b)=>a.created_at-b.created_at);
+}
+function loadedQuestions(){
+ return uniqueRows([...(threadPage?.rows||[]),...allQuestions()]);
+}
+function scrollKey(){return currentTopic()?.id||view;}
 const shortcuts=[
  ['prompt','Ask next','Suggest a follow-up','What should I ask next?','What should I ask next about this topic?'],
  ['talk','What to say','A line I can use','What can I say here?','What can I say about this topic?'],
@@ -98,16 +121,16 @@ function resizeDraft(){
 }
 function renderTopic(){
  const el=$('#topic');if(!el)return;
- const topic=topics.get(route);
+ const topic=currentTopic();
  el.hidden=!topic;
  el.innerHTML=topic?`${icon('talk',16)}<span>${esc(topic.title)}</span>
-  <button class="tool" type="button" data-clear-topic aria-label="Remove discussion context">${icon('close')}</button>`:'';
+  <button class="plain" type="button" data-clear-topic>${icon('plus',14)}New question</button>`:'';
  $('#question').placeholder=topic?'Ask a follow-up…':'Ask about this meeting…';
  document.querySelectorAll('[data-discuss]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.discuss===topic?.id));
  syncFollowUp();
 }
 let savingTopic=false;
-async function chooseTopic(card){
+async function chooseTopic(card,focus=true){
  if(savingTopic||card?.prior_transcript)return;
  const key=route,revision=session.meeting.transcript_revision;
  savingTopic=true;
@@ -115,9 +138,14 @@ async function chooseTopic(card){
   await api('set_topic',{meeting_id:session.meeting.id,discussion_id:card?.id||''});
   if(key!==route||revision!==session.meeting.transcript_revision)return;
   $('#meeting-sheet').close();
+  positions.set(scrollKey(),position($('#assistant-feed')));
   if(card)topics.set(key,{id:card.id,title:card.title});else topics.delete(key);
   session.meeting.focus=topics.get(key)||null;contextRevision++;
-  renderTopic();$('#question')?.focus();
+  threadPage=null;
+  if(view!=='assistant')setLayout('assistant');
+  else{renderTopic();renderFeed(positions.get(scrollKey())||{follow:true});}
+  if(focus)$('#question')?.focus();
+  if(card)await ensureThread();
  }finally{savingTopic=false;}
 }
 function insertPrompt(prompt){
@@ -139,7 +167,7 @@ function allowWeb(on){
  if(control)control.setAttribute('aria-checked',String(allowed));
 }
 function reviewWeb(id){
- const pending=session.questions.find(q=>q.id===id&&q.status==='awaiting_web');
+ const pending=loadedQuestions().find(q=>q.id===id&&q.status==='awaiting_web');
  if(!pending||session.meeting.web_mode!=='ask')return;
  sheet('web','Review search',`<form id="web-form">
   <input type="hidden" name="id" value="${esc(id)}">
@@ -194,7 +222,12 @@ async function askQuestion(text){
   await contextWrite;
   if(key!==route||!input.isConnected||input.value!==original)return;
  }
- const topic=topics.get(key),data={meeting_id:session.meeting.id,question:text};
+ const topic=currentTopic(),data={meeting_id:session.meeting.id,question:text};
+ if(!topic&&topics.has(key)){
+  await api('set_topic',{meeting_id:session.meeting.id,discussion_id:''});
+  if(route!==key||!input.isConnected||input.value!==original)return;
+  topics.delete(key);session.meeting.focus=null;threadPage=null;contextRevision++;
+ }
  if(topic)data.discussion_id=topic.id;
  if($('#prompts').hasAttribute('data-web-on')&&session.meeting.web_mode==='ask')data.web_allowed=true;
  await api('ask',data);
@@ -205,7 +238,7 @@ async function askQuestion(text){
  allowWeb(false);
  if(input.value===original)input.value='';
  renderTopic();resizeDraft();
- if(view==='transcript'||view==='files')setLayout('all');
+ if(view!=='assistant')setLayout('assistant');
  await poll();
  const feed=$('#assistant-feed');
  if(route===key&&feed)feed.scrollTop=feed.scrollHeight;
@@ -376,20 +409,21 @@ function projectForm(p={}){return `<form id="project-form"><input type="hidden" 
  <p id="web-help" class="meta">When enabled, review each query before it leaves this project. No automatic searches.</p></div>
  <button class="wide" type="submit">Save project</button></form>`;}
 const routineOcrNote='OCR text can contain errors. Charts and diagrams are not interpreted; verify numbers against the PDF.';
-function contextFile(c,showOrigin=false){
+function contextFile(c,showOrigin=false,scopeLabel=""){
  let d={};try{d=JSON.parse(c.detail)||{};}catch{}
  const text=d.format==='text'||d.import_method==='paste';
  const type=c.kind==='image'?d.format||'img':c.kind==='text'&&d.format==='md'?'md':
-  c.kind==='text'||text?'txt':['pdf','docx','pptx','xlsx','csv'].includes(c.kind)?c.kind:'chat';
+  c.kind==='text'||text?'txt':['pdf','docx','pptx','xlsx','csv','html'].includes(c.kind)?c.kind:'chat';
  const summary=d.pages?`${d.pages} page${d.pages===1?'':'s'}`:d.messages?`${d.messages} messages`:'';
  const origins=showOrigin?c.meetings?.map(m=>m.title).join(' · '):'';
  const locator=origins||c.first_locator||(d.passages?`${d.passages} passage${d.passages===1?'':'s'}`:'');
  const provider=d.format?.startsWith('claude-')?'Claude':d.import_method==='share_link'?'ChatGPT':'';
- const meta=[provider,summary,locator].filter(Boolean).join(' · ');
+ const imported=c.created_at?new Date(c.created_at).toLocaleDateString():'';
+ const meta=[provider,summary,scopeLabel,showOrigin?locator:d.last_locator||locator,d.messages?'':d.coverage,imported,c.indexing?'Indexing · search available':c.first_id?'Ready':'Needs attention'].filter(Boolean).join(' · ');
  const warning=d.warning&&d.warning!==routineOcrNote?`<span class="source-alert">${esc(d.warning)}</span>`:'';
  const info=`<span class="file-kind">${esc(type.toUpperCase())}</span>
   <span class="file-info"><strong dir="auto">${esc(c.title)}</strong><span class="meta">${esc(meta)}</span>${warning}</span>`;
- return c.first_id?`<button type="button" class="source-row" aria-haspopup="dialog" data-file="${esc(c.first_id)}">${info}${icon('next',15)}</button>`:
+ return c.first_id?`<button type="button" class="source-row" data-scope="${esc(c.scope)}" aria-haspopup="dialog" data-file="${esc(c.first_id)}">${info}${icon('next',15)}</button>`:
   `<div class="source-row">${info}</div>`;
 }
 const chatImports=new Set();
@@ -400,10 +434,9 @@ function meetingFiles(){
     <button type="button" data-choose="attachment">${icon('plus',16)}Add files</button>
     <button type="button" class="secondary" data-meeting-chat aria-haspopup="dialog">${icon('link',16)}ChatGPT link</button>
    </div>
-   <p class="meta file-help"><span id="file-access">${fileAccessLabel()}</span> · Listed in Project context</p>
+   <p class="meta file-help"><span id="file-access">${fileAccessLabel()}</span> · <button class="plain" data-kb="access">Manage access</button></p>
   </div>
-  ${files.length?files.map(c=>contextFile(c)).join(''):
-    '<div class="no-files">'+icon('clip',26)+'<strong>No meeting files yet</strong><span>PDF, Word, PowerPoint, Excel, CSV, text, Markdown or images</span></div>'}`;
+  ${knowledgeGroups(files)}`;
 }
 function showMeetingChat(){
  if(chatImports.has(route)){toast('Adding this conversation…');return;}
@@ -512,7 +545,7 @@ function projectPage(){
  return `<div class="start-actions">
  <button data-new-meeting>${icon('mic')}Start listening</button>
  <button class="secondary" data-choose="recording" aria-label="Import a recording">${icon('upload',17)}Import</button></div>
- <details id="context-details"><summary>${icon('clip',17)}Project context<span>${count} file${count===1?'':'s'}</span>${icon('next',14)}</summary><div class="context-content">${project.contexts.length?project.contexts.map(c=>contextFile(c,true)).join(''):'<p class="meta empty-context">No files yet.</p>'}<div class="actions"><button class="secondary" data-choose="attachment">Add files</button><button class="secondary" data-choose="conversation">Text / chat files</button></div><p class="meta">For a Claude export, choose the ZIP or conversations.json in Text / chat files.</p><details class="paste-notes" id="paste-details"><summary>Paste text</summary><form id="paste-form"><div class="field"><label class="sr" for="chat-paste">Text</label><textarea id="chat-paste" name="text" maxlength="1000000" required placeholder="Paste notes, a transcript or a conversation…"></textarea></div><button class="secondary wide" type="submit">Add text</button></form></details><form id="link-form"><div class="field"><label for="chat-link">ChatGPT or Claude share link</label><input id="chat-link" name="url" type="url" placeholder="Paste a public share link…" maxlength="2000" required></div><button class="secondary wide" type="submit">Add conversation</button></form></div></details>
+ <details id="context-details"><summary>${icon('clip',17)}Project context<span>${count} file${count===1?'':'s'}</span>${icon('next',14)}</summary><div class="context-content"><button class="plain" data-kb="review">Review meeting access</button>${project.contexts.length?project.contexts.map(c=>contextFile(c,true)).join(''):'<p class="meta empty-context">No files yet.</p>'}<div class="actions"><button class="secondary" data-choose="attachment">Add files</button><button class="secondary" data-choose="conversation">Text / chat files</button></div><p class="meta">For a Claude export, choose the ZIP or conversations.json in Text / chat files.</p><details class="paste-notes" id="paste-details"><summary>Paste text</summary><form id="paste-form"><div class="field"><label class="sr" for="chat-paste">Text</label><textarea id="chat-paste" name="text" maxlength="1000000" required placeholder="Paste notes, a transcript or a conversation…"></textarea></div><button class="secondary wide" type="submit">Add text</button></form></details><form id="link-form"><div class="field"><label for="chat-link">ChatGPT or Claude share link</label><input id="chat-link" name="url" type="url" placeholder="Paste a public share link…" maxlength="2000" required></div><button class="secondary wide" type="submit">Add conversation</button></form></div></details>
  <section id="meeting-history" aria-label="Meetings">${meetingHistory()}</section>`;
 }
 
@@ -523,10 +556,13 @@ const views={all:'All',transcript:'Transcript',assistant:'Assistant',files:'File
 function meetingPage(){
  return `<div id="meeting-error"></div>
   <nav id="view-tools" aria-label="Meeting view">${Object.entries(views).map(([key,title])=>
-   `<button data-layout="${key}" aria-controls="assistant-feed" aria-pressed="${key===view}">${key==='all'?icon('wave',17):''}${title}${key==='files'?` <span id="file-count" aria-live="polite">${session.files?.length||0}</span>`:''}</button>`).join('')}</nav>
+   `<button data-layout="${key}" aria-controls="assistant-feed" aria-pressed="${key===view}">${key==='all'?icon('wave',17):''}${title}${key==='files'?` <span id="file-count" aria-live="polite">${fileTotal()}</span>`:''}</button>`).join('')}</nav>
   <div id="gap-summary" hidden></div>
   <div id="version-tools" role="group" aria-label="Transcript version" hidden></div>
-  <section id="assistant-feed" tabindex="0"></section>
+  <div id="feed-window">
+   <section id="assistant-feed" tabindex="0"></section>
+   <button type="button" id="jump-live" hidden>${icon('down',15)}<span></span></button>
+  </div>
   <div id="revert" hidden><span role="status">Suggestion dismissed</span><button id="undo">Undo</button></div>
   <div id="composer"></div>`;
 }
@@ -540,7 +576,7 @@ function sourceCount(item,inline=false){
 function briefNote(c){
  const detail=c.text?.trim();
  if(!detail||detail===c.title.trim())return '';
- if(c.status!=='resolved'){
+ if(c.status!=='resolved'||c.proposal_count>1){
   if(['ask','say','observe','challenge','clarify','relate'].includes(c.kind))return '';
   if(c.kind==='understand'){
    const first=detail.match(/^.{1,150}?[.!?。！？](?=\s|$)/u)?.[0];
@@ -550,10 +586,10 @@ function briefNote(c){
  }
  return '<p>'+esc(detail)+'</p>';
 }
-function card(c){
+function card(c,inThread=false){
  const id=esc(c.id),resolved=c.status==='resolved',commitment=c.kind==='commitment';
  const kind=resolved?'resolved':c.kind;
- const title=resolved?'Resolved':labels[kind]||kind;
+ const title=labels[c.kind]||c.kind;
  const status=c.human_confirmed?'Confirmed by you':commitment?(c.stage==='agreement'?'Apparent agreement · review':'Request · awaiting agreement'):'';
  const details=[c.prior_transcript&&'Earlier transcript',status,c.owner&&'Owner: '+c.owner,c.due&&'Due: '+c.due].filter(Boolean);
  const mark=({resolved:'done',say:'talk',challenge:'challenge',clarify:'prompt',
@@ -565,29 +601,40 @@ function card(c){
    <button class="hide-note" data-card="${id}" data-action="dismiss">Dismiss ${icon('close',15)}</button>
   </div>
   <div class="title-line"><h3>${esc(c.title)}</h3>
-   ${home.key_present&&!c.prior_transcript?`<button class="talk" data-discuss="${id}" aria-pressed="${topics.get(route)?.id===c.id}">${icon('talk',14)}Discuss</button>`:''}
+   ${home.key_present&&!c.prior_transcript&&!inThread?`<button class="talk" data-discuss="${id}" aria-pressed="${currentTopic()?.id===c.id}">${icon('talk',14)}Discuss</button>`:''}
   </div>
   ${briefNote(c)}
+  ${c.proposal_count>1?`<button class="plain changes" data-changes="${id}" aria-haspopup="dialog">${icon(resolved?'done':'history',14)}${resolved?'Resolved':'Updated'} · View history${icon('next',13)}</button>`:resolved?'<p class="meta">Resolved</p>':''}
   ${details.length?`<p class="meta">${esc(details.join(' · '))}</p>`:''}
   ${commitment&&!c.prior_transcript&&!c.human_confirmed&&c.status==='open'?`<button class="plain" data-card="${id}" data-action="confirm">Confirm my commitment</button>`:''}
  </article>`;
 }
-function question(q,showTopic){
+function question(q,showTopic,last){
  const id=esc(q.id);
- const context=showTopic&&q.discussion_title?`<div class="linked">${icon('talk',13)}${esc(q.discussion_title)}</div>`:'';
+ const linked=showTopic&&q.discussion_title;
+ const canOpen=linked&&q.discussion_id&&home.key_present&&!q.prior_transcript&&
+   notes().active.some(c=>c.id===q.discussion_id);
+ const topicLabel=linked?`${icon('talk',13)}${esc(q.discussion_title)}`:'';
+ const context=canOpen?`<button class="plain linked" data-discuss="${esc(q.discussion_id)}">${topicLabel}</button>`:
+  linked?`<div class="linked">${topicLabel}</div>`:'';
  const searched=q.web_search&&q.status==='done';
  const badge=searched?`<div class="search-used">${icon('globe',13)}Web searched</div>`:'';
  const prior=q.prior_transcript?'<div class="meta">Earlier transcript</div>':'';
- const follow=home.key_present&&!q.prior_transcript&&q===session.questions.at(-1)&&q.status==='done'&&q.answer&&q.can_follow_up!==false?
+ const follow=home.key_present&&!q.prior_transcript&&last&&q.status==='done'&&q.answer&&q.can_follow_up!==false?
   `<button class="plain" data-follow-up="${id}" aria-haspopup="dialog">Follow up ${icon('next',14)}</button>`:'';
  let reply;
  if(q.prior_transcript&&!q.answer)reply='<p class="muted">No reply was saved.</p>';
  else if(searched&&!q.web_links?.length)reply=webAnswer(q,follow);
  else if(q.status==='done'||q.prior_transcript){
   const answer=String(q.answer||'').trim();
-  const lead=answer.match(/^.{8,72}?[.!?](?=\s+\S)/u)?.[0]||'';
-  const body=lead?`<strong>${esc(lead)}</strong>${esc(answer.slice(lead.length))}`:esc(answer);
-  reply=`<p>${body}${q.citations?.length?'&nbsp;'+sourceCount(q,true):''}${follow}</p>${searched?webSources(q):''}`;
+  const split=answer.search(/\n\s*\n/);
+  const fold=answer.length>300&&split>0;
+  const expanded=expandedReplies.has(q.id);
+  const visible=fold&&!expanded?answer.slice(0,split):answer;
+  const lead=visible.match(/^.{8,72}?[.!?](?=\s+\S)/u)?.[0]||'';
+  const body=lead?`<strong>${esc(lead)}</strong>${esc(visible.slice(lead.length))}`:esc(visible);
+  const more=fold?`<button class="plain" data-expand-reply="${id}" aria-expanded="${expanded}">${expanded?'Show less':'Read more'}${icon(expanded?'up':'down',14)}</button>`:'';
+  reply=`<p>${body}${more}${q.citations?.length?'&nbsp;'+sourceCount(q,true):''}${follow}</p>${searched?webSources(q):''}`;
  }else if(q.status==='awaiting_web'){
   reply=`<p class="muted">${esc(q.error||'A web search could help verify this.')}</p>
    <div class="search-actions"><button data-review-web="${id}" ${session.meeting.web_mode==='ask'?'':'disabled'}>${icon('globe',15)}Review search</button>
@@ -596,14 +643,17 @@ function question(q,showTopic){
   reply=`<p class="inline-error">${esc(q.error)}</p><button class="plain" data-retry-question="${id}">${q.web_search?'Retry web search':'Retry question'}</button>`;
  }else reply=`<p class="muted">${q.web_approved||q.web_search?(q.status==='thinking'?'Checking web sources…':'Web search queued…'):q.status==='thinking'?'Thinking…':'Your question is queued…'}</p>`;
  return `<div class="chat user" aria-label="Your question" data-feed-id="${id}">${context}<p>${esc(q.question)}</p></div>
-  <article class="chat answer" data-feed-id="answer-${id}" aria-label="Reply through ${clock(q.elapsed)}">${prior}${badge}${reply}</article>`;
+  <article class="chat answer" data-feed-id="answer-${id}" aria-label="Reply through ${clock(q.elapsed)}">${prior}${badge}${recovery.coverage?.(q)||''}${reply}</article>`;
 }
 function notes(){
- const cards=[...session.cards,...olderCards].filter(c=>c.status!=='dismissed');
- const active=cards.filter(c=>!c.prior_transcript&&!c.earlier&&c.status!=='resolved')
-  .sort((a,b)=>(b.timeline_at||b.updated_at)-(a.timeline_at||a.updated_at)).slice(0,1);
- const current=new Set(active.map(c=>c.id));
- return {active,earlier:cards.filter(c=>!current.has(c.id)),more:Math.max(0,session.card_total-cards.length)||0};
+ const active=uniqueRows([...olderCards,...session.cards]).filter(c=>c.status!=='dismissed');
+ return {active,earlier:active.filter(c=>c.earlier||c.status==='resolved'||c.prior_transcript)
+   .sort((a,b)=>b.source_end-a.source_end),
+  more:Math.max(0,session.card_total-active.length)||0};
+}
+function loadedCard(id){
+ return session.cards.find(c=>c.id===id)||olderCards.find(c=>c.id===id)||
+  (session.meeting.focused_card?.id===id?session.meeting.focused_card:null);
 }
 function transcriptParts(){
  const all=new Map();
@@ -615,7 +665,8 @@ function speechRows(parts){
  for(const s of parts){
   const text=s.text?.trim();
   const gap=text?'':s.transcribed?'silent':'pending';
-  if(gap==='silent'&&(view==='all'||s.end-s.start<.09999999))continue;
+  const failed=s.reason==='exhausted'||s.reason==='failed';
+  if(gap==='silent'&&!failed&&(view==='all'||s.end-s.start<.09999999))continue;
   const last=rows.at(-1);
   if(gap&&last?.gap===gap&&last.reason===s.reason&&last.ordinal+1===s.ordinal){
    last.end=s.end;last.ordinal=s.ordinal;
@@ -625,27 +676,48 @@ function speechRows(parts){
   const start=s.start==null?'':clock(s.start).padStart(5,'0');
   const stamp=s.gap&&start&&s.end!=null?start+'–'+clock(s.end).padStart(5,'0'):start;
   const text=s.text||recovery.reason(s);
-  return {time:s.captured_at||session.meeting.created_at+s.end*1000,
+  return {time:s.end??0,
    html:`<div class="transcript ${s.gap}" data-feed-id="${esc(s.id)}"><time>${stamp}</time><span>${esc(text)}</span></div>`};
  });
 }
 function feed(){
  if(view==='transcript'&&recovery.available())return recovery.transcript();
  if(view==='files')return meetingFiles();
+ const {active,more}=notes(),topic=currentTopic();
  const parts=view==='assistant'?[]:transcriptParts();
  const before=parts[0]?.ordinal;
- const loadMore=before>1?`<button class="plain" data-more-transcript="${before}">Load earlier transcript</button>`:'';
+ let loadMore='';
  const items=speechRows(parts);
- if(view!=='transcript'){
-  for(const c of notes().active)items.push({time:c.timeline_at||c.updated_at,html:card(c)});
-  let previousTopic;
-  for(const q of session.questions){
-   items.push({time:q.created_at,html:question(q,previousTopic!==q.discussion_title)});
-   previousTopic=q.discussion_title;
+ if(view!=='transcript'&&!topic){
+  if(more)loadMore+='<button class="plain" data-more-cards>Load earlier suggestions</button>';
+  for(const c of active){
+   // Recording offsets stay stable even for imported audio, late backfills
+   // and original ideas whose speech page is not loaded yet.
+   const wall=c.timeline_at||c.created_at||c.updated_at;
+   const time=view==='all'?(c.source_end||Math.max(0,(wall-session.meeting.created_at)/1000)):wall;
+   items.push({time,html:card(c)});
   }
-  items.sort((a,b)=>a.time-b.time);
  }
+ if(before>1)items.push({time:parts[0].start,html:
+  `<button class="plain" data-more-transcript="${before}">Load earlier transcript</button>`});
+ if(view==='assistant'){
+  const turns=shownQuestions();
+  if(topic){
+   const root=loadedCard(topic.id);
+   loadMore=root?card(root,true):`<h3>${esc(topic.title)}</h3>`;
+  }
+  if(topic?threadPage?.more:session.question_total>turns.length)
+   loadMore+='<button class="plain" data-more-questions>Load earlier replies</button>';
+  let previousTopic;
+  for(const q of turns){
+   const linked=q.discussion_id||q.discussion_title;
+   items.push({time:q.created_at,html:question(q,!topic&&previousTopic!==linked,q===turns.at(-1))});
+   previousTopic=linked;
+  }
+ }
+ items.sort((a,b)=>a.time-b.time);
  if(items.length)return loadMore+items.map(i=>i.html).join('');
+ if(topic)return loadMore;
  const m=session.meeting;
  const message=m.status==='ready'?'Your recording is ready to analyse.':
   view==='transcript'?(m.capture_active?'Waiting for the first words…':'No speech transcribed.'):
@@ -654,8 +726,8 @@ function feed(){
 }
 function feedState(){
  if(view==='transcript')return JSON.stringify([session.meeting.status,session.meeting.transcript_revision,session.meeting.enhancing,session.segments]);
- if(view==='files')return JSON.stringify(session.files||[]);
- return JSON.stringify([session.cards,session.questions,session.meeting.capture_active,session.meeting.status,
+ if(view==='files')return JSON.stringify([session.files,session.project_files,contextEnabled('meeting'),contextEnabled('project')]);
+ return JSON.stringify([session.cards,session.card_total,view==='assistant'?session.questions:null,currentTopic(),session.meeting.capture_active,session.meeting.status,
   view==='assistant'?null:session.segments]);
 }
 function position(el){
@@ -674,19 +746,32 @@ function renderFeed(saved){
  el.innerHTML=feed();
  syncFollowUp();
  feedSignature=feedState();
- if(view==='files'){el.scrollTop=target.top||0;return;}
- if(target.follow){el.scrollTop=el.scrollHeight;return;}
- const row=[...el.querySelectorAll('[data-feed-id]')].find(r=>r.dataset.feedId===target.id);
- if(row)el.scrollTop+=row.getBoundingClientRect().top-el.getBoundingClientRect().top-target.offset;
- else el.scrollTop=target.top;
+ if(view==='files')el.scrollTop=target.top||0;
+ else if(target.follow)el.scrollTop=el.scrollHeight;
+ else{
+  const row=target.id&&[...el.querySelectorAll('[data-feed-id]')].find(r=>r.dataset.feedId===target.id);
+  if(row)el.scrollTop+=row.getBoundingClientRect().top-el.getBoundingClientRect().top-target.offset;
+  else el.scrollTop=target.top||0;
+ }
+ syncJump();
+}
+function syncJump(){
+ const el=$('#assistant-feed'),button=$('#jump-live');if(!el||!button)return;
+ button.hidden=view==='files'||el.scrollHeight-el.scrollTop-el.clientHeight<100;
+ if(!button.hidden){
+  const live=session.meeting.capture_active&&(view==='all'||view==='transcript');
+  button.querySelector('span').textContent=live?'Jump to live':'Latest';
+ }
 }
 function setLayout(mode){
  if(!Object.hasOwn(views,mode)||view===mode)return;
- positions.set(view,position($('#assistant-feed')));
+ positions.set(scrollKey(),position($('#assistant-feed')));
  recovery.stop();
  view=mode;
  document.querySelectorAll('#view-tools button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.layout===view));
- renderFeed(positions.get(view)||{follow:true});
+ renderTopic();
+ renderFeed(positions.get(scrollKey())||{follow:true});
+ if(currentTopic())ensureThread().catch(e=>notice(e.message,true));
 }
 
 function sheet(name,title,html){
@@ -702,6 +787,7 @@ function showMenu(){
  sheet('menu',meetingLabel(m),`<p class="meta menu-details">${esc(meetingDetails(m,true,!m.timed_title))}</p>
   <button class="prompt-choice" data-rename-meeting>${icon('edit')}Rename meeting</button>
   <button class="prompt-choice" data-intent>${icon('person')}My role and goal<span>${m.user_role||m.user_goal?'Edit':'Set'}</span></button>
+  <button class="prompt-choice" data-kb="notes">${icon("done")}Decisions &amp; next steps</button>
   ${meetingTools()}<button class="prompt-choice" data-meeting-costs>${icon('cost')}Meeting costs<span>${icon('next',16)}</span></button>
   <button class="prompt-choice" data-history>${icon('history')}Earlier suggestions<span>${earlier.length+more}</span></button>`);
 }
@@ -805,7 +891,7 @@ async function saveIntent(form,values){
 function syncFollowUp(){
  const b=$('#assistant-feed [data-follow-up]');
  if(b){
-  const q=session.questions.at(-1),topic=topics.get(route);
+  const q=shownQuestions().at(-1),topic=currentTopic();
   b.hidden=b.dataset.followUp!==q?.id||(q.discussion_id?topic?.id!==q.discussion_id:(topic?.title||'')!==(q.discussion_title||''));
  }
  const open=$('#meeting-sheet[open][data-page=follow]');
@@ -813,6 +899,7 @@ function syncFollowUp(){
 }
 function showFollowUp(id){
  sheet('follow','Follow up',`<div class="shortcuts">
+  <button class="prompt-choice" data-kb="retry">${icon('folder')}<strong>Search again</strong><span>Reuse this question</span></button>
   <button type="button" class="prompt-choice" data-ask="Go deeper.">${icon('book')}<strong>Go deeper</strong><span>Explore the reasoning</span></button>
   <button type="button" class="prompt-choice" data-ask="Give me another angle.">${icon('angle')}<strong>Another angle</strong><span>A fresh perspective</span></button>
  </div>`);
@@ -822,7 +909,7 @@ function showHistory(keep=false){
  const {earlier,more}=notes(),el=$('#meeting-sheet');
  const top=keep?el.scrollTop:0;
  sheet('history','Earlier suggestions',
-  (earlier.length?earlier.map(card).join(''):'<p>No earlier suggestions.</p>')+
+  (earlier.length?earlier.map(c=>card(c)).join(''):'<p>No earlier suggestions.</p>')+
   (more?'<button class="plain" data-more-cards>Load earlier suggestions</button>':''));
  el.scrollTop=top;
 }
@@ -836,7 +923,7 @@ function fileAccessLabel(){
 function syncContext(){
  const files=session.files?.length||0;
  const badge=$('#file-count'),access=$('#file-access');
- if(badge&&badge.textContent!==String(files))badge.textContent=files;
+ if(badge&&badge.textContent!==String(fileTotal()))badge.textContent=fileTotal();
  if(access&&access.textContent!==fileAccessLabel())access.textContent=fileAccessLabel();
  for(const b of document.querySelectorAll('#meeting-sheet [data-context]')){
   const scope=b.dataset.context;
@@ -872,28 +959,44 @@ async function changeContext(scope){
   else notice(error.message,true);
  }finally{
   contextWrite=null;contextRevision++;
-  if(route.startsWith('#meeting/'))syncContext();
+  if(route.startsWith('#meeting/')){syncContext();if(view==='files')renderFeed();}
  }
 }
 function showPrompts(){
  const locked=session.meeting.web_mode!=='ask';
- const active=!locked&&$('#prompts').hasAttribute('data-web-on');
+ const active=!locked&&$('#prompts')?.hasAttribute('data-web-on');
  const web=`<button class="prompt-choice" type="button" data-web role="switch" aria-checked="${active}" ${locked?'disabled':''}>
   ${icon('globe')}<strong>Allow web search<small>${locked?'Off in project settings':'For this question only'}</small></strong><i aria-hidden="true"></i></button>`;
  const switches=[['meeting','clip'],['project','folder']].map(([scope,mark])=>
    `<button class="prompt-choice" type="button" data-context="${scope}" role="switch"
      aria-checked="${contextEnabled(scope)}" aria-describedby="context-help">
     ${icon(mark)}<strong>Add ${scope} context<small></small></strong><i aria-hidden="true"></i></button>`).join('');
+ if(!$('#prompts')){
+  sheet('prompts','File access',`<div class="permissions">${switches}<p class="meta" id="context-help">File access is saved for this meeting.</p><p id="context-error" class="inline-error" role="alert" hidden></p></div>`);
+  syncContext();return;
+ }
  sheet('prompts','Quick prompts',`<div class="permissions">${web}${switches}
    <p class="meta" id="context-help">File access is saved for this meeting.</p>
    <p id="context-error" class="inline-error" role="alert" hidden></p></div>
    <div class="shortcuts">${shortcuts.map(([mark,label,hint,prompt,focused])=>
-    `<button type="button" class="prompt-choice" data-ask="${esc(topics.has(route)?focused:prompt)}"
+    `<button type="button" class="prompt-choice" data-ask="${esc(currentTopic()?focused:prompt)}"
       aria-label="${label}" aria-describedby="hint-${mark}">${icon(mark)}<strong>${label}</strong><span id="hint-${mark}">${hint}</span></button>`).join('')}</div>`);
  syncContext();
 }
+async function showChanges(id){
+ const key=route,revision=session.meeting.transcript_revision;
+ const rows=await api('suggestion_changes',{meeting_id:session.meeting.id,id});
+ if(key!==route||revision!==session.meeting.transcript_revision)return;
+ changes=rows;
+ sheet('changes','Suggestion history',rows.map((item,i)=>{
+  const title=i===rows.length-1?'Original':item.status==='resolved'?'Resolved':'Updated';
+  return `<article class="hint"><div class="note-bar"><span class="category">${title}</span>
+    ${sourceCount(item)}</div><div class="title-line"><h3>${esc(item.title)}</h3></div>
+    ${item.text!==item.title?`<p>${esc(item.text)}</p>`:''}</article>`;
+ }).join('')||'<p>No earlier versions available.</p>');
+}
 function showPassages(id){
- const item=[...session.questions,...session.cards,...olderCards].find(x=>x.id===id);
+ const item=loadedCard(id)||loadedQuestions().find(x=>x.id===id)||changes.find(x=>x.id===id);
  if(!item?.citations?.length)return;
  $('#passages .passages').innerHTML=item.citations.map(c=>{
   const audio=c.id.startsWith('seg_');
@@ -910,6 +1013,7 @@ async function showSource(id,fromFiles=false){
  pauseEvidence();
  $('#source-content').innerHTML=`<h2 id="source-title">${esc(s.source_title||'Recording passage')}</h2>
   <p class="meta">${esc(s.locator)} · ${s.role==='assistant'?'Earlier AI response · unverified':s.meeting_id?'Transcript':esc(s.role)}</p>
+  ${sourceTools(s)}
   ${s.audio_url?`<audio controls preload="none" src="${esc(s.audio_url)}"></audio>`:''}
   <div class="evidence-text">${esc(s.text)}</div>
   ${s.original_text!=null?`<details><summary>Original transcript</summary>
@@ -917,20 +1021,29 @@ async function showSource(id,fromFiles=false){
  $('#source-dialog').showModal();
  $('#source-dialog').scrollTop=0;
 }
-let undoTimer;
+let undoTimer,dismissedCard;
 async function changeCard(id,action){
  const key=route;
  await api('card_action',{id,action});
  if(key!==route)return;
+ contextRevision++;
+ feedSignature='';
  const undo=$('#revert');
  if(action==='dismiss'){
-  if(topics.get(route)?.id===id){topics.delete(route);renderTopic();}
+  dismissedCard=loadedCard(id);
+  if(topics.get(route)?.id===id){topics.delete(route);threadPage=null;renderTopic();}
   $('#meeting-sheet').close();
   clearTimeout(undoTimer);
   $('#undo').dataset.undo=id;undo.hidden=false;
-  undoTimer=setTimeout(()=>{undo.hidden=true;},6000);
- }else if(action==='undo')undo.hidden=true;
- olderCards=[];
+  undoTimer=setTimeout(()=>{undo.hidden=true;dismissedCard=null;},10000);
+  olderCards=olderCards.filter(c=>c.id!==id);
+  session.cards=session.cards.filter(c=>c.id!==id);
+ }else if(action==='undo'){
+  undo.hidden=true;
+  // A dismissal from an older page may not be in the next native snapshot.
+  if(dismissedCard?.id===id)olderCards.push(dismissedCard);
+  dismissedCard=null;
+ }
  await poll();
 }
 async function loadSegments(before){
@@ -941,13 +1054,122 @@ async function loadSegments(before){
  olderSegments.push(...list);
  renderFeed({...anchor,follow:false});
 }
+let backfillPage=null,backfillOrdinal=0;
+// Polls contain only the latest 50 clips. If a previously loaded gap has
+// since finished, replace that page in place without discarding the scroll
+// anchor, jumping to a new transcript, or re-requesting any transcription.
+async function refreshOlderGaps(previous){
+ const cache=olderSegments;
+ if(!cache.length||backfillPage===cache)return;
+ const waiting=cache.filter(s=>!s.transcribed).sort((a,b)=>a.ordinal-b.ordinal);
+ if(!waiting.length)return;
+ const count=waiting.length+session.segments.filter(s=>!s.transcribed).length;
+ if(count<=session.transcription_pending&&previous.transcription_pending===session.transcription_pending&&
+    previous.meeting.retry_count===session.meeting.retry_count&&
+    previous.meeting.failed_count===session.meeting.failed_count&&
+    previous.meeting.status===session.meeting.status)return;
+ const start=waiting.find(s=>s.ordinal>backfillOrdinal)||waiting[0];
+ const before=start.ordinal+50;
+ backfillPage=cache;
+ try{
+  const rows=await api('older_transcript',{meeting_id:session.meeting.id,before});
+  if(cache!==olderSegments)return;
+  backfillOrdinal=before-1;
+  const byId=new Map(rows.map(s=>[s.id,s]));
+  let changed=false;
+  for(const clip of waiting){
+   const row=byId.get(clip.id);
+   if(row&&(row.transcribed||row.reason!==clip.reason)){
+    Object.assign(clip,row);changed=true;
+   }
+  }
+  if(changed&&(view==='all'||view==='transcript'&&!recovery.available()))renderFeed();
+ }finally{if(cache===backfillPage)backfillPage=null;}
+}
 async function loadCards(){
  const key=route,previous=olderCards;
- const list=await api('older_cards',{meeting_id:session.meeting.id,offset:session.cards.length+olderCards.length});
+ const list=await api('older_cards',{meeting_id:session.meeting.id,offset:notes().active.length});
  const el=$('#meeting-sheet');
- if(key!==route||previous!==olderCards||!el.open||el.dataset.page!=='history')return;
- olderCards.push(...list);
- showHistory(true);
+ if(key!==route||previous!==olderCards)return;
+ olderCards=uniqueRows([...olderCards,...list]);
+ if(el.open&&el.dataset.page==='history')showHistory(true);
+ renderFeed({...position($('#assistant-feed')),follow:false});
+}
+async function ensureThread(){
+ const topic=currentTopic();
+ if(!topic||threadPage?.id===topic.id||!(session.question_total>allQuestions().length))return;
+ // A reopened discussion can be older than the entire first page of the meeting.
+ threadPage={id:topic.id,rows:[],more:false};
+ try{await loadQuestions(true);}
+ catch(error){if(threadPage?.id===topic.id){threadPage.more=true;renderFeed();}throw error;}
+}
+async function loadQuestions(first=false){
+ const key=route,topic=currentTopic(),tag=threadPage,revision=contextRevision;
+ const before=first?'':shownQuestions()[0]?.id||'';
+ const rows=await api('older_questions',{meeting_id:session.meeting.id,before,discussion_id:topic?.id||''});
+ if(key!==route||tag!==threadPage)return;
+ if(revision!==contextRevision){
+  if(tag)tag.more=true;
+  if(view==='assistant')renderFeed();
+  return;
+ }
+ if(topic){
+  threadPage.rows=uniqueRows([...rows,...threadPage.rows]);
+  threadPage.more=rows.length===40;
+ }else olderQuestions=uniqueRows([...rows,...olderQuestions]);
+ const el=$('#assistant-feed');
+ if(view==='assistant'&&currentTopic()?.id===topic?.id)renderFeed(first?position(el):{...position(el),follow:false});
+}
+// A retry or web decision may affect a turn outside the regular meeting
+// snapshot. Refresh only its page until the request reaches a terminal state.
+function questionChanged(id){
+ if(!session.questions.some(q=>q.id===id))changedReplies.add(id);
+ return poll();
+}
+async function refreshChangedReply(){
+ if(!changedReplies.size||view!=='assistant')return;
+ const id=changedReplies.values().next().value;
+ const key=route,revision=contextRevision,cache=olderQuestions,thread=threadPage;
+ const scoped=!cache.some(q=>q.id===id);
+ const turns=scoped?thread?.rows||[]:allQuestions();
+ const index=turns.findIndex(q=>q.id===id);
+ if(index<0){changedReplies.delete(id);return;}
+ const rows=await api('older_questions',{meeting_id:session.meeting.id,
+  before:turns[index+1]?.id||'',discussion_id:scoped?thread.id:''});
+ if(key!==route||revision!==contextRevision||cache!==olderQuestions||thread!==threadPage)return;
+ changedReplies.delete(id);
+ const row=rows.find(q=>q.id===id);
+ if(!row)return;
+ if(row.status==='queued'||row.status==='thinking')changedReplies.add(id);
+ if(JSON.stringify(row)===JSON.stringify(turns[index]))return;
+ for(const q of [...cache,...(thread?.rows||[])])if(q.id===id)Object.assign(q,row);
+ if(view==='assistant')renderFeed();
+}
+let paging=false;
+async function pageFeed(button){
+ if(paging)return;
+ paging=true;
+ try{
+  if(button.hasAttribute('data-more-cards'))await loadCards();
+  else if(button.hasAttribute('data-more-questions'))await loadQuestions();
+  else await loadSegments(Number(button.dataset.moreTranscript));
+ }finally{paging=false;}
+}
+function bindFeed(){
+ const el=$('#assistant-feed'),jump=$('#jump-live');
+ if(!el||!jump)return;
+ jump.onclick=()=>{el.scrollTop=el.scrollHeight;syncJump();};
+ let top=el.scrollTop;
+ el.addEventListener('scroll',()=>{
+  syncJump();
+  const up=el.scrollTop<top;top=el.scrollTop;
+  if(!up||paging||view==='files')return;
+  const transcript=el.querySelector('[data-more-transcript]');
+  // A speech page may begin between two already-visible suggestions.
+  const next=transcript&&transcript.getBoundingClientRect().bottom>=el.getBoundingClientRect().top-70?
+   transcript:top<=70&&el.querySelector('[data-more-cards],[data-more-questions]');
+  if(next)pageFeed(next).catch(e=>notice(e.message,true));
+ },{passive:true});
 }
 function handleMeetingClick(b){
  if(b.dataset.layout)return setLayout(b.dataset.layout);
@@ -957,10 +1179,17 @@ function handleMeetingClick(b){
  if(b.hasAttribute('data-refresh-costs'))return refreshCosts();
  if(b.hasAttribute('data-intent'))return showIntent();
  if(b.dataset.followUp)return showFollowUp(b.dataset.followUp);
+ if(b.dataset.changes)return showChanges(b.dataset.changes);
+ if(b.dataset.expandReply){
+  const id=b.dataset.expandReply;
+  if(expandedReplies.has(id))expandedReplies.delete(id);else expandedReplies.add(id);
+  renderFeed({...position($('#assistant-feed')),follow:false});
+  return;
+ }
  if(b.id==='prompts')return showPrompts();
  if(b.hasAttribute('data-web'))return allowWeb(b.getAttribute('aria-checked')!=='true');
  if(b.dataset.reviewWeb)return reviewWeb(b.dataset.reviewWeb);
- if(b.dataset.skipWeb)return api('skip_web',{id:b.dataset.skipWeb}).then(poll);
+ if(b.dataset.skipWeb)return api('skip_web',{id:b.dataset.skipWeb}).then(()=>questionChanged(b.dataset.skipWeb));
  if(b.hasAttribute('data-cancel-web'))return $('#meeting-sheet').close();
  if(b.hasAttribute('data-web-source'))return api('open_web_source',{meeting_id:session.meeting.id,question_id:b.dataset.questionId,index:Number(b.dataset.webSource)});
  if(b.dataset.ask)return insertPrompt(b.dataset.ask);
@@ -969,14 +1198,13 @@ function handleMeetingClick(b){
  if(b.dataset.card)return changeCard(b.dataset.card,b.dataset.action);
  if(b.dataset.undo)return changeCard(b.dataset.undo,'undo');
  if(b.dataset.discuss){
-  const item=[...session.cards,...olderCards].find(c=>c.id===b.dataset.discuss);
+  const item=loadedCard(b.dataset.discuss);
   if(item)return chooseTopic(item);
   return;
  }
  if(b.hasAttribute('data-clear-topic'))return chooseTopic(null);
  if(b.hasAttribute('data-history'))return showHistory();
- if(b.hasAttribute('data-more-cards'))return loadCards();
- if(b.dataset.moreTranscript)return loadSegments(Number(b.dataset.moreTranscript));
+ if(b.matches('[data-more-cards],[data-more-transcript],[data-more-questions]'))return pageFeed(b);
 }
 for(const d of document.querySelectorAll('.sheet')){
  const close=d.querySelector('[data-close]');
@@ -989,8 +1217,9 @@ for(const d of document.querySelectorAll('.sheet')){
 // invalidates paged data, but only a change to the active text resets guidance.
 function adoptMeeting(next,initial=false){
  const revised=!initial&&session.meeting.transcript_revision!==next.meeting.transcript_revision;
+ if(initial||revised)changedReplies.clear();
  if(revised){
-  olderSegments=[];olderCards=[];
+  olderSegments=[];olderCards=[];olderQuestions=[];threadPage=null;changes=[];
   if(session.meeting.reset_at!==next.meeting.reset_at){
    allowWeb(false);
    $('#meeting-sheet[open]:is([data-page=web],[data-page=prompts],[data-page=follow])')?.close();
@@ -1002,6 +1231,7 @@ function adoptMeeting(next,initial=false){
  const active=focus&&!focus.prior_transcript&&!next.cards.some(c=>c.id===focus.id&&c.prior_transcript)?focus:null;
  if(JSON.stringify(topics.get(route)||null)===JSON.stringify(active))return;
  if(active)topics.set(route,active);else topics.delete(route);
+ threadPage=null;
  if(!initial)renderTopic();
 }
 function refreshMeeting(next){
@@ -1016,15 +1246,23 @@ function refreshMeeting(next){
  syncContext();
  if(next.meeting.web_mode!=='ask')allowWeb(false);
  if(revised||prev.card_total!==next.card_total||JSON.stringify(prev.cards)!==JSON.stringify(next.cards)){
-  olderCards=[];
+  if(!revised){
+   const current=new Set(next.cards.map(c=>c.id));
+   olderCards=uniqueRows([...olderCards,...prev.cards]).filter(c=>!current.has(c.id));
+  }
   const d=$('#meeting-sheet');
   if(d.open&&d.dataset.page==='menu')showMenu();
   if(d.open&&d.dataset.page==='history')showHistory(true);
  }
- // Retain older transcript pages when a new segment pushes another off the current page.
- if(olderSegments.length&&next.segments.length){
+ // Keep a contiguous window when another entry scrolls off the first page.
+ if(!revised&&next.segments.length){
   const first=Math.min(...next.segments.map(s=>s.ordinal));
   olderSegments.push(...prev.segments.filter(s=>s.ordinal<first));
+  refreshOlderGaps(prev).catch(e=>notice(e.message,true));
+ }
+ if(!revised&&next.questions.length&&prev.questions[0]?.id!==next.questions[0]?.id){
+  const ids=new Set(next.questions.map(q=>q.id));
+  olderQuestions=uniqueRows([...olderQuestions,...prev.questions.filter(q=>!ids.has(q.id))]);
  }
  if(feedState()!==feedSignature)renderFeed();
 }
@@ -1038,6 +1276,8 @@ function meetingStatus(){
  const duration=m.capture_active?Math.max(m.duration,(Date.now()-m.created_at)/1000):m.duration;
  $('#live-meta').innerHTML=m.status==='draft'?'Draft':`<span class="sr">${esc(stateText(m))}</span>${m.capture_active?'<span class="live-dot"></span>':''}${clock(duration).padStart(5,'0')}`;
  $('#meeting-error').innerHTML=`${!m.capture_active&&!['ready','done','draft'].includes(m.status)?`<p>${esc(stateText(m))}</p>`:''}${m.capture_error?`<p class="inline-error">Microphone: ${esc(m.capture_error)}</p>`:''}${m.capture_note?`<p class="source-note">${esc(m.capture_note)}</p>`:''}${m.error?`<p class="inline-error">${esc(m.error)}</p>`:''}`;
+ const retry=recovery.retryBanner?.()||'';
+ if(retry)$('#meeting-error').insertAdjacentHTML('beforeend',retry);
  const controls=m.status==='draft'?'<button type="button" data-start-prepared aria-label="Start listening">Start</button>':m.capture_active?'<button class="danger" data-stop>Stop</button>':['processing','importing','starting'].includes(m.status)?'<button class="secondary" data-stop>Pause</button>':m.status!=='done'||session.pending?'<button data-resume aria-label="Analyse recording">Analyse</button>':'';
  if(controlsSignature!==controls){$('#meeting-controls').innerHTML=controls;controlsSignature=controls;}
 }
@@ -1138,7 +1378,7 @@ async function load(){if(loading)return;loading=true;const requestedRoute=locati
   if(['Stopping recording…','Pausing…','Analysing recording…','Opening the microphone…'].includes($('#notice span').textContent))notice('');
  }
  for(const d of document.querySelectorAll('dialog[open]'))d.close();
- recovery.reset();clearTimeout(undoTimer);positions.clear();view='all';olderCards=[];olderSegments=[];feedSignature='';controlsSignature='';
+ recovery.reset();clearTimeout(undoTimer);dismissedCard=null;positions.clear();view='all';olderCards=[];olderSegments=[];olderQuestions=[];threadPage=null;changes=[];expandedReplies.clear();feedSignature='';controlsSignature='';
  try{home=await api('home');if(home.share_error)notice(home.share_error,true);route=requestedRoute;NativeHost.route(route);$('#back').hidden=!route;
   let html;
   if(route==='#settings'){try{usage=await api('usage');}catch{usage=null;}html=settingsPage();}else if(route==='#new')html=projectForm();
@@ -1149,7 +1389,7 @@ async function load(){if(loading)return;loading=true;const requestedRoute=locati
    if(session.meeting.status==='draft')view='files';
    html=meetingPage();}
   else{route='';html=homePage();}
-  renderBar();$('#main').className=route.startsWith('#meeting/')?'meeting-main':(route.startsWith('#project/')||route==='#meetings')?'project-main':!route?'home-main':'';$('#main').innerHTML=html;$('#main').scrollTop=0;if(route==='#settings')syncSettings($('#settings-form'));setComposer();if(route===openSharedProject&&$('#context-details')){$('#context-details').open=true;openSharedProject='';}if(route.startsWith('#share/'))finishShared();if(route.startsWith('#meeting/')){meetingStatus();renderFeed({follow:true});}
+  renderBar();$('#main').className=route.startsWith('#meeting/')?'meeting-main':(route.startsWith('#project/')||route==='#meetings')?'project-main':!route?'home-main':'';$('#main').innerHTML=html;$('#main').scrollTop=0;if(route==='#settings')syncSettings($('#settings-form'));setComposer();if(route===openSharedProject&&$('#context-details')){$('#context-details').open=true;openSharedProject='';}if(route.startsWith('#share/'))finishShared();if(route.startsWith('#meeting/')){meetingStatus();renderFeed({follow:true});bindFeed();}
  }catch(e){notice(e.message,true);$('#main').classList.remove('meeting-main');$('#main').innerHTML='<p>The page could not be loaded. <a href="#">Return to projects</a>.</p>';}
  finally{loading=false;if(location.hash!==requestedRoute)queueMicrotask(load);
   else if(route==='#meetings'&&historyFilter.trim()&&allMeetings?.has_more)historyPage(true);}}
@@ -1162,6 +1402,7 @@ async function poll(){
    const key=route,revision=contextRevision,next=await api('meeting',{id:key.split('/')[1]});
    if(route===key&&!loading&&revision===contextRevision&&!contextWrite){
     refreshMeeting(next);
+    await refreshChangedReply();
     const costs=$('#meeting-sheet[open] #cost-panel');
     if(costs&&Date.now()-Number(costs.dataset.checked||0)>5000)refreshCosts();
    }
@@ -1185,6 +1426,9 @@ window.goBack=()=>{
  if($('#source-dialog').open){pauseEvidence();return;}
  const dialog=$('#passages').open?$('#passages'):$('dialog[open]');
  if(dialog){dialog.close();return;}
+ if(route.startsWith('#meeting/')&&currentTopic()){
+  chooseTopic(null,false).catch(error=>notice(error.message,true));return;
+ }
 
 if(route.startsWith('#meeting/')&&session)location.hash=backToAll?'#meetings':'#project/'+session.meeting.project_id;else if(route.startsWith('#edit/'))location.hash='#project/'+project.project.id;else if(route==='#settings'&&history.length>1)history.back();else location.hash='';};
 $('#back').onclick=goBack;$('#clear-notice').onclick=()=>notice('');$('#close-source').onclick=pauseEvidence;$('#source-dialog').addEventListener('close',()=>{$('#source-dialog audio')?.pause();});
@@ -1212,20 +1456,21 @@ document.addEventListener('submit',async e=>{e.preventDefault();const form=e.tar
    if(!v.query.trim())return;
    await api('confirm_web',{id:v.id,query:v.query.trim()});
    if(form.isConnected)$('#meeting-sheet').close();
-   await poll();
+   await questionChanged(v.id);
   }
  }catch(error){if(formId==='web-form')$('#meeting-sheet').close();if(formId==='link-form'&&$('#paste-details'))$('#paste-details').open=true;notice(error.message,true);}finally{if(button?.isConnected)button.disabled=false;}});
 document.addEventListener('click',async e=>{
  const b=e.target.closest('button');
  if(!b||b.disabled||b.type==='submit'&&b.form||b.hasAttribute('data-close'))return;
  if(b.hasAttribute('data-more-meetings'))return historyPage(true);
+ if(b.dataset.kb)return knowledgeClick(b);
  if(b.dataset.context){await changeContext(b.dataset.context);return;}
  if(b.hasAttribute('data-meeting-chat'))return showMeetingChat();
  if(b.hasAttribute('data-chat-mode'))return toggleChatMode(b);
- const meetingAction=b.matches('#prompts,#meeting-menu,[data-menu-back],[data-rename-meeting],[data-meeting-costs],[data-refresh-costs],[data-intent],[data-follow-up],[data-web],[data-review-web],[data-skip-web],[data-web-source],[data-cancel-web],[data-clear-topic],[data-layout],[data-discuss],[data-refs],[data-history],[data-source],[data-card],[data-undo],[data-ask],[data-more-cards],[data-more-transcript]');
+ const meetingAction=b.matches('#prompts,#meeting-menu,[data-menu-back],[data-rename-meeting],[data-meeting-costs],[data-refresh-costs],[data-intent],[data-follow-up],[data-web],[data-review-web],[data-skip-web],[data-web-source],[data-cancel-web],[data-clear-topic],[data-layout],[data-discuss],[data-refs],[data-history],[data-source],[data-card],[data-undo],[data-ask],[data-changes],[data-expand-reply],[data-more-questions],[data-more-cards],[data-more-transcript]');
  if(!meetingAction&&!b.matches('[data-start-prepared],[data-file],[data-new-meeting],[data-share-project],[data-share-discard],[data-choose],[data-stop],[data-resume],[data-retry-question],[data-test-connection],[data-clear-key],[data-open-dashboard],[data-refresh-usage]'))return;
  e.preventDefault();
- if(meetingAction&&!b.matches('[data-discuss],[data-clear-topic],[data-skip-web],[data-web-source],[data-card],[data-undo],[data-more-transcript],[data-more-cards],[data-source]')){
+ if(meetingAction&&!b.matches('[data-discuss],[data-clear-topic],[data-skip-web],[data-web-source],[data-card],[data-undo],[data-changes],[data-more-questions],[data-more-transcript],[data-more-cards],[data-source]')){
   handleMeetingClick(b);return;
  }
  b.disabled=true;
@@ -1263,7 +1508,7 @@ document.addEventListener('click',async e=>{
    const key=route;await api('resume',{id:session.meeting.id});
    if(route===key&&!loading){toast('Analysing recording…');await poll();}
   }
-  else if(b.dataset.retryQuestion){await api('retry_question',{id:b.dataset.retryQuestion});await poll();}
+  else if(b.dataset.retryQuestion){await api('retry_question',{id:b.dataset.retryQuestion});await questionChanged(b.dataset.retryQuestion);}
   else if(b.hasAttribute('data-test-connection')){b.setAttribute('aria-busy','true');notice('Checking your API connection…');try{const r=await api('test_connection');toast(r.message);}finally{await refreshUsage();}}
   else if(b.dataset.openDashboard){await api('open_dashboard',{target:b.dataset.openDashboard});}
   else if(b.hasAttribute('data-refresh-usage')){await refreshUsage();}

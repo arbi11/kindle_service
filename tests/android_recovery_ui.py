@@ -28,6 +28,9 @@ FAKE = BRIDGE.replace('function respond(x) {', r"""
   });
   Object.assign(clips[8],{reason:'low_input',raw_text:'A <provisional> 4.2 percent increase.'});
   Object.assign(clips[9],{reason:'echo',raw_text:'Transcribe only audible speech.'});
+  Object.assign(clips[15],{reason:'possible_speech',attempts:1});
+  questions[0].audio_coverage=JSON.stringify({through_seconds:180,gap_count:1,
+      gaps:[{start:120,end:135,reason:'retrying'}]});
   Object.assign(meeting,{duration:260,transcript_revision:0,primary:'original',enhancing:false});
   cards[0].citations=[{id:clips[0].id,quote:clips[0].text}];
   window.moreCards.push({...cards[0],id:'b'.repeat(32),kind:'commitment',earlier:true,
@@ -147,13 +150,24 @@ def exercise(page, screens, width):
     sheet.locator('[data-more-cards]').click()
     expect(sheet.locator('[data-action=confirm]')).to_have_count(1)
     page.evaluate('window.goBack()')
-    feed.locator('[data-discuss]').click()
+    page.evaluate("changeMeeting({status:'listening',capture_active:1,retry_count:1,next_retry_at:Date.now()+15000});poll()")
+    expect(page.locator('.tx-retry')).to_contain_text('Audio saved · Retrying 1 clip at')
+    expect(page.locator('#meeting-error')).not_to_contain_text('failed')
+    check('retrying')
+    page.evaluate("changeMeeting({status:'done',capture_active:0,retry_count:0});poll()")
+    expect(page.locator('.tx-retry')).to_have_count(0)
+    page.click('[data-layout=assistant]')
+    feed.locator('.tx-coverage summary').click()
+    expect(feed.locator('.tx-coverage')).to_contain_text('02:00–02:15')
+    page.click('[data-layout=all]')
+    feed.locator('.hint').filter(has_text='Who signs off').locator('[data-discuss]').click()
     expect(page.locator('#topic')).to_contain_text('Who signs off')
     page.fill('#question', 'Keep this draft')
     page.click('#prompts')
     sheet.locator('[data-web]').click()
     page.evaluate('window.goBack()')
     expect(page.locator('#prompts[data-web-on]')).to_have_count(1)
+    page.click('[data-layout=all]')
     click('gaps')
     gaps = feed.locator('[data-tx=gap]')
     expect(gaps.first).to_have_attribute('aria-expanded', 'true')
@@ -172,6 +186,7 @@ def exercise(page, screens, width):
     expect(gaps.first).to_contain_text('Review flagged text')
     expect(feed).not_to_contain_text('4.2 percent')
     expect(gaps.last).to_contain_text('03:45–04:20')
+    expect(gaps.last).to_contain_text('Possible speech')
     expect(feed.locator('.tx-gap input[data-clip]:visible')).to_have_count(6)
     play = feed.locator('.tx-gap [data-tx=play]:visible').first
     play.click()
@@ -206,7 +221,7 @@ def exercise(page, screens, width):
     sent = uploads()
     assert len(sent) == 1 and sent[0]['scope'] == 'clips' and sent[0]['confirmed']
     assert sent[0]['clips'] == [clip(11), clip(12)] and not sent[0]['diarize']
-    assert sent[0]['model'] == 'gpt-transcribe'
+    assert sent[0]['model'] == 'gpt-transcribe' and 'lead_ids' not in sent[0]
     assert not page.evaluate("requests.some(x=>x.op==='transcript_change')")
     check('partial-review')
     click('apply')
@@ -221,7 +236,10 @@ def exercise(page, screens, width):
     expect(page.locator('#topic')).to_be_hidden()
     expect(page.locator('#question')).to_have_value('Keep this draft')
     expect(page.locator('#prompts[data-web-on]')).to_have_count(0)
-    expect(feed.locator('.hint,[data-follow-up]')).to_have_count(0)
+    expect(feed.locator('.chat,[data-discuss],[data-follow-up]')).to_have_count(0)
+    expect(feed.locator('.hint').filter(has_text='Earlier transcript')).to_have_count(3)
+    page.click('[data-layout=assistant]')
+    expect(feed.locator('[data-discuss],[data-follow-up]')).to_have_count(0)
     expect(feed.locator('.chat.answer')).to_contain_text('Earlier transcript')
     expect(feed.locator('.chat.answer')).to_contain_text('Two balances')
     page.click('#meeting-menu')
@@ -239,7 +257,7 @@ def exercise(page, screens, width):
     sheet.locator('[data-action=dismiss]').first.click()
     expect(sheet).to_be_hidden()
     page.click('#undo')
-    expect(feed.locator('.hint')).to_have_count(0)
+    expect(feed.locator('.hint')).to_have_count(4)
     assert not page.evaluate("requests.some(x=>x.op==='ask')")
     page.fill('#question', '')
     page.click('[data-layout=transcript]')
@@ -297,10 +315,17 @@ def exercise(page, screens, width):
     expect(sheet).to_contain_text('2:05')
     expect(sheet.locator('#speaker-labels')).not_to_be_visible()
     assert len(uploads()) == 2
+    expect(sheet.locator('#tx-neighbor')).not_to_be_visible()
+    sheet.locator('#tx-model').select_option('gpt-transcribe')
+    expect(sheet.locator('#tx-neighbor')).not_to_be_checked()
+    sheet.locator('#tx-neighbor').check()
+    expect(sheet).to_contain_text('Includes 2.0 s from 2 preceding clips')
+    check('opt-in-previous-audio')
     click('send')
     expect(sheet.locator('input[data-result]:checked')).to_have_count(9)
     assert len(uploads()) == 3
     batch = uploads()[-1]
+    assert batch['lead_ids'] == [clip(8), clip(15)]
     assert batch['scope'] == 'gaps' and not batch['diarize']
     assert batch['clips'] == [clip(n) for n in [9, 10, 11, 12, 13, 14, 16, 17, 18]]
     assert all(x['confirmed'] and x['id'] == mid for x in uploads())
@@ -334,7 +359,7 @@ def exercise(page, screens, width):
     expect(feed).to_contain_text('quarter are ready')
     gaps.first.click()
     feed.locator(f'[data-tx=clip][data-id="{clip(10)}"]').click()
-    expect(sheet).to_contain_text('Possible prompt echo')
+    expect(sheet).to_contain_text('Possible echo')
     sheet.locator('[data-mark=no_speech]').click()
     expect(feed).to_contain_text('Marked as no speech')
     click('enhance')

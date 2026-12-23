@@ -18,6 +18,18 @@ final class TranscriptRecovery {
         if(speakers&&(!full||!model.equals(TranscriptStore.SCRIBE)))
             throw new IllegalArgumentException("Speaker identification requires a full Scribe pass.");
         JSONArray ids=args.getJSONArray("clips");
+        // Lead-in consent lists the exact PREVIOUS clip IDs, scoped to the
+        // same frozen revision. Nothing is read from an unselected neighbour
+        // unless explicitly shown and confirmed in the chooser.
+        Set<String> leads=new HashSet<>();
+        if(args.has("lead_ids")){
+            JSONArray requested=args.getJSONArray("lead_ids");
+            if(full||!model.equals(TranscriptStore.OPENAI)||requested.length()==0)
+                throw new IllegalArgumentException("Use preceding audio with selected OpenAI clips only.");
+            for(int i=0;i<requested.length();i++)
+                if(!(requested.opt(i) instanceof String id)||!leads.add(id))
+                    throw new IllegalArgumentException("Invalid preceding audio.");
+        }
         if(full){
             if(ids.length()!=0)throw new IllegalArgumentException("Choose either the full meeting or selected clips.");
             return new Selection(model,true,speakers,List.of());
@@ -29,6 +41,7 @@ final class TranscriptRecovery {
         List<JSONObject> selected=new ArrayList<>();
         // Validate the entire selection before any upload. Missing sections
         // must still match the IDs the person saw when confirming the price.
+        JSONObject previous=null;
         for(JSONObject clip:saved){
             boolean included=keys.remove(clip.getString("id"));
             boolean longEnough=clip.getDouble("end")-clip.getDouble("start")>=.09999999;
@@ -39,9 +52,18 @@ final class TranscriptRecovery {
                 mark.isEmpty()&&clip.optString("text","").isBlank()&&clip.isNull("fix"));
             if((included&&!longEnough)||(gaps&&included!=missing))
                 throw new IllegalStateException("The selection changed. Review the clips and cost again.");
-            if(included)selected.add(clip);
+            if(included&&previous!=null&&leads.remove(previous.getString("id"))){
+                if(previous.optInt("ordinal")+1!=clip.optInt("ordinal")||
+                    Math.abs(previous.getDouble("end")-clip.getDouble("start"))>.001||
+                    previous.optInt("transcribed")!=1||previous.optString("text").isBlank()||
+                    !previous.optString("mark","").isEmpty()||!previous.isNull("fix")||
+                    clip.getDouble("end")-clip.getDouble("start")<.19999999)
+                    throw new IllegalArgumentException("Preceding clip is unavailable.");
+                selected.add(new JSONObject(clip.toString()).put("lead",previous));
+            }else if(included)selected.add(clip);
+            previous=clip;
         }
-        if(selected.isEmpty()||!keys.isEmpty())throw new IllegalArgumentException("Select saved clips from this meeting.");
+        if(selected.isEmpty()||!keys.isEmpty()||!leads.isEmpty())throw new IllegalArgumentException("Select saved clips from this meeting.");
         return new Selection(model,false,false,selected);
     }
 

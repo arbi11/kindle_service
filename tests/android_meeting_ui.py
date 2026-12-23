@@ -58,9 +58,34 @@ BRIDGE = r"""
   window.moreCards = [];
   window.extraIdeas = () => {
     ['say','observe','challenge','clarify','understand','relate','commitment','check'].forEach((kind,i)=>{
-      cards.push({...cards[0],id:'f'.repeat(31)+i,kind,title:'An earlier '+kind+' idea',
-        text:'Background for '+kind,timeline_at:started+390000+i*15000});
+      cards.push({...cards[0],id:'f'.repeat(31)+i,kind,source_end:390+i*15,title:'An earlier '+kind+' idea',
+        earlier:true,text:'Background for '+kind,timeline_at:started+390000+i*15000});
     });
+  };
+  window.reviseIdea = () => Object.assign(cards[0],{proposal_count:2,status:'resolved'});
+  window.longHistory = () => {
+    for(let i=0;i<64;i++) questions.push({...questions[0],id:(i+100).toString(16).padStart(32,'0'),
+      question:'Private topic '+i,created_at:Date.now()+i,answer:i!==63?'Short answer.':
+        'The deadline is noon.\n\n'+'Check the file before the cutoff. '.repeat(13)});
+    Object.assign(questions[12],{status:'error',error:'Service unavailable',answer:''});
+    window.finishRetry=()=>Object.assign(questions[12],{status:'done',answer:'Recovered private answer.'});
+  };
+  window.replay = () => {
+    // Generic clips, suggestions and private exchanges. No customer data.
+    Object.assign(meetings[0],{duration:2100,capture_active:1,status:'listening'});
+    const clips=Array.from({length:140},(_,i)=>({id:'seg_replay_'+i,ordinal:i+1,
+      start:i*15,end:(i+1)*15,transcribed:1,captured_at:started+(i+1)*15000,text:'Line '+(i+1)}));
+    segments.splice(0,segments.length,...clips);
+    Object.assign(segments[59],{transcribed:0,text:'',reason:'retrying'});
+    window.backfill=()=>Object.assign(segments[59],{transcribed:1,text:'A recovered line. '.repeat(22),reason:'speech'});
+    const ideas=Array.from({length:28},(_,i)=>({...cards[0],id:(i+201).toString(16).padStart(32,'0'),
+      title:'Idea '+(i+1),proposal_count:1,status:'open',earlier:i<26,
+      citations:[cite(i*5)],source_end:clips[i*5].end,timeline_at:clips[i*5].captured_at}));
+    cards.splice(0,cards.length,...ideas.reverse());
+    const turns=Array.from({length:9},(_,i)=>({...questions[0],id:(i+301).toString(16).padStart(32,'0'),
+      question:'Private follow-up '+i,discussion_id:i<7?cards[i].id:null,
+      discussion_title:i<7?cards[i].title:null,created_at:Date.now()+i}));
+    questions.splice(0,questions.length,...turns);
   };
   window.allowReply = allowed => questions.at(-1).can_follow_up = allowed;
   window.addSilence = () => {
@@ -90,12 +115,27 @@ BRIDGE = r"""
         const shown = cards.filter(c => c.status !== 'dismissed');
         const waiting = segments.filter(s => !s.transcribed).length;
         return {meeting:{focus:null,web_mode:project.web_mode,meeting_context:1,project_context:0,
-          ...meetings.find(m=>m.id===x.id)},files:[],project_file_count:1,questions,cards:shown,
-          card_total:shown.length+window.moreCards.length, segments:[...segments].reverse(),
+          ...meetings.find(m=>m.id===x.id)},files:[],project_file_count:1,questions:questions.slice(-40),
+          question_total:questions.length,cards:shown,
+          card_total:shown.length+window.moreCards.filter(c=>c.status!=='dismissed').length, segments:segments.slice(-50).reverse(),
           transcribed_through:waiting ? 567 : meetings[0].duration,
           transcription_pending:waiting, pending:waiting};
       }
-      case 'older_cards': return window.moreCards;
+      case 'older_transcript':
+        return segments.filter(s=>s.ordinal<x.before).slice(-50).reverse();
+      case 'retry_question':
+        if(x.id!==questions[12].id)throw Error('Retry targeted the wrong question');
+        questions[12].status='queued';
+        return {};
+      case 'older_questions': {
+        const end=x.before?questions.findIndex(q=>q.id===x.before):questions.length;
+        if(end<0)throw Error('Bad question cursor');
+        return questions.slice(0,end).filter(q=>!x.discussion_id||q.discussion_id===x.discussion_id).slice(-40);
+      }
+      case 'suggestion_changes': return [
+        {...cards[0],id:'update',title:'The reviewer confirmed.',citations:[cite(1)]},
+        {...cards[0],id:'original',status:'open'}];
+      case 'older_cards': return window.moreCards.filter(c=>c.status!=='dismissed');
       case 'source': return {...segments.find(s=>s.id===x.id), meeting_id:meetings[0].id,
                              role:'meeting', source_title:'Tape review'};
       case 'meeting_intent':
@@ -119,7 +159,7 @@ BRIDGE = r"""
         return {question_id:questions.at(-1).id};
       case 'card_action':
         if (!['dismiss','undo'].includes(x.action)) throw Error(x.action);
-        cards.find(c=>c.id===x.id).status = x.action==='dismiss' ? 'dismissed' : 'open';
+        [...cards,...window.moreCards].find(c=>c.id===x.id).status = x.action==='dismiss' ? 'dismissed' : 'open';
         if (x.action==='dismiss' && meetings[0].focus?.id===x.id) meetings[0].focus=null;
         return {};
       case 'stop':
@@ -159,6 +199,7 @@ def exercise(page, screens, width):
     page.goto(BASE + 'index.html')
     feed = page.locator('#assistant-feed')
     tools = page.locator('#view-tools')
+    latest = feed.locator('.hint').filter(has_text='Who signs off')
     question = page.locator('#question')
 
     def check(stage):
@@ -184,7 +225,7 @@ def exercise(page, screens, width):
         assert page.locator('#ask-form').evaluate('e=>e.offsetHeight<=50'), 'Keep empty composer to one row'
         text = feed.inner_text().lower()
         for removed in ('quib27', 'the quib', 'ai suggestion', 'supporting passages',
-                        'earlier notes', 'when is the file due?', 'who maintains the inventory?'):
+                        'earlier notes'):
             assert removed not in text, (stage, removed)
         if name == 'files':
             expect(feed.locator('.transcript,.hint,.chat')).to_have_count(0)
@@ -194,15 +235,19 @@ def exercise(page, screens, width):
         if name == 'transcript':
             expect(feed.locator('.hint,.chat')).to_have_count(0)
         else:
-            expect(feed.locator('.hint .note-bar [data-action=dismiss]')).to_be_visible()
-            expect(feed.locator('.hint .note-bar [data-refs]')).to_be_visible()
-            expect(feed.locator('.hint .note-bar [data-refs]')).to_contain_text('08:42')
-            expect(feed.locator('.hint .title-line [data-discuss]')).to_be_visible()
-            assert feed.locator('.hint .note-bar').evaluate('e=>e.offsetHeight<=46'), 'Suggestion actions wrapped'
-            expect(feed.locator('.chat.answer [data-refs]').first).to_be_visible()
+            expect(feed.locator('.hint')).to_have_count(3)
+            expect(feed).to_contain_text('When is the file due?')
+            expect(feed).to_contain_text('Who maintains the inventory?')
+            expect(latest.locator('.note-bar [data-action=dismiss]')).to_be_visible()
+            expect(latest.locator('.note-bar [data-refs]')).to_be_visible()
+            expect(latest.locator('.note-bar [data-refs]')).to_contain_text('08:42')
+            expect(latest.locator('.title-line [data-discuss]')).to_be_visible()
+            assert latest.locator('.note-bar').evaluate('e=>e.offsetHeight<=46'), 'Suggestion actions wrapped'
         if name == 'assistant':
+            expect(feed.locator('.chat.answer [data-refs]').first).to_be_visible()
             expect(feed.locator('.transcript')).to_have_count(0)
         else:
+            expect(feed.locator('.chat')).to_have_count(0)
             expect(feed).to_contain_text('the last two balances')
         check(stage)
 
@@ -241,7 +286,7 @@ def exercise(page, screens, width):
     assert not page.evaluate("requests.some(x=>x.op==='meeting_intent')")
     order = feed.locator('.transcript,.chat,.hint').evaluate_all("""els=>els.map(e=>
         ['transcript','chat.user','chat.answer','hint'].find(k=>e.matches('.'+k)))""")
-    assert order == ['transcript','transcript','chat.user','chat.answer','transcript','hint'], order
+    assert order == ['hint','transcript','transcript','hint','transcript','hint'], order
 
     for tab in VIEWS[1:]:
         tools.locator(f'[data-layout={tab}]').click()
@@ -320,7 +365,7 @@ def exercise(page, screens, width):
     tools.locator('[data-layout=assistant]').click()
     follow = feed.locator('[data-follow-up]')
     expect(follow).to_be_visible()
-    feed.locator('[data-discuss]').click()
+    latest.locator('[data-discuss]').click()
     expect(page.locator('#topic')).to_contain_text('Who signs off')
     expect(follow).to_be_hidden()
     expect(question).to_have_value(draft)
@@ -332,11 +377,12 @@ def exercise(page, screens, width):
     page.click('[data-history]')
     page.locator('dialog[open] .hint').filter(has_text='Who maintains').locator('[data-discuss]').click()
     expect(page.locator('#topic')).to_contain_text('Who maintains')
-    feed.locator('[data-discuss]').click()
+    page.click('[data-clear-topic]')
+    latest.locator('[data-discuss]').click()
     expect(page.locator('#topic')).to_contain_text('Who signs off')
     expect(question).to_have_value(draft)
     assert [r['discussion_id'] for r in page.evaluate("requests.filter(x=>x.op==='set_topic')")] == [
-        '9'*32, '', 'e'*32, '9'*32]
+        '9'*32, '', 'e'*32, '', '9'*32]
     assert not page.evaluate("requests.some(x=>x.op==='ask')"), 'Draft sent without a user submit'
     check('discuss')
     page.click('#ask-form [type=submit]')
@@ -344,10 +390,10 @@ def exercise(page, screens, width):
     sent = page.evaluate("requests.filter(x=>x.op==='ask')")
     assert len(sent) == 1 and sent[0]['question'] == draft and sent[0]['discussion_id'] == '9'*32, sent
     expect(question).to_have_value('')
-    expect(feed.locator('.chat.user .linked')).to_contain_text('Who signs off')
+    expect(feed.locator('.chat.user .linked')).to_have_count(0)
     expect(page.locator('#topic')).to_contain_text('Who signs off')
     assert feed.locator('.hint,.chat.user').evaluate_all(
-        "els=>els.map(e=>e.matches('.hint'))") == [False, True, False], 'Updated card jumped to the bottom'
+        "els=>els.map(e=>e.matches('.hint'))") == [True, False], 'Updated card jumped to the bottom'
     check('follow-up')
     expect(follow).to_have_count(1)
     for index, text in enumerate(['Go deeper.', 'Give me another angle.']):
@@ -359,6 +405,11 @@ def exercise(page, screens, width):
         expect(page.locator('#topic')).to_contain_text('Who signs off')
         assert page.evaluate("requests.filter(x=>x.op==='ask').length") == 1
         question.fill('')
+    follow.click()
+    page.click('dialog[open] [data-kb=retry]')
+    expect(question).to_have_value(draft)
+    assert page.evaluate("requests.filter(x=>x.op==='ask').length") == 1
+    question.fill('')
     # A file-backed answer becomes ineligible for a follow-up when access is revoked.
     follow.click()
     page.evaluate('window.allowReply(false)')
@@ -382,12 +433,20 @@ def exercise(page, screens, width):
     sent = page.evaluate("requests.filter(x=>x.op==='ask')")
     assert len(sent) == 2 and sent[-1]['discussion_id'] == '9'*32
     expect(page.locator('#topic')).to_contain_text('Who signs off')
-    expect(feed.locator('.chat.user .linked')).to_have_count(1)
+    expect(feed.locator('.chat.user .linked')).to_have_count(0)
+    tools.locator('[data-layout=all]').click()
+    expect(feed.locator('.chat')).to_have_count(0)
+    expect(feed.locator('.hint')).to_have_count(3)
+    expect(page.locator('#topic')).to_be_hidden()
+    latest.locator('[data-discuss]').click()
+    expect(tools.locator('[data-layout=assistant]')).to_have_attribute('aria-pressed','true')
+    expect(feed.locator('.chat.answer')).to_have_count(2)
+    expect(feed.locator('.hint')).to_have_count(1)
     feed.locator('[data-action=dismiss]').click()
-    expect(feed.locator('.hint')).to_have_count(0)
+    expect(feed.locator('.hint')).to_have_count(2)
     expect(page.locator('#topic')).to_be_hidden()
     page.click('#undo')
-    expect(feed.locator('.hint')).to_have_count(1)
+    expect(feed.locator('.hint')).to_have_count(3)
 
     tools.locator('[data-layout=all]').click()
     page.evaluate('window.addSilence()')
@@ -406,7 +465,10 @@ def exercise(page, screens, width):
     history = page.locator('.history-row')
     expect(history).to_have_count(4)
     history.first.click()
+    expect(feed).not_to_contain_text(draft)
+    tools.locator('[data-layout=assistant]').click()
     expect(feed).to_contain_text(draft)
+    tools.locator('[data-layout=all]').click()
     expect(page.locator('[data-stop]')).to_have_count(0)
     expect(feed.locator('.transcript.silent,.transcript.pending')).to_have_count(0)
     view('all', 'saved')
@@ -420,21 +482,106 @@ def exercise(page, screens, width):
     expect(page.locator('#meeting-sheet')).to_be_hidden()
     page.evaluate('window.extraIdeas()')
     page.evaluate('poll()')
-    expect(feed.locator('.hint')).to_have_count(1)
-    expect(feed.locator('.hint')).to_contain_text('Who signs off')
+    expect(feed.locator('.hint')).to_have_count(11)
+    expect(latest).to_have_count(1)
     page.click('#meeting-menu')
     page.click('[data-history]')
     earlier = page.locator('#sheet-content .hint')
     expect(earlier).to_have_count(10)
-    assert earlier.locator('.category').all_text_contents()[-8:] == [
-        'Say this','Observe','Challenge','Clarify','Explain','Connect','Remember','Check']
+    assert earlier.locator('.category').all_text_contents()[1:-1] == [
+        'Check','Remember','Connect','Explain','Clarify','Challenge','Observe','Say this']
     expect(earlier.filter(has_text='An earlier say')).not_to_contain_text('Background')
     expect(earlier.locator('[data-action=confirm]')).to_have_count(1)
     expect(earlier.locator('[data-discuss]')).to_have_count(10)
     check('earlier-ideas')
     close_dialogs()
+
+    # A resolved version is inspectable without replacing the original idea.
+    page.evaluate('window.reviseIdea()')
+    page.evaluate('poll()')
+    expect(latest.locator('[data-changes]')).to_contain_text('Resolved')
+    latest.locator('[data-changes]').click()
+    expect(page.locator('#sheet-content')).to_contain_text('The reviewer confirmed.')
+    expect(page.locator('#sheet-content')).to_contain_text('Who signs off')
+    page.locator('#sheet-content [data-refs]').first.click()
+    expect(page.locator('#passages')).to_contain_text('the file lands')
+    close_dialogs()
+
+    # On reopen, older private replies are beyond the first page. The thread
+    # query fetches just this discussion. The index loads the rest on demand.
+    page.click('#back')
+    page.evaluate('window.longHistory()')
+    history.first.click()
+    latest.locator('[data-discuss]').click()
+    expect(feed.locator('.chat.answer')).to_have_count(2)
+    expect(feed).not_to_contain_text('Private topic')
+    assert page.evaluate("requests.some(x=>x.op==='older_questions'&&x.discussion_id==='9'.repeat(32))")
+    page.click('#back')
+    expect(page.locator('#topic')).to_be_hidden()
+    expect(feed.locator('.chat.answer')).to_have_count(40)
+    expand = feed.locator('[data-expand-reply]')
+    expect(feed).not_to_contain_text('Check the file before')
+    expand.click()
+    expect(feed).to_contain_text('Check the file before')
+    feed.evaluate('e=>e.scrollTop=0')
+    expect(feed.locator('.chat.answer')).to_have_count(67)
+    feed.locator('[data-retry-question]').click()
+    expect(feed).to_contain_text('Your question is queued')
+    page.evaluate('window.finishRetry()')
+    page.evaluate('poll()')
+    expect(feed).to_contain_text('Recovered private answer.')
+    fetches = page.evaluate("requests.filter(x=>x.op==='older_questions').length")
+    page.evaluate('poll()')
+    assert page.evaluate("requests.filter(x=>x.op==='older_questions').length") == fetches
+    expect(page.locator('#jump-live')).to_be_visible()
+    page.click('#jump-live')
+    expect(page.locator('#jump-live')).to_be_hidden()
+    expect(feed.locator('.chat.answer').last).to_be_in_viewport()
+    check('long-history')
     page.click('#back')
     expect(history).to_have_count(4)
+    if width == 390:
+        page.evaluate('window.replay()')
+        history.first.click()
+        ideas = feed.locator('.hint h3')
+        expected = [f'Idea {i+1}' for i in range(28)]
+        expect(ideas).to_have_text(expected)
+        expect(feed.locator('.chat')).to_have_count(0)
+        expect(feed.locator('.transcript')).to_have_count(50)
+        feed.evaluate('e=>e.scrollTop=0')
+        expect(feed.locator('.transcript')).to_have_count(100)
+        expect(ideas).to_have_text(expected)
+        expect(page.locator('#jump-live')).to_have_text('Jump to live')
+        feed.locator('[data-more-transcript]').evaluate('button=>button.click()')
+        expect(feed.locator('.transcript')).to_have_count(140)
+        expect(ideas).to_have_text(expected)
+        line = feed.locator('[data-feed-id=seg_replay_75]')
+        line.evaluate("el=>el.scrollIntoView({block:'center'})")
+        anchor = line.bounding_box()['y']
+        page.evaluate('window.backfill()')
+        page.evaluate('poll()')
+        expect(feed).to_contain_text('A recovered line.')
+        assert abs(line.bounding_box()['y']-anchor) <= 1
+        expect(ideas).to_have_text(expected)
+        tools.locator('[data-layout=assistant]').click()
+        expect(feed.locator('.chat.user')).to_have_count(9)
+        expect(feed.locator('.chat.user .linked')).to_have_count(7)
+        tools.locator('[data-layout=all]').click()
+        assert abs(line.bounding_box()['y']-anchor) <= 1
+        feed.locator('[data-discuss]').last.click()
+        expect(feed.locator('.chat.user')).to_have_count(1)
+        tools.locator('[data-layout=all]').click()
+        question.fill('New standalone question')
+        page.click('#ask-form [type=submit]')
+        expect(feed).to_have_attribute('data-view','assistant')
+        expect(feed.locator('.chat.user')).to_have_count(10)
+        assert 'discussion_id' not in page.evaluate("requests.filter(x=>x.op==='ask').at(-1)")
+        tools.locator('[data-layout=all]').click()
+        expect(ideas).to_have_text(expected)
+        expect(feed.locator('.chat')).to_have_count(0)
+        check('replay')
+        page.click('#back')
+        expect(history).to_have_count(4)
     assert not page.evaluate("requests.some(x=>x.op==='meeting_delete')")
     assert not errors, errors
 

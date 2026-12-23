@@ -6,7 +6,7 @@
  const kinds={audio:'Audio recording',transcript:'Transcript · Primary',original:'Original transcript',
   corrected:'Corrected transcript',enhanced:'Other full transcripts',
   discussion:'Assistant discussion',insights:'Suggestions & insights',references:'References & citations',
-  metadata:'Meeting information',attachment:'Meeting files',context:'Project context'};
+  metadata:'Meeting information',diagnostics:'Transcript diagnostics',attachment:'Meeting files',context:'Project context'};
  function size(bytes){
   if(bytes<1024)return bytes+' B';
   let i=0;
@@ -61,6 +61,7 @@
   function itemRow(i){
    const item=items[i],detail=[];
    if(item.partial)detail.push('Partial transcript');
+   if(item.kind==='diagnostics')detail.push('Clip status, retry history and gaps at reply · no text or audio');
    if(item.meeting_ids.length>1)detail.push('Shared by '+item.meeting_ids.length+' meetings · exported once');
    return option('data-item="'+i+'"',item.title||kinds[item.kind],detail.join(' · '));
   }

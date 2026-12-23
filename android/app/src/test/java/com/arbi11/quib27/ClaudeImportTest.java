@@ -55,7 +55,7 @@ public class ClaudeImportTest {
         rows.put(turn("d","c","system","secret"));
         var result=ClaudeChat.snapshot(J.obj("snapshot",c).toString(),true);
         assertEquals(2,result.messages());assertFalse(result.units().toString().contains("secret"));
-        assertEquals("First second.",result.units().getJSONObject(1).getString("text"));
+        assertEquals("First\nsecond.",result.units().getJSONObject(1).getString("text"));
         assertEquals(result.units().toString(),ClaudeArchive.read(file("["+c+"]"),0).units().toString());
     }
     @Test public void snapshotRootAndTitlePreserveContinuationsAcrossEmptyRows()throws Exception {

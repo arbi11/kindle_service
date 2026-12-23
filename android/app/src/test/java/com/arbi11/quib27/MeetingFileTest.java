@@ -42,6 +42,16 @@ public class MeetingFileTest {
         assertTrue(Arrays.asList(MeetingFile.mimeTypes()).containsAll(List.of("application/pdf","image/jpeg","text/plain","text/csv")));
     }
 
+    @Test public void refreshRecoversProviderFormatsWithoutChangingTitles(){
+        JSONObject input=J.obj("title","Budget Q1.1","kind","image","detail",J.obj("format","png").toString());
+        assertEquals("Budget Q1.1.png",MeetingFile.savedName(input));
+        assertEquals("Budget Q1.1",input.optString("title"));
+        assertEquals("Deck.pdf",MeetingFile.savedName(J.obj("title","Deck","kind","pdf")));
+        assertEquals("Deck.pptx",MeetingFile.savedName(J.obj("title","Deck","kind","pptx","detail","")));
+        assertEquals("Photo.JPEG",MeetingFile.savedName(J.obj("title","Photo.JPEG","kind","image","detail","{\"format\":\"jpg\"}")));
+        assertEquals("Update.md",MeetingFile.savedName(J.obj("title","Update","kind","text","detail","{\"format\":\"md\"}")));
+    }
+
     @Test public void genericTypesDoNotEnableUnrelatedFormats(){
         assertThrows(IllegalArgumentException.class,()->MeetingFile.extension("Workbook.xls","application/vnd.ms-excel"));
         assertThrows(IllegalArgumentException.class,()->MeetingFile.extension("Backup.zip","application/zip"));
@@ -72,7 +82,7 @@ public class MeetingFileTest {
         for(var encoding:List.of(StandardCharsets.UTF_8,StandardCharsets.UTF_16LE,StandardCharsets.UTF_16BE)){
             JSONObject unit=MeetingFile.text(file(("\uFEFF"+text).getBytes(encoding)),false).getJSONObject(0);
             assertEquals("document",unit.getString("role"));
-            assertEquals(J.normal(text),unit.getString("text"));
+            assertEquals(text,unit.getString("text"));
         }
     }
 
@@ -88,7 +98,8 @@ public class MeetingFileTest {
         assertEquals(1,items.length());
         JSONObject item=items.getJSONObject(0);
         assertEquals("CSV rows 1–3",item.getString("locator"));
-        assertEquals("1 | Name,Value 2 | \"Held, for \"\"review\"\"\",42 3 | Due,=1+2",item.getString("text"));
+        assertEquals("| Row | A · Name | B · Value |\n| --- | --- | --- |\n| 1 | Name | Value |\n"+
+            "| 2 | Held, for \"review\" | 42 |\n| 3 | Due | =1+2 |",item.getString("text"));
         assertEquals("document",item.getString("role"));
     }
 
@@ -97,11 +108,34 @@ public class MeetingFileTest {
         assertEquals(2,items.length());
         assertEquals("CSV row 1",items.getJSONObject(0).getString("locator"));
         assertEquals("CSV rows 3–4",items.getJSONObject(1).getString("locator"));
-        assertTrue(items.getJSONObject(1).getString("text").endsWith("4 | third,3"));
+        assertTrue(items.getJSONObject(1).getString("text").startsWith("| Row | A · first |"));
+        assertTrue(items.getJSONObject(1).getString("text").endsWith("| 4 | third | 3 |"));
     }
 
     @Test public void truncatedCsvFailsInsteadOfLosingRows(){
         assertThrows(IllegalArgumentException.class,()->read("Name,Value\n\"unfinished,1\nnext,2",true));
+    }
+    @Test public void localWebDocumentsExcludeScriptsAndRetainHeadingsListsAndTables()throws Exception{
+        assertEquals("html",MeetingFile.extension("agenda.htm","text/plain"));
+        assertEquals("html",MeetingFile.extension("agenda","application/xhtml+xml"));
+        String html="<nav>secret</nav><h2>Review</h2><p style='display: none'>secret</p>"+
+            "<p>Annual <b>report</b></p><script>secret</script><div hidden>secret</div>"+
+            "<ul><li>Step one</li></ul><table><tr><th>Name</th><th>Cost</th></tr>"+
+            "<tr><td>A</td><td>₹42</td></tr></table><img src='https://example.invalid/secret'>";
+        String body=MeetingFile.html(file(html.getBytes(StandardCharsets.UTF_8))).getJSONObject(0).getString("text");
+        assertFalse(body.contains("secret"));
+        assertTrue(body.contains("## Review"));
+        assertTrue(body.contains("Annual report"));
+        assertTrue(body.contains("- Step one"));
+        assertTrue(body.contains("| Name | Cost |\n| --- | --- |\n| A | ₹42 |"));
+    }
+    @Test public void additionalPdfImageTextExcludesDuplicateLines(){
+        assertEquals("Hold for review",MeetingFile.additionalText("Report 1\nA2","Report 1\nA2\nHold for review"));
+        assertEquals("Report 1",MeetingFile.additionalText("","Report 1"));
+    }
+    @Test public void csvPreservesNumberSpellingAndLiteralPipes()throws Exception{
+        String value=read("ID;Rate;Note\n0003;18.0%;a|b",true).getJSONObject(0).getString("text");
+        assertTrue(value.contains("| 2 | 0003 | 18.0% | a\\|b |"));
     }
 
     @Test public void csvHandlesLiteralInchMarksAndFitsRowLabelInPassage()throws Exception{

@@ -33,11 +33,19 @@ BRIDGE = r"""
     switch(x.op){
       case 'home':return {key_present:true,shared:[],active:[],
         projects:[{...project,meetings:state.meetings.length,last_call:now}]};
+      case 'context_review':return state.meetings.filter(m=>!m.project_context||!m.meeting_context);
+      case 'context_enable':
+        for(const selection of x.meetings)Object.assign(find(selection.id),{meeting_context:1,project_context:1});
+        return {updated:x.meetings.length};
+      case 'export_knowledge':return {cancelled:false};
+      case 'meeting_takeaways':return [{key:'due',kind:'commitment',state:'tentative',revision:12,
+           text:'Target is Friday',citation_ids:['ctx_'+ids[1]+'_1']}];
+      case 'edit_takeaway':return [{...x,user_reviewed:true,kind:'commitment',citation_ids:['ctx_'+ids[1]+'_1']}];
       case 'project':return {project,sessions:state.meetings,contexts:state.contexts};
       case 'meeting_history':return {sessions:state.meetings,session_count:state.meetings.length,has_more:false};
       case 'prepare_meeting':{
         if(x.project_id!==pid||find(meetings[0].id))throw Error('Unexpected prepared meeting');
-        const draft={...meetings[0],title:x.title,status:'draft',capture_active:0,duration:0};
+        const draft={...meetings[0],project_context:1,title:x.title,status:'draft',capture_active:0,duration:0};
         state.meetings.unshift(draft);
         return {meeting_id:draft.id};
       }
@@ -53,7 +61,7 @@ BRIDGE = r"""
         const files=state.contexts.filter(c=>belongs(c,m.id));
         const cards=m.status==='draft'?[]:[card];
         return {meeting:{...m,web_mode:project.web_mode},files,
-          project_file_count:state.contexts.length-files.length,
+          project_files:state.contexts.filter(c=>!belongs(c,m.id)),project_file_count:state.contexts.length-files.length,
           segments:[],cards,card_total:cards.length,questions:questions.filter(q=>q.meeting_id===m.id),
           transcribed_through:m.duration,transcription_pending:0,pending:0};
       }
@@ -98,7 +106,7 @@ BRIDGE = r"""
       }
       case 'source':{
         const source=state.contexts.find(c=>c.first_id===x.id);
-        return {id:x.id,source_title:source.title,role:'document',locator:'Balances · A1:B2',
+        return {id:x.id,document:{...source,original:1,passages:2},ordinal:1,source_title:source.title,role:'document',locator:'Balances · A1:B2',
           text:'Calculated balance 12500'};
       }
       case 'set_context':{
@@ -162,7 +170,7 @@ def exercise(page, screens, width):
     meetings = page.locator('.history-row')
     tab = page.locator('[data-layout=files]')
     feed = page.locator('#assistant-feed')
-    rows = feed.locator('.source-row[data-file]')
+    rows = feed.locator('.source-row[data-file][data-scope=meeting]')
     bolt = page.locator('#prompts')
     sheet = page.locator('#meeting-sheet')
     draft = page.locator('#question')
@@ -236,7 +244,8 @@ def exercise(page, screens, width):
     choose([1], mid)
     expect(rows).to_have_count(1)
     bolt.click()
-    switches(True, False)
+    switches(True, True)
+    edit(project, True, False, False)
     edit(meeting, False, False, False)
     close()
     expect(page.locator('#file-access')).to_contain_text('off')
@@ -262,8 +271,8 @@ def exercise(page, screens, width):
     page.evaluate('window.finishChat()')
     expect(sheet).to_be_hidden()
     expect(rows).to_have_count(2)
-    expect(rows.first).to_contain_text('Launch plan & risks')
-    expect(rows.first).to_contain_text('ChatGPT · 4 messages')
+    expect(rows.filter(has_text="Launch plan")).to_contain_text('Launch plan & risks')
+    expect(rows.filter(has_text="Launch plan")).to_contain_text('ChatGPT · 4 messages')
     expect(page.locator('#file-access')).to_contain_text('off')
     assert requests('chat_link') == [
         {'op':'chat_link','project_id':'1'*32,'meeting_id':mid,'url':url}
@@ -284,15 +293,20 @@ def exercise(page, screens, width):
     expect(rows).to_have_count(2)
     expect(feed).to_contain_text('Review deck.pdf')
     choose([0, 1], mid)
-    expect(tab).to_contain_text('3')
+    expect(tab).to_contain_text('4')
     expect(rows).to_have_count(3)
-    expect(feed).not_to_contain_text('Investment policy')
+    expect(feed.locator('[data-scope=project]')).to_contain_text('Investment policy')
     expect(page.locator('[data-stop]')).to_be_visible()
     check('meeting-files')
     first = rows.filter(has_text='Exceptions & adjustments')
     first.click()
     expect(page.locator('#source-dialog')).to_contain_text('Calculated balance')
     assert requests('source')[-1]['id'] == 'ctx_' + 'a'*32 + '_1'
+    expect(page.locator('[data-kb=original]')).to_be_visible()
+    page.click('[data-kb=md]')
+    expect(page.locator('.kb-source [role=status]')).to_have_text('Saved')
+    assert requests('export_knowledge')[-1]['source_id']=='a'*32
+    assert requests('export_knowledge')[-1]['original'] is False
     close()
     choose([0], mid)
     expect(rows).to_have_count(3)
@@ -321,11 +335,13 @@ def exercise(page, screens, width):
     edit(project, True, True)
     check('context-permissions')
     close()
+    expect(topic).to_be_hidden()
+    page.click('[data-layout=assistant]')
     expect(topic).to_contain_text('Who will check')
     expect(draft).to_have_value(question)
     assert not requests('ask') and not requests('confirm_web')
     page.locator('#ask-form [type=submit]').click()
-    expect(feed).to_have_attribute('data-view', 'all')
+    expect(feed).to_have_attribute('data-view', 'assistant')
     expect(feed).to_contain_text('Look at the revised totals.')
     assert requests('ask') == [{'op':'ask', 'meeting_id':mid, 'question':question,
                                 'discussion_id':'6'*32, 'web_allowed':True}]
@@ -360,9 +376,10 @@ def exercise(page, screens, width):
     choose([1], other)
     expect(rows).to_have_count(1)
     expect(feed).to_contain_text('Review deck.pdf')
-    expect(feed).not_to_contain_text('Exceptions & adjustments')
-    expect(feed).not_to_contain_text('Investment policy')
-    expect(feed).not_to_contain_text('Launch plan & risks')
+    other_files=feed.locator('[data-scope=project]')
+    expect(other_files).to_have_count(3)
+    expect(other_files.filter(has_text='Launch plan')).to_contain_text('Project off')
+    expect(feed.locator('.kb-group').nth(1)).to_contain_text('Off')
     # A project chat becomes a file for the second meeting only when attached.
     add_chat.click()
     chat_url.fill(chat_link)
@@ -418,7 +435,8 @@ def exercise(page, screens, width):
     page.evaluate('window.finishChat()')
     page.evaluate('poll()')
     expect(chat_url).to_have_value(chat_link)
-    expect(feed).not_to_contain_text('Claude review')
+    expect(rows.filter(has_text='Claude review')).to_have_count(0)
+    expect(feed.locator('[data-scope=project]').filter(has_text='Claude review')).to_have_count(1)
     expect(page.locator('#notice')).not_to_contain_text('Saving 4 messages')
     close()
     page.click('#back')
@@ -426,6 +444,28 @@ def exercise(page, screens, width):
     tab.click()
     expect(feed).to_contain_text('Claude review')
     expect(feed).to_contain_text('Claude · 4 messages')
+    page.click('#meeting-menu')
+    page.click('[data-kb=notes]')
+    expect(sheet).to_contain_text('Target is Friday')
+    sheet.locator('[data-file]').click()
+    expect(page.locator('#source-dialog')).to_contain_text('Calculated balance')
+    page.click('#close-source')
+    sheet.locator('[data-correct]').click()
+    page.fill('#note-text','Awaiting sign-off on date')
+    page.select_option('#note-state','open')
+    page.click('[data-save-note]')
+    expect(sheet).to_contain_text('Awaiting sign-off on date')
+    expect(sheet).to_contain_text('Reviewed')
+    close()
+    page.click('#back')
+    details.locator('summary').first.click()
+    details.locator('[data-kb=review]').click()
+    expect(sheet.locator('input')).to_have_count(1)
+    expect(sheet.locator('[data-enable]')).to_be_disabled()
+    sheet.locator('input').check()
+    sheet.locator('[data-enable]').click()
+    expect(sheet).to_be_hidden()
+    assert requests('context_enable')[-1]['meetings']==[{'id':other,'meeting_context':1,'project_context':0}]
     assert not requests('ask') and not requests('confirm_web')
     assert not errors, errors
 

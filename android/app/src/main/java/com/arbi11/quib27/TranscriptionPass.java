@@ -48,6 +48,16 @@ final class TranscriptionPass {
         try {
             if (Scribe.MODEL.equals(model)) return Scribe.clip(app.store, app.keys, meetingId, clip);
             OpenAI api = new OpenAI(app.keys, app.store);
+            JSONObject previous=segment.optJSONObject("lead");
+            if(previous!=null){
+                Recording lead=MeetingAudio.selected(app.store,meetingId,previous);
+                lead.validate();
+                try(ClipBoundary joined=ClipBoundary.manual(app.getCacheDir(),new File(segment.getString("file")),
+                        clip.duration,new File(previous.getString("file")))){
+                    String fresh=api.transcribe(meetingId,joined.file,null,joined.seconds);
+                    return ClipBoundary.reconcile(previous.getString("text"),fresh);
+                }
+            }
             return submit(clip, app.getCacheDir(), (file, seconds) -> api.transcribe(meetingId, file, null, seconds));
         } catch (SSLException | SocketTimeoutException | SocketException | UnknownHostException error) {
             throw connectionError(model);

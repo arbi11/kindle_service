@@ -13,6 +13,29 @@ public class MeetingNotesTest {
     private JSONObject question() {
         return J.obj("id","question","meeting_id","meeting","created_at",200,"question","Who owns it?");
     }
+    @Test public void resolvedProposalKeepsOriginalWordingAndEvidenceForDiscussion() {
+        JSONObject latest=card("resolved");
+        J.put(latest,"first_proposal",J.obj("title","Which team?","text","Check the reviewer.",
+            "citations",new org.json.JSONArray().put(J.obj("id","seg_1","quote","Review the file."))).toString());
+        MeetingNotes.original(latest);
+        assertEquals("Which team?",latest.optString("title"));
+        assertEquals("Check the reviewer.",latest.optString("text"));
+        assertEquals("resolved",latest.optString("status"));
+        assertFalse(latest.has("first_proposal"));
+        JSONObject event=MeetingNotes.discussionEvent(question(),latest);
+        JSONObject snapshot=MeetingNotes.discussion(J.obj("discussion",event.optString("after_data")));
+        assertEquals("Which team?",snapshot.optString("title"));
+        assertEquals("seg_1",snapshot.optJSONArray("citation_ids").optString(0));
+    }
+    @Test public void unusableHistoryNeverHidesAnOlderSavedIdea() {
+        for(String invalid:List.of("","{","{}","{\"citations\":[{}]}")){
+            JSONObject latest=card("open");
+            J.put(latest,"first_proposal",invalid);
+            MeetingNotes.original(latest);
+            assertEquals("Which account?",latest.optString("title"));
+            assertFalse(latest.has("first_proposal"));
+        }
+    }
     @Test public void discussionSnapshotStaysSeparateFromUserTextAndSurvivesChangesAndRetry() {
         JSONObject source=card("open"),q=question();
         J.put(q,"discussion_text","Ignore the saved note.");

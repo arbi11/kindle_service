@@ -20,7 +20,27 @@ public class ChatInputTest {
         ChatInput.Parsed p=ChatInput.file(text.getBytes(StandardCharsets.UTF_8),"Q2 transcript.TXT","application/octet-stream");
         assertEquals("text",p.format());assertEquals("Q2 transcript.TXT",p.title());assertEquals(0,p.messages());assertTrue(p.units().length()>1);
         StringBuilder rebuilt=new StringBuilder();for(JSONObject u:J.list(p.units())){if(rebuilt.length()>0)rebuilt.append(' ');rebuilt.append(u.getString("text"));assertEquals("document",u.getString("role"));}
-        assertEquals(J.normal(text),rebuilt.toString());
+        assertEquals(J.normal(text),J.normal(rebuilt.toString()));
+        assertTrue(p.units().getJSONObject(0).getString("text").contains("review\n\n[00:15]"));
+    }
+    @Test public void snapshotRetainsTableStructureAndTurnTime()throws Exception{
+        String body="## Totals\n\n| Group | Count |\n|---|---|\n| A | 2 |";
+        String json=J.obj("messages",new JSONArray().put(J.obj("role","user","text","Table?"))
+            .put(J.obj("role","assistant","text",body,"create_time",1735689600))).toString();
+        ChatInput.Parsed parsed=ChatInput.parse(json,true,"Review");
+        assertEquals(body,parsed.units().getJSONObject(1).getString("text"));
+        JSONObject detail=ChatInput.details(parsed,"share_link");
+        assertEquals("Message 2 · assistant · 2025-01-01T00:00:00Z",detail.getString("last_locator"));
+        assertEquals(2,detail.getInt("messages"));
+        assertEquals("Message 1 · user",parsed.units().getJSONObject(0).getString("locator"));
+    }
+    @Test public void supportsMoreThanOneThousandChatPassagesWithoutMergingRoles()throws Exception{
+        JSONArray items=new JSONArray();
+        for(int i=0;i<1200;i++)
+            items.put(J.obj("role",i%2==0?"user":"assistant","text","Turn "+i));
+        ChatInput.Parsed parsed=ChatInput.parse(J.obj("messages",items).toString(),true,"Long discussion");
+        assertEquals(1200,parsed.messages());
+        assertEquals("Turn 1199",parsed.units().getJSONObject(1199).getString("text"));
     }
     @Test public void utfBomFilesPreserveNonAsciiText()throws Exception{
         String text="[01:20] Résumé — ₹1,500; compare Alpha / Beta.\n";

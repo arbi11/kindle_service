@@ -7,10 +7,10 @@ import java.util.regex.*;
 /** Ranks only the file passages the store has authorized for this request.
  * Keep a bounded set per upload so one long file cannot bury a second version. */
 final class AttachmentRanking {
-    private static final int MAX_FILES=4, MAX_PASSAGES=12;
-    private static final Pattern FILE=Pattern.compile("\\b(attached|uploaded|attachments?|uploads?|files?|documents?|versions?|decks?|slides?|pages?|sheets?|spreadsheets?|workbooks?|images?|pdf|pptx|docx|xlsx|csv|txt)\\b");
+    private static final int MAX_FILES=12, MAX_PASSAGES=12;
+    private static final Pattern FILE=Pattern.compile("\\b(attached|uploaded|attachments?|uploads?|files?|documents?|versions?|decks?|slides?|pages?|sheets?|spreadsheets?|workbooks?|images?|pdf|pptx|docx|xlsx|csv|txt|chatgpt|claude|chats?|conversations?|html|markdown)\\b");
     private static final Pattern MULTIPLE=Pattern.compile("\\b(compare|both|versus|vs|differences?|versions|files|documents|uploads|attachments|decks|workbooks|spreadsheets|images)\\b");
-    private static final Pattern LOCATION=Pattern.compile("\\b(page|slide|paragraph|row|passage)s?\\s*#?\\s*(\\d{1,9})\\b(?:\\s*[-–]\\s*(\\d{1,9})\\b)?");
+    private static final Pattern LOCATION=Pattern.compile("\\b(page|slide|paragraph|row|passage|message)s?\\s*#?\\s*(\\d{1,9})\\b(?:\\s*[-–]\\s*(\\d{1,9})\\b)?");
     private record Location(String unit,int first,int last) {
         boolean overlaps(Location other){
             return unit.equals(other.unit)&&first<=other.last&&other.first<=last;
@@ -33,10 +33,25 @@ final class AttachmentRanking {
     private final boolean requested,multiple;
     private final List<List<Hit>> groups=new ArrayList<>();
     private int position;
+    private final boolean slide,chat,project,sourceCorrection;
+    private boolean matchedSource,secondPass;
+    boolean needsSecondPass(){
+        return !matchedSource&&requested&&!direct.isEmpty()&&(slide||chat||sourceCorrection||project);
+    }
+    List<String> retryTerms(){
+        secondPass=true;
+        return indexTerms().stream().filter(w->w.length()>1).limit(6).toList();
+    }
+    String requestedKind(){return slide?"pptx":chat?"chat":"";}
+    boolean retried(){return secondPass;}
 
     AttachmentRanking(String query){this(query,DiscussionMemory.terms(query),Set.of(),Set.of());}
     AttachmentRanking(String query,Set<String> topics,Set<String> subject,Set<String> related){
         this.query=query.toLowerCase(Locale.ROOT).replace('_',' ');
+        slide=this.query.matches("(?s).*\\b(slides?|decks?|pptx|presentation)\\b.*");
+        chat=this.query.matches("(?s).*\\b(chats?|chatgpt|claude|conversations?)\\b.*");
+        project=this.query.matches("(?s).*\\bproject (files?|documents?|context)\\b.*");
+        sourceCorrection=redirects(query);
         this.subject=subject;
         this.related=related;
         targets=locations(this.query);
@@ -47,10 +62,34 @@ final class AttachmentRanking {
             if(word.contains("_"))direct.addAll(DiscussionMemory.terms(word.replace('_',' ')));
             else direct.add(word);
         }
+        if(requested)direct.removeIf(t->SOURCE_WORDS.matcher(t).matches());
         if(requested)direct.removeAll(List.of("attached","uploaded","attachment","file","files","document","documents",
             "summarize","summary","compare","version","versions","latest"));
     }
 
+    private static final Pattern SOURCE_WORDS=Pattern.compile("\\b(?:files?|attachments?|documents?|uploads?|project|meeting|deck[s]?|slides?|chatgpt|claude|chats?|conversations?|presentations?|spreadsheet[s]?|pdf|dude|look|search|read|use|find|already|actually|just|shared|added|uploaded|attached|instead|source|there|see|try)\\b");
+    private static final Pattern SOURCE_ONLY=Pattern.compile("\\b(?:it|that|this|those|there|they|them|again|look|actually|already|search|check|from|in|use|try|read)\\b");
+    static boolean redirects(String query){
+        String q=query.toLowerCase(Locale.ROOT);
+        return FILE.matcher(q).find() && SOURCE_ONLY.matcher(q).find() &&
+            DiscussionMemory.terms(SOURCE_WORDS.matcher(q).replaceAll(" ")).isEmpty();
+    }
+    boolean matchesLocation(String locator){
+        for(Location location:locations(locator.toLowerCase(Locale.ROOT)))
+            if(targets.stream().anyMatch(location::overlaps))return true;
+        return false;
+    }
+    boolean hasLocation(){return !targets.isEmpty();}
+    boolean matchesTitle(String title){
+        return !Collections.disjoint(direct,DiscussionMemory.terms(title.toLowerCase(Locale.ROOT).replace('_',' ')));
+    }
+    // Only word tokens are admitted into the MATCH expression. No raw FTS operators.
+    List<String> indexTerms(){
+        Set<String> terms=new LinkedHashSet<>(direct);
+        terms.addAll(subject);terms.addAll(related);
+        return terms.stream().flatMap(t->Arrays.stream(t.split("[^\\p{L}\\p{M}\\p{N}]+")))
+            .filter(t->!t.isEmpty()&&t.length()<72).distinct().limit(28).toList();
+    }
     boolean requested(){return requested;}
 
     private record Hit(JSONObject row,int score,int position){
@@ -71,15 +110,24 @@ final class AttachmentRanking {
         int score=0;
         if(!requested||!direct.isEmpty()){
             Set<String> words=DiscussionMemory.terms(text);
+            if(!Collections.disjoint(words,direct)&&(!project||"project".equals(row.optString("source_scope")))&&
+                    (requestedKind().isEmpty()||requestedKind().equals(row.optString("source_kind"))))matchedSource=true;
             words.addAll(DiscussionMemory.terms(title+" "+locator+" "+row.optString("source_kind")));
             score=DiscussionMemory.score(words,direct,subject,related);
+            if(direct.size()>1&&words.containsAll(direct))score+=36;
+            if(sourceCorrection&&!direct.isEmpty()&&Collections.disjoint(words,direct))score=0;
         }
-        if(!title.isBlank()&&title.contains(".")&&query.contains(title))score+=128;
-        if(!targets.isEmpty()){
-            for(Location location:locations(locator)){
-                if(targets.stream().anyMatch(location::overlaps)){score+=96;break;}
-            }
+        String kind=row.optString("source_kind");
+        if(slide&&(kind.equals("pptx")||locator.startsWith("slide ")))score+=40;
+        if(chat&&kind.equals("chat"))score+=48;
+        if(project&&"project".equals(row.optString("source_scope")))score+=16;
+        if(title.length()>=3&&query.contains(title))score+=128;
+        if(chat&&kind.equals("chat")){
+            boolean user=query.matches("(?s).*\\b(my|user|human) (messages?|answers?|prompts?|questions?)\\b.*");
+            boolean assistant=query.matches("(?s).*\\b(assistant|bot|chatgpt|claude) (messages?|reply|replies|answers?)\\b.*");
+            if(user&&"user".equals(row.optString("role"))||assistant&&"assistant".equals(row.optString("role")))score+=48;
         }
+        if(hasLocation()&&matchesLocation(locator))score+=96;
         // A generic request still needs evidence, even when the file contains
         // none of the words in "summarize the attached report".
         if(!requested&&score==0)return;
@@ -114,7 +162,7 @@ final class AttachmentRanking {
                 if(i<group.size())result.add(group.get(i).row);
                 if(result.size()==MAX_PASSAGES)return result;
             }
-        }else if(requested){
+        }else if(requested&&!sourceCorrection){
             for(Hit hit:groups.get(0))result.add(hit.row);
         }else{
             List<Hit> hits=new ArrayList<>();

@@ -9,7 +9,7 @@ import java.util.concurrent.Executors;
  * can be outstanding, even during a fast import or a slow model response.
  */
 final class MeetingLanes implements AutoCloseable {
-    enum Lane { TRANSCRIBE, REVIEW, DISCUSSION }
+    enum Lane { TRANSCRIBE, REVIEW, DISCUSSION, BACKFILL }
     interface Tasks {
         boolean step(Lane lane) throws Exception;
         void failed(Lane lane, Exception problem);
@@ -40,8 +40,9 @@ final class MeetingLanes implements AutoCloseable {
             catch(Exception problem){tasks.failed(lane,problem);}
             synchronized(this){
                 if(closed)return;
-                if(progressed&&lane==Lane.TRANSCRIBE){
+                if(progressed&&(lane==Lane.TRANSCRIBE||lane==Lane.BACKFILL)){
                     // As soon as a transcript is durable, both consumers may proceed.
+                    if(lane==Lane.BACKFILL)wake(Lane.TRANSCRIBE);
                     wake(Lane.REVIEW);
                     wake(Lane.DISCUSSION);
                 }

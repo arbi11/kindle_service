@@ -32,8 +32,8 @@ Keep meeting-assistant updates on **0.2.x**. Reserve **0.3.x** for the combined
 app with Reading, Meeting and Library.
 The [milestone record](docs/android-v0.2.12.md) identifies the signed build,
 its checks and the remaining device tests. Keep `android-v0.2.12` on the
-shipped source. The current development version is **0.2.15 (version code 17)**.
-It still needs a signed release and on-device verification. The desktop
+shipped source. The current release is [**0.2.16 (version code 18)**](docs/android-v0.2.16.md).
+Verify capture and upgrade behavior on a physical device. The desktop
 reader has its own version history.
 
 - **Android updates** must install over the existing phone app. Keep
@@ -41,6 +41,11 @@ reader has its own version history.
   publisher certificate via the Android APK workflow on main. Do not create
   another app or send a separately installed build unless explicitly requested.
 
+- **SQLite schema 10** adds a disposable FTS4 passage index, advice priorities,
+  clip retries, attempts and per-answer coverage. Rebuild search after restore.
+  The portable archive remains v3. New meetings enable both file groups.
+  Preserve saved exclusions and require selection for bulk changes.
+  The agenda review edits are local and excluded from backups.
 - **SQLite schema 9** adds indexed meeting history, an automatic title flag
   and nullable meeting IDs on usage. Keep legacy amounts unassigned. Scope
   each new provider request to its source meeting except connection tests.
@@ -84,24 +89,27 @@ reader has its own version history.
   **Start listening → Add files first** for drafts and a [Files tab](ANDROID.md#meeting-files).
   Attachments also appear in **Project context** with their meeting names.
 - **SQLite schema 5** introduced source links through `meeting_files`. Each session
-  saves `meeting_context` (on) and `project_context` (off) independently.
+  saves `meeting_context` and `project_context` independently.
   Meeting membership takes priority over project access. Other project
   imports include files from past meetings. Apply the switches to suggestions
   and chat, leaving the brief, current transcript and prior speech unchanged.
   Preserve `file_scope` on questions and cards. Exclude earlier outputs that
   could contain a disabled source from future requests, including legacy
   answers without citations. Web permission remains per question.
-- **v0.2.9 (version code 11)** saves the **Discuss**
-  selection per meeting until the user clears it, dismisses the suggestion
-  or switches topics. Scope quick prompts and follow-ups to that selection.
-  Retrieve relevant prior citations and adjacent earlier speech alongside
-  current evidence. Treat assistant text as unverified context.
-- **Suggestion timing** uses the latest cited clip in this meeting or the
-  recorded review position. `SuggestionTiming.java` uses recording time,
-  independent of when a reply arrived. Ordinary open cards move to earlier
-  suggestions if timing is unavailable, after 180 seconds of transcript
-  progress, or on probable topic change after at least 45 seconds. Topic
-  matching is a word-overlap heuristic. Preserve open commitments.
+- **Discussion threads in 0.2.16** build on the saved selection from 0.2.9.
+  **Discuss** opens **Assistant** with the original sources and that card’s
+  replies. Key threads by card ID. **New question**, Back and sending from
+  another tab exit the thread. Keep all private exchanges in **Assistant**.
+  Page questions by creation time and row ID, including older turns in a
+  reopened thread. Treat previous assistant text as unverified context.
+- **Suggestion timing** keeps each original idea once in **All** until
+  dismissal. Project the first accepted `ai_suggestion` event onto the
+  current card for wording, citations and placement. Retain the latest status
+  and expose revisions separately. Fall back to saved card data when history
+  is missing. The age and topic heuristics in `SuggestionTiming.java` affect
+  the **Earlier suggestions** shortcut only. Preserve scroll anchors across
+  paging and transcript backfills. See the synthetic replay in
+  `tests/android_meeting_ui.py`.
 - **Web search** remains **On request** or **Off** per project. Off locks the
   switch. **⚡ → Allow web search** permits a proposal for one question and
   resets after a successful send or leaving the meeting. Require confirmation of
@@ -131,8 +139,7 @@ reader has its own version history.
 - **v0.2.7 (version code 9)** introduced one timeline with
   permanent **All**, **Transcript** and **Assistant** tabs. All opens first.
   Keep replies free of bylines, put source counts inline and keep quick
-  prompts behind the lightning button. **Discuss** links a suggestion to
-  a draft. **⋯ → Earlier suggestions** holds older and resolved items.
+  prompts behind the lightning button.
 
 - **v0.2.6 (version code 8)** changed the Android display name to **The Quib**
   and kept the v0.2.5 meeting interface.
@@ -279,8 +286,8 @@ wrapper downloads its pinned distribution on first
 use. These commands build the emulator development APK. Use the signed GitHub
 build for updating the app on the S24. A debug APK has a different signing identity.
 
-The 0.2.15 local debug output is `dist/quib27-android-0.2.15-debug.apk`.
-A signed build of this version produces `dist/quib27-android-0.2.15.apk` with
+The 0.2.16 local debug output is `dist/quib27-android-0.2.16-debug.apk`.
+A signed build of this version produces `dist/quib27-android-0.2.16.apk` with
 `.apk.sha256` and `.build.json` files.
 Keep installers out of the source tree. Install the signed update over the
 current phone app without uninstalling.

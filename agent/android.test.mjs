@@ -247,3 +247,22 @@ test('private role, goal and memory identifiers stay out of public proposals',as
    assert.equal(result.answer.web_query,'');
  }
 });
+
+test('a redirect can use private excerpts while keeping audio gaps and web permissions separate',async()=>{
+ const file={id:'ctx_example_7',source_scope:'project',source_title:'Timeline.pptx',locator:'Slide 7',text:'The pilot has a proposed deadline.'};
+ const context={...input.context,evidence:[file],requested_source_correction:true,new_subject_in_thread:true,
+   source_access:{eligible_project:1,meeting_enabled:false,project_enabled:true},
+   primary_focus:{topic:'When does the pilot end?'},audio_coverage:{gap_count:1,gaps:[{start:45,end:60,reason:'pending'}]}};
+ const fixture=scripted([fauxToolCall('answer_meeting_question',{text:'No firm date was agreed in the cited slide.',citations:[{id:file.id,quote:'proposed deadline'}]})]);
+ const result=await answerMeetingQuestion({...input,question:'It is in the slides.',context},fixture);
+ assert.equal(result.answer.citations[0].id,file.id);
+ assert.ok(!result.answer.web_query);
+ const {requests}=await bundledAgent()({context});
+ const messages=requests[0].payload.input;
+ const prompt=messages.find(m=>m.role==='developer').content;
+ const body=JSON.parse(messages.find(m=>m.role==='user').content[0].text);
+ for(const marker of ['requested_source_correction','new_subject_in_thread','source_access','audio_coverage']){
+  assert.ok(prompt.includes(marker),marker);
+  assert.ok(Object.hasOwn(body,marker));
+ }
+});

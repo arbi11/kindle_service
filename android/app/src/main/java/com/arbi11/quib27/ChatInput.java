@@ -5,18 +5,54 @@ import org.jsoup.Jsoup;
 import org.jsoup.nodes.*;
 import java.nio.ByteBuffer;
 import java.nio.charset.*;
+import java.time.Instant;
 import java.util.*;
 
 /** Reads data from a shared page or exported conversation; never runs page scripts. */
 final class ChatInput {
     record Parsed(String title,JSONArray units,int messages,String format) {}
+    static final int MAX_UNITS=10_000;
+
+    /** Preserve line breaks, tables, headings and indentation. Prefer passage boundaries at a line. */
     static JSONArray chunks(String text,String role,String locator) {
-        text=J.normal(text);JSONArray result=new JSONArray();int part=1;
-        while(!text.isEmpty()){
-            int end=text.length();if(end>1800){end=text.lastIndexOf(' ',1800);if(end<900)end=1800;}
+        text=text.replace("\r\n","\n").replace('\r','\n').stripTrailing();
+        JSONArray result=new JSONArray();
+        for(int start=0;start<text.length();){
+            int end=Math.min(text.length(),start+1800);
+            if(end<text.length()){
+                int cut=text.lastIndexOf('\n',end);
+                if(cut<start+900)cut=text.lastIndexOf(' ',end);
+                if(cut>=start+900)end=cut;
+            }
             if(end<text.length()&&Character.isHighSurrogate(text.charAt(end-1)))end--;
-            result.put(J.obj("text",text.substring(0,end),"role",role,"locator",locator+(part>1?" · passage "+part:"")));text=text.substring(end).trim();part++;
-        }return result;
+            String part=text.substring(start,end).stripTrailing();
+            int number=result.length()+1;
+            if(!part.isBlank())result.put(J.obj("text",part,"role",role,
+                "locator",locator+(number>1?" · passage "+number:"")));
+            start=end;
+            if(start<text.length()&&Character.isWhitespace(text.charAt(start)))start++;
+        }
+        return result;
+    }
+    // Keep turn time separate from import time. Never infer a date from the conversation text.
+    static String turnTime(JSONObject message){
+        try {
+            Object value=message.opt("create_time");
+            Instant at=value instanceof Number number?Instant.ofEpochSecond(number.longValue()):
+                Instant.parse(message.optString("created_at",""));
+            if(at.getEpochSecond()>=1_000_000_000L&&at.getEpochSecond()<4_102_444_800L)
+                return " · "+at.truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        }catch(java.time.DateTimeException ignored){}
+        return "";
+    }
+    static JSONObject details(Parsed chat,String method){
+        JSONObject last=chat.units().optJSONObject(chat.units().length()-1);
+        JSONObject info=J.obj("messages",chat.messages(),"format",chat.format(),"passages",chat.units().length(),
+            "import_method",method,"last_locator",last==null?"":last.optString("locator"),
+            "method",chat.messages()==0?"Text":"Visible conversation text",
+            "coverage",chat.messages()==0?chat.units().length()+" text passages":chat.messages()+" messages · "+chat.units().length()+" passages");
+        if(chat.messages()>0)J.put(info,"warning","This is a text snapshot. Referenced files and later replies require a separate import.");
+        return info;
     }
     private static Parsed plain(String title,String text,String role,String locator){
         text=text.replaceFirst("^\\uFEFF","");
@@ -103,10 +139,10 @@ final class ChatInput {
                 !List.of("","text","multimodal_text").contains(optional(body,"content_type"))||message.has("metadata")&&!message.isNull("metadata")&&metadata==null||metadata!=null&&(metadata.optBoolean("is_visually_hidden_from_conversation")||metadata.optBoolean("is_user_system_message")))continue;
             JSONArray parts=body.optJSONArray("parts");if(parts==null)continue;StringBuilder text=new StringBuilder();for(int i=0;i<parts.length();i++)if(parts.opt(i) instanceof String s){if(text.length()>0)text.append('\n');text.append(s);}
             if(text.toString().isBlank())continue;total+=text.length();if(total>1000000)throw new IllegalArgumentException("The conversation is too long. Import the relevant part.");number++;user|="user".equals(role);assistant|="assistant".equals(role);
-            for(JSONObject part:J.list(chunks(text.toString(),role,"Message "+number+" · "+role)))units.put(part);
+            for(JSONObject part:J.list(chunks(text.toString(),role,"Message "+number+" · "+role+turnTime(message))))units.put(part);
+            if(units.length()>MAX_UNITS)throw new IllegalArgumentException("The conversation has too many passages. Import the relevant part.");
         }
         if(!user||!assistant)throw new IllegalArgumentException(json?"This JSON does not contain a complete conversation. Attach a .txt file or paste the text.":"The page did not include the conversation text. Attach a .txt file or paste the text below.");
-        if(units.length()>1000)throw new IllegalArgumentException("The conversation has too many passages. Import the relevant part.");
         return new Parsed(title.substring(0,Math.min(200,title.length())),units,number,json?"json":"html");
     }
     private static Set<Object> identitySet(){return Collections.newSetFromMap(new IdentityHashMap<>());}
@@ -115,7 +151,7 @@ final class ChatInput {
         Object body=m.opt("content");if(body instanceof String s)body=J.obj("parts",new JSONArray().put(s),"content_type","text");
         if(!(body instanceof JSONObject))body=J.obj("parts",new JSONArray().put(m.optString("text","")));
         JSONObject value=J.obj("author",J.obj("role",m.optString("role")),"content",body);
-        for(String key:List.of("channel","recipient","metadata"))if(m.has(key))J.put(value,key,m.opt(key));out.add(value);
+        for(String key:List.of("channel","recipient","metadata","create_time","created_at"))if(m.has(key))J.put(value,key,m.opt(key));out.add(value);
     }return out;}
     private static List<JSONObject> find(Object value,Set<Object> seen,int depth){List<JSONObject> out=new ArrayList<>();if(depth>70||seen.size()>300000||value==null||value==JSONObject.NULL)return out;
         if(value instanceof JSONObject o){if(!seen.add(o))return out;JSONObject mapping=o.optJSONObject("mapping");

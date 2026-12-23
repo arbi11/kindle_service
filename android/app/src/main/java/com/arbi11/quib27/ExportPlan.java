@@ -195,6 +195,13 @@ final class ExportPlan {
         add("metadata:"+mid,"metadata","Meeting information",project,link,180+name.length(),false,
             (dir,a,t)->new ExportFiles.Entry(folder,"Meeting information",".json",name+" - Meeting information",
                 out->ExportText.metadata(store.session(mid),out)));
+        long diagnosticBytes=store.one("SELECT count(*)*144+(SELECT count(*)*104 FROM clip_attempts a "+
+            "JOIN evidence x ON x.id=a.evidence_id WHERE x.meeting_id=?)+coalesce((SELECT sum(length(c.snapshot)+48) "+
+            "FROM question_coverage c JOIN questions q ON q.id=c.question_id WHERE q.meeting_id=?),0) AS bytes "+
+            "FROM evidence WHERE meeting_id=?",mid,mid,mid).optLong("bytes");
+        if(diagnosticBytes>0)add("diagnostics:"+mid,"diagnostics","Transcript diagnostics",project,link,diagnosticBytes,false,
+            (dir,a,t)->new ExportFiles.Entry(folder,"Transcript diagnostics",".json",name+" - Transcript diagnostics",
+                out->ExportText.diagnostics(store,mid,out)));
     }
 
     /** Publish each copy once. The Transcript group always follows the chosen primary. */
@@ -234,7 +241,7 @@ final class ExportPlan {
 
     private void transcript(JSONObject m,String folder,String kind,String label,long revision){
         JSONObject speech=store.one("SELECT sum(CASE WHEN transcribed=1 AND length(trim(text))>0 "+
-            "THEN length(CAST(text AS BLOB))+10 ELSE 0 END) AS bytes,max(transcribed=0) AS pending "+
+            "THEN length(CAST(text AS BLOB))+10 ELSE 0 END) AS bytes,max(transcribed=0 OR length(trim(text))=0 AND reason NOT IN ('signal','quiet','no_speech')) AS pending "+
             "FROM ("+ExportText.transcriptRows(kind)+")",m.optString("id"));
         if(speech.optLong("bytes")>0){
             JSONObject item=document(m,folder,kind,"",label,speech.optLong("bytes"),revision);

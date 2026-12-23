@@ -8,6 +8,8 @@ import java.nio.file.Files;
 import java.util.*;
 import org.json.JSONArray;
 import org.json.JSONObject;
+import org.jsoup.Jsoup;
+import org.jsoup.nodes.*;
 
 /** Picker formats and offline text extraction shared by meeting and project uploads. */
 final class MeetingFile {
@@ -29,6 +31,8 @@ final class MeetingFile {
         Map.entry("application/pdf","pdf"),
         Map.entry("text/plain","txt"),
         Map.entry("text/markdown","md"),
+        Map.entry("text/html","html"),
+        Map.entry("application/xhtml+xml","html"),
         Map.entry("text/x-markdown","md"),
         Map.entry("text/csv","csv"),
         Map.entry("text/comma-separated-values","csv"),
@@ -64,11 +68,29 @@ final class MeetingFile {
         int dot=name.lastIndexOf('.');
         String suffix=dot<0?"":name.substring(dot+1);
         if(suffix.equals("markdown"))return "md";
+        if(suffix.equals("htm")||suffix.equals("xhtml"))return "html";
         if(suffix.equals("jpeg"))return "jpg";
         if(TYPES.containsValue(suffix))return suffix;
         String type=mime==null?"":mime.split(";",2)[0].trim().toLowerCase(Locale.ROOT);
         if(TYPES.containsKey(type)&&(dot<0||!type.startsWith("text/")))return TYPES.get(type);
-        throw new IllegalArgumentException("Choose a PDF, DOCX, PPTX, XLSX, CSV, text, Markdown, JPEG, PNG or WebP file.");
+        throw new IllegalArgumentException("Choose a PDF, DOCX, PPTX, XLSX, CSV, HTML, text, Markdown, JPEG, PNG or WebP file.");
+    }
+
+    // Content providers may supply a MIME type without a filename suffix.
+    // Private copies have opaque names, so restore the validated import format.
+    static String savedName(JSONObject source){
+        String name=title(source.optString("title"));
+        String format=source.optString("kind");
+        try{
+            String original=new JSONObject(source.optString("detail","{}")).optString("format");
+            if(TYPES.containsValue(original))format=original;
+        }catch(org.json.JSONException ignored){ /* Earlier PDFs may have only their kind. */ }
+        if("text".equals(format))format="txt";
+        if(!TYPES.containsValue(format))return name;
+        try{
+            if(extension(name,null).equals(format))return name;
+        }catch(IllegalArgumentException ignored){ /* Append the original format below. */ }
+        return title(name+"."+format);
     }
 
     static long maxBytes(String kind,String title,String mime){
@@ -77,6 +99,10 @@ final class MeetingFile {
     }
 
     static JSONArray text(File file,boolean csv)throws IOException{
+        String text=decode(file);
+        return csv?rows(text):ChatInput.chunks(text,"document","Text file");
+    }
+    private static String decode(File file)throws IOException{
         if(file.length()>2_000_003)throw tooLong();
         byte[] data=Files.readAllBytes(file.toPath());
         Charset charset=StandardCharsets.UTF_8;
@@ -87,47 +113,140 @@ final class MeetingFile {
         if(text.startsWith("\uFEFF"))text=text.substring(1);
         if(text.length()>500_000)throw tooLong();
         if(J.normal(text).isEmpty()||text.indexOf('\0')>=0)throw new IllegalArgumentException("Choose a readable text file.");
-        return csv?rows(text):ChatInput.chunks(text,"document","Text file");
+        return text;
     }
 
     private static IllegalArgumentException tooLong(){
         return new IllegalArgumentException("Use up to 500,000 characters. Attach the relevant sections.");
     }
+    static String additionalText(String nativeText,String ocr){
+        if(nativeText.isBlank())return ocr;
+        String original=J.normal(nativeText);
+        StringJoiner extra=new StringJoiner("\n");
+        for(String line:ocr.split("\\R")){
+            String words=J.normal(line);
+            if(!words.isEmpty()&&!original.contains(words))extra.add(words);
+        }
+        return extra.toString();
+    }
 
-    // Keep each logical CSV record together, including line breaks inside a quoted field.
-    // Values are text only. No formulas, links or macros are evaluated.
+    // Parse a local document only. Do not load linked resources, inject HTML into the app or
+    // treat script data (e.g. hidden conversation branches) as part of a page.
+    static JSONArray html(File file)throws IOException{
+        String text=htmlText(decode(file));
+        if(text.isBlank())throw new IllegalArgumentException("No visible text found. For a chat use Text / chat files.");
+        return ChatInput.chunks(text,"document","HTML");
+    }
+    static String htmlText(String source){
+        if(source.length()>500_000)throw tooLong();
+        Document doc=Jsoup.parse(source);
+        doc.select("script,style,nav,aside,footer,form,button,iframe,object,svg,template,noscript,[hidden],[aria-hidden=true],[role=navigation]").remove();
+        for(Element e:doc.select("[style]")){
+            String css=e.attr("style").replaceAll("\\s","").toLowerCase(Locale.ROOT);
+            if(css.contains("display:none")||css.contains("visibility:hidden"))e.remove();
+        }
+        StringBuilder out=new StringBuilder();
+        markup(doc.body(),out,0);
+        if(out.length()>500_000)throw tooLong();
+        return out.toString().strip();
+    }
+    private static void newline(StringBuilder out){
+        if(out.length()>0&&out.charAt(out.length()-1)!='\n')out.append('\n');
+    }
+    private static void markup(Node node,StringBuilder out,int depth){
+        if(depth>100||out.length()>500_000)throw tooLong();
+        if(node instanceof TextNode t){
+            String txt=t.text().replaceAll("\\s+"," ");
+            if(!txt.isBlank()||out.length()>0&&out.charAt(out.length()-1)!='\n')out.append(txt);
+            return;
+        }
+        if(!(node instanceof Element e))return;
+        String tag=e.normalName();
+        if(e.isBlock()||tag.equals("br"))newline(out);
+        if(tag.matches("h[1-6]"))out.append("#".repeat(tag.charAt(1)-'0')).append(' ');
+        if(tag.equals("li"))out.append("- ");
+        if(tag.equals("blockquote"))out.append("> ");
+        if(tag.equals("pre"))out.append("~~~\n").append(e.wholeText()).append("\n~~~\n");
+        else if(tag.equals("tr")){
+            int count=0;
+            for(Element child:e.children()){
+                if(!child.is("td,th"))continue;
+                if(count++==0)out.append('|');
+                out.append(' ').append(tableValue(child.text())).append(" |");
+            }
+            if(count>0&&e.selectFirst("th")!=null)out.append("\n|").append(" --- |".repeat(count));
+        }else for(Node child:e.childNodes())markup(child,out,depth+1);
+        if(e.isBlock())newline(out);
+    }
+    private static String tableValue(String value){
+        return J.normal(value).replace("\\","\\\\").replace("|","\\|");
+    }
+
+    // Preserve CSV values as supplied, including leading zeroes, percentages and currency.
+    // A row number plus column letter identifies each field without guessing its data type.
+    private static char separator(String text){
+        int comma=0,tab=0,semi=0;
+        boolean quoted=false;
+        for(int i=0;i<text.length();i++){
+            char c=text.charAt(i);
+            if(c=='"')quoted=!quoted;
+            if(quoted)continue;
+            if(c=='\n'||c=='\r')break;
+            if(c==',')comma++;
+            if(c=='\t')tab++;
+            if(c==';')semi++;
+        }
+        return tab>comma&&tab>=semi?'\t':semi>comma?';':',';
+    }
     private static JSONArray rows(String text){
         JSONArray units=new JSONArray();
-        StringBuilder batch=new StringBuilder();
-        int start=0,row=1,first=1,last=0;
+        StringBuilder batch=new StringBuilder(),field=new StringBuilder();
+        List<String> cells=new ArrayList<>();
+        String header="";
+        char delimiter=separator(text);
+        int row=1,first=1,last=0,total=0;
         boolean quoted=false,fieldStart=true;
         for(int i=0;i<=text.length();i++){
             char c=i==text.length()?'\n':text.charAt(i);
             if(c=='"'&&(quoted||fieldStart)){
-                if(quoted&&i+1<text.length()&&text.charAt(i+1)=='"'){i++;continue;}
-                quoted=!quoted;
-            }
-            if(quoted)continue;
-            if(c!='\n'&&c!='\r'){
-                if(c!=' ')fieldStart=c==','||c==';'||c=='\t';
+                if(quoted&&i+1<text.length()&&text.charAt(i+1)=='"'){field.append(c);i++;continue;}
+                quoted=!quoted;fieldStart=false;
                 continue;
             }
-            String record=text.substring(start,i).strip();
-            if(!record.isEmpty()){
-                String label=row+" | ";
-                if(batch.length()>0&&batch.length()+1+label.length()+record.length()>1800){
+            if(quoted||c!=delimiter&&c!='\n'&&c!='\r'){
+                field.append(c);
+                if(c!=' ')fieldStart=false;
+                continue;
+            }
+            cells.add(tableValue(field.toString()));
+            if(cells.size()>16384)throw tooLong();
+            field.setLength(0);fieldStart=true;
+            if(c==delimiter)continue;
+            if(cells.size()>1||!cells.get(0).isEmpty()){
+                if(header.isEmpty()){
+                    StringBuilder h=new StringBuilder("| Row |");
+                    for(int j=0;j<cells.size();j++){
+                        h.append(' ').append(OfficeFiles.column(j+1));
+                        if(cells.get(j).length()<=64&&!cells.get(j).isBlank())h.append(" · ").append(cells.get(j));
+                        h.append(" |");
+                    }
+                    header=h+"\n|"+" --- |".repeat(cells.size()+1);
+                    if(header.length()>8000)throw tooLong();
+                }
+                String record="| "+row+" | "+String.join(" | ",cells)+" |";
+                if(batch.length()>0&&batch.length()+1+record.length()>1800){
                     appendRows(units,batch,first,last);
                     batch.setLength(0);
                 }
-                if(batch.length()==0)first=row;
-                else batch.append('\n');
+                if(batch.length()==0){first=row;batch.append(header);total+=header.length();}
                 last=row;
-                batch.append(label).append(record);
+                batch.append('\n').append(record);
+                total+=record.length();
+                if(total>2_000_000)throw tooLong();
             }
             if(c=='\r'&&i+1<text.length()&&text.charAt(i+1)=='\n')i++;
             row++;
-            fieldStart=true;
-            start=i+1;
+            cells.clear();
         }
         if(quoted)throw new IllegalArgumentException("An unfinished quoted field was found. Check the CSV and try again.");
         if(batch.length()>0)appendRows(units,batch,first,last);
@@ -136,7 +255,8 @@ final class MeetingFile {
 
     private static void appendRows(JSONArray units,StringBuilder text,int first,int last){
         String locator=first==last?"CSV row "+first:"CSV rows "+first+"–"+last;
-        for(JSONObject row:J.list(ChatInput.chunks(text.toString(),"document",locator)))units.put(row);
-        if(units.length()>1000)throw tooLong();
+        if(text.length()<=12000)units.put(J.obj("text",text.toString(),"role","document","locator",locator));
+        else for(JSONObject row:J.list(ChatInput.chunks(text.toString(),"document",locator)))units.put(row);
+        if(units.length()>ChatInput.MAX_UNITS)throw tooLong();
     }
 }

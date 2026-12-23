@@ -187,10 +187,13 @@ public final class MainActivity extends Activity {
                 JSONObject values=new JSONObject(raw);String op=values.optString("op");
                 if("start".equals(op)){runOnUiThread(()->start(id,values));return;}
                 if("choose".equals(op)){runOnUiThread(()->choose(id,values));return;}
-                if(Set.of("export_files","backup_library","restore_library","retranscribe").contains(op)){
+                if(Set.of("export_files","export_knowledge","backup_library","restore_library","retranscribe").contains(op)){
                     runOnUiThread(()->{
                         if(!inForeground()||importing||!pickerRequest.isEmpty()||transfers.busy()){
                             reply(id,null,new IllegalStateException("Return to The Quib and finish the current file operation first."));return;
+                        }
+                        if(op.equals("export_knowledge")&&!route.equals(destination(values.optString("project_id"),values.optString("meeting_id")))){
+                            reply(id,null,new IllegalStateException("Reopen this source to save it."));return;
                         }
                         if(!op.equals("retranscribe")){transfers.begin(id,op,values);return;}
                         String mid=values.optString("id","");
@@ -224,7 +227,7 @@ public final class MainActivity extends Activity {
                     runOnUiThread(()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));reply(id,J.obj(),null);}catch(ActivityNotFoundException e){reply(id,null,new IllegalStateException("No browser is available to open OpenAI."));}});return;
                 }
                 // Downloads can take minutes. Keep Stop and meeting updates off their queue.
-                ExecutorService executor="chat_link".equals(op)?app.files:queries;
+                ExecutorService executor=Set.of("chat_link","refresh_source").contains(op)?app.files:queries;
                 String requestRoute=route;
                 executor.submit(()->{
                     try {
@@ -260,8 +263,22 @@ public final class MainActivity extends Activity {
                             case "prepare_meeting" -> result=J.obj("meeting_id",
                                 store.prepareMeeting(values.getString("project_id"),J.text(values,"title",200,false)));
                             case "meeting" -> result=store.sessionView(values.optString("id"));
+                            case "context_review","context_enable" -> {
+                                String project=J.text(values,"project_id",32,true);
+                                if(!requestRoute.equals(destination(project,"")))throw new IllegalStateException("Reopen the project.");
+                                result=op.equals("context_review")?J.array(KnowledgeFiles.exceptions(store,project)):KnowledgeFiles.enable(store,values);
+                            }
+                            case "refresh_source" -> {
+                                String project=J.text(values,"project_id",32,true),meeting=values.optString("meeting_id");
+                                if(!requestRoute.equals(destination(project,meeting)))throw new IllegalStateException("Reopen this source.");
+                                result=KnowledgeFiles.refresh(store,values,message->progress(id,message));
+                            }
+                            case "edit_takeaway" -> result=store.editTakeaway(values);
+                            case "meeting_takeaways" -> result=store.takeaways(J.text(values,"meeting_id",32,true));
                             case "source" -> result=store.source(values.optString("id"));
                             case "older_transcript" -> result=J.array(store.transcriptPage(values.optString("meeting_id"),values.optInt("before")));
+                            case "older_questions" -> result=J.array(store.questionRows(values.optString("meeting_id"),values.optString("before"),values.optString("discussion_id")));
+                            case "suggestion_changes" -> result=J.array(store.suggestionChanges(values.optString("meeting_id"),values.optString("id")));
                             case "older_cards" -> result=J.array(store.visibleCards(values.optString("meeting_id"),values.optInt("offset")));
                             case "settings_save" -> {
                                 if(values.optBoolean("clear_key"))app.keys.set("");

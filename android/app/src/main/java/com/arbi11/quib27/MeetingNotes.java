@@ -8,6 +8,32 @@ final class MeetingNotes {
     private MeetingNotes() {}
     private static final long UNDO_MS=15_000;
 
+    // The mutable card records current status. The first accepted proposal is
+    // the immutable wording, citations and position the user originally saw.
+    // Limit old/restore event payloads to the fields needed for the timeline.
+    static JSONObject proposal(String raw) {
+        if(raw.isEmpty())return null;
+        try {
+            JSONObject event=new JSONObject(raw);
+            JSONArray citations=event.optJSONArray("citations");
+            if(citations==null||citations.length()<1||citations.length()>4)return null;
+            JSONArray refs=new JSONArray();
+            for(int i=0;i<citations.length();i++){
+                JSONObject cite=citations.getJSONObject(i);
+                refs.put(J.obj("id",J.text(cite,"id",120,true),"quote",J.text(cite,"quote",500,true)));
+            }
+            return J.obj("title",J.text(event,"title",160,true),"text",J.text(event,"text",900,true),
+                "status","resolved".equals(event.optString("status"))?"resolved":"open","citations",refs);
+        }catch(JSONException|IllegalArgumentException invalid){return null;}
+    }
+
+    static void original(JSONObject card) {
+        JSONObject first=proposal(card.optString("first_proposal",""));
+        card.remove("first_proposal");
+        if(first==null)return; // Older stores may have the card but no proposal.
+        for(String key:List.of("title","text","citations"))J.put(card,key,first.opt(key));
+    }
+
     // Discussion events use the question's UUID as their primary key. Both rows
     // are written in one transaction, so a retry can read the original suggestion.
     static JSONObject discussionEvent(JSONObject question,JSONObject card) {

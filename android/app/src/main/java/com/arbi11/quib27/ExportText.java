@@ -21,6 +21,44 @@ final class ExportText {
         out.write((data.toString(2)+"\n").getBytes(StandardCharsets.UTF_8));
     }
 
+    // Opt-in only. Explicit field lists deliberately exclude transcript,
+    // questions, file paths, device IDs and raw provider errors.
+    static void diagnostics(Store store,String mid,OutputStream output)throws Exception {
+        Writer writer=new BufferedWriter(new OutputStreamWriter(output,StandardCharsets.UTF_8));
+        JSONObject meeting=store.session(mid);
+        JSONObject state=TranscriptStore.state(store,mid);
+        String active=state.getString("primary");
+        if(!active.equals("corrected")&&!active.equals("original"))active="full_pass";
+        writer.write("{\"format\":1,\"primary\":\""+active+"\",\"duration_seconds\":"+meeting.getDouble("duration"));
+        writer.write(",\"original_clips\":");
+        writer.write(J.array(store.rows("SELECT e.ordinal,e.start,e.end,coalesce(nullif(g.reason,''),"+
+            "CASE WHEN r.next_retry_at>0 THEN 'retry_paused' WHEN o.reason='failed' AND e.transcribed=1 THEN 'exhausted' "+
+            "WHEN o.reason='empty' THEN (SELECT a.outcome FROM clip_attempts a WHERE a.evidence_id=e.id ORDER BY a.id DESC LIMIT 1) END,"+
+            "o.reason,CASE WHEN e.transcribed=0 THEN 'pending' WHEN length(trim(e.text))>0 THEN 'speech' ELSE 'unknown' END) AS outcome,"+
+            "coalesce(g.mark,'') AS mark,f.model AS correction FROM evidence e LEFT JOIN clip_outcomes o ON o.evidence_id=e.id "+
+            "LEFT JOIN clip_flags g ON g.evidence_id=e.id LEFT JOIN clip_fixes f ON f.evidence_id=e.id "+
+            "LEFT JOIN clip_retries r ON r.evidence_id=e.id WHERE e.meeting_id=? ORDER BY e.ordinal",mid)).toString());
+        writer.write(",\"automatic_attempts\":");
+        writer.write(J.array(store.rows("SELECT e.ordinal,a.at_ms,a.outcome,a.category,a.lead_ms,"+
+            "CASE WHEN a.retry_at>0 THEN a.retry_at END AS scheduled_ms FROM clip_attempts a "+
+            "JOIN evidence e ON e.id=a.evidence_id WHERE e.meeting_id=? ORDER BY a.id",mid)).toString());
+        writer.write(",\"answer_coverage\":[");
+        boolean comma=false;
+        try(android.database.Cursor rows=store.db().rawQuery("SELECT q.elapsed,c.snapshot FROM question_coverage c "+
+                "JOIN questions q ON q.id=c.question_id WHERE q.meeting_id=? AND q.status='done' ORDER BY q.created_at,q.rowid",
+                new String[]{mid})){
+            while(rows.moveToNext()){
+                JSONObject entry=new JSONObject(rows.getString(1));
+                J.put(entry,"asked_at_seconds",rows.getDouble(0));
+                if(comma)writer.write(",");
+                writer.write(entry.toString());
+                comma=true;
+            }
+        }
+        writer.write("]}\n");
+        writer.flush();
+    }
+
     // Keep imported text and answers literal even when opened in a Markdown viewer.
     // In particular, an image tag must not cause a remote image to be fetched.
     private String literal(String value){
@@ -60,14 +98,18 @@ final class ExportText {
     // when a formerly empty or failed clip now has an accepted correction.
     static String transcriptRows(String kind) {
         return switch(kind){
-            case "transcript" -> "SELECT e.ordinal,e.start,e.end,e.text,e.transcribed,v.model "+
-                "FROM current_evidence e LEFT JOIN transcript_state t ON t.meeting_id=e.meeting_id "+
+            case "transcript" -> "SELECT e.ordinal,e.start,e.end,e.text,e.transcribed,v.model,"+ClipQueue.REASON+" AS reason "+
+                "FROM current_evidence e LEFT JOIN clip_retries r ON r.evidence_id=e.id LEFT JOIN transcript_state t ON t.meeting_id=e.meeting_id "+
                 "LEFT JOIN transcript_versions v ON v.id=t.active AND v.meeting_id=e.meeting_id WHERE e.meeting_id=?";
-            case "original" -> "SELECT e.ordinal,e.start,CASE WHEN g.mark<>'' THEN '' ELSE e.text END AS text,e.transcribed "+
-                "FROM evidence e LEFT JOIN clip_flags g ON g.evidence_id=e.id WHERE e.meeting_id=?";
-            case "corrected" -> "SELECT e.ordinal,e.start,CASE WHEN g.mark<>'' THEN '' ELSE coalesce(f.text,e.text) END AS text,"+
-                "CASE WHEN f.evidence_id IS NULL THEN e.transcribed ELSE 1 END AS transcribed "+
-                "FROM evidence e LEFT JOIN clip_fixes f ON f.evidence_id=e.id LEFT JOIN clip_flags g ON g.evidence_id=e.id WHERE e.meeting_id=?";
+            case "original","corrected" -> {
+                boolean fixes=kind.equals("corrected");
+                yield "SELECT e.ordinal,e.start,e.end,CASE WHEN g.mark<>'' THEN '' ELSE "+(fixes?"coalesce(f.text,e.text)":"e.text")+" END AS text,"+
+                    (fixes?"CASE WHEN f.evidence_id IS NULL THEN e.transcribed ELSE 1 END":"e.transcribed")+" AS transcribed,"+
+                    "coalesce(nullif(g.mark,''),nullif(g.reason,''),CASE WHEN r.next_retry_at>0 THEN 'retrying' "+
+                    "WHEN o.reason='empty' THEN (SELECT a.outcome FROM clip_attempts a WHERE a.evidence_id=e.id ORDER BY a.id DESC LIMIT 1) END,o.reason,'') AS reason "+
+                    "FROM evidence e LEFT JOIN clip_flags g ON g.evidence_id=e.id LEFT JOIN clip_fixes f ON f.evidence_id=e.id "+
+                    "LEFT JOIN clip_outcomes o ON o.evidence_id=e.id LEFT JOIN clip_retries r ON r.evidence_id=e.id WHERE e.meeting_id=?";
+            }
             default -> throw new IllegalArgumentException("Unknown transcript.");
         };
     }
@@ -110,7 +152,22 @@ final class ExportText {
     void transcript(List<JSONObject> rows)throws IOException {
         for(JSONObject row:rows){
             String body=row.optInt("transcribed")==1?row.optString("text"):"[Not transcribed]";
-            if(!body.isBlank())block(stamp(row,row.optString("model")),body);
+            String why=row.optString("reason");
+            if((body.isBlank()||row.optInt("transcribed")==0)&&!why.isEmpty()){
+                String label=switch(why){
+                    case "signal" -> "No signal";
+                    case "quiet" -> "Likely silence";
+                    case "possible_speech" -> "Possible speech, no words returned";
+                    case "echo","low_input","unreliable" -> "Text held for review";
+                    case "no_speech" -> "Marked as no speech";
+                    case "short" -> "Clip too short";
+                    case "retrying" -> "Retry pending";
+                    case "exhausted" -> "Retries exhausted";
+                    case "failed" -> row.optInt("transcribed")==1?"Retries exhausted":"Transcription stopped";
+                    default -> "No words returned";
+                };
+                block(stamp(row,TranscriptStore.OPENAI),"["+label+"]");
+            }else if(!body.isBlank())block(stamp(row,row.optString("model")),body);
         }
     }
 
