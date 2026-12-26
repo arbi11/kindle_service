@@ -6,6 +6,7 @@ import java.util.concurrent.*;
 public final class QuibApp extends Application {
     Store store;
     DriveSync drive;
+    CodexSync codex;
     KeyStore keys;
     SharedImports shares;
     final java.util.concurrent.atomic.AtomicReference<String> enhancing=new java.util.concurrent.atomic.AtomicReference<>("");
@@ -15,6 +16,7 @@ public final class QuibApp extends Application {
         keys=new KeyStore(this);
         store=new Store(this);
         store.recover();
+        codex=new CodexSync(this);
         drive=new DriveSync(this);
         drive.resume();
         shares=new SharedImports(this);

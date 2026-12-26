@@ -66,6 +66,8 @@ header .plain{font-size:13px}
  background:none;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:10px 0
 }
 .source-row>svg{color:var(--muted)}
+.file-kind.codex-kind{background:var(--soft);color:var(--accent);font-size:9px;letter-spacing:0}
+#codex-summary{margin:4px 0 9px}
 .source-row .meta,.source-row .source-alert{display:block;overflow-wrap:anywhere}
 .files-bar{display:grid;align-items:center;gap:8px;font-size:14px;padding-bottom:10px;border-bottom:1px solid var(--line)}
 .file-actions{display:grid;grid-template-columns:1fr 1.12fr;gap:8px}

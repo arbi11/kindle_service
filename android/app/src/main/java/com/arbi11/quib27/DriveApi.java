@@ -220,6 +220,71 @@ final class DriveApi {
         return files.optJSONObject(0);
     }
 
+    // A per-file grant cannot be used to enumerate an arbitrary desktop-created tree.
+    // Provision just one Quib-owned file under the exact, already mirrored project.
+    record Feed(String file,String nonce,String hash,long size){}
+    private static final String FEED_FIELDS=FIELDS+",size,sha256Checksum";
+    private void checkCodexProject(String pid,String folder,String title)throws IOException{
+        if(root.isEmpty()||title==null||title.isBlank()||pid.isEmpty())throw conflict();
+        JSONObject p=meta(folder);
+        String mark=digest(FOLDER+"\n"+id(root)+"\np"+pid);
+        if(!folder.equals(verify(p,FOLDER,root,mark))||!title.equals(p.optString("name")))throw conflict();
+    }
+    Feed codexFeed(String pid,String folder,String title,String previous)throws IOException{
+        checkCodexProject(pid,folder,title);
+        return codexFile(folder,previous,CodexFeed.NAME,digest("quib.codex.feed.v1\n"+id(folder)+"\n"+pid),
+                nonce->CodexFeed.template(title,folder,nonce));
+    }
+    Feed codexProjects(String previous)throws IOException{
+        if(root.isEmpty())throw conflict();
+        verifyRoot(meta(root));
+        return codexFile(root,previous,CodexFeed.INDEX,digest(CodexFeed.INDEX_SCHEMA+"\n"+id(root)),
+                nonce->CodexFeed.projectTemplate(root,nonce));
+    }
+    private Feed codexFile(String folder,String previous,String name,String mark,java.util.function.Function<String,String> template)throws IOException{
+        JSONObject row=previous.isEmpty()?discover(mark):null;
+        if(previous.isEmpty()&&row==null){
+            // Never adopt or overwrite a visible same-name file without the private marker.
+            String q="'"+id(folder)+"' in parents and trashed=false and name='"+name+"'";
+            JSONObject page=get(FILES+"?spaces=drive&corpora=user&pageSize=2&q="+URLEncoder.encode(q,"UTF-8")+
+                "&fields=nextPageToken,incompleteSearch,files(id)");
+            if(page.optBoolean("incompleteSearch")||page.optJSONArray("files")==null||
+                page.optJSONArray("files").length()!=0||!page.optString("nextPageToken").isEmpty())throw conflict();
+            String nonce=J.id(),boundary="quib_"+J.id();
+            JSONObject properties=J.obj(MARK,mark,LOCATION,digest(folder),"quibCodexNonce",nonce);
+            JSONObject changes=J.obj("name",name,"mimeType",JSON_FILE,"parents",new JSONArray().put(folder),"appProperties",properties);
+            String upload="--"+boundary+"\r\nContent-Type: "+JSON+"\r\n\r\n"+changes+
+                    "\r\n--"+boundary+"\r\nContent-Type: "+JSON+"\r\n\r\n"+
+                    template.apply(nonce)+"\r\n--"+boundary+"--\r\n";
+            row=http.send("POST","/upload"+FILES+"?uploadType=multipart&fields="+FEED_FIELDS,
+                    "multipart/related; boundary="+boundary,upload.getBytes(UTF_8));
+            if(!nonce.equals(row.optJSONObject("appProperties")==null?"":row.optJSONObject("appProperties").optString("quibCodexNonce")))throw conflict();
+        }else{
+            String file=previous.isEmpty()?id(row.optString("id")):id(previous);
+            row=get(FILES+"/"+file+"?fields="+FEED_FIELDS);
+            if(!file.equals(row.optString("id")))throw conflict();
+        }
+        String file=verify(row,JSON_FILE,folder,mark);
+        String nonce=row.optJSONObject("appProperties").optString("quibCodexNonce");
+        String hash=row.optString("sha256Checksum");
+        long size=row.optLong("size",-1);
+        if(!name.equals(row.optString("name"))||!nonce.matches("[a-f0-9]{32}")||
+                !hash.matches("[0-9a-f]{64}")||size<1||size>CodexFeed.MAX_BYTES)throw conflict();
+        return new Feed(file,nonce,hash,size);
+    }
+    byte[] codexBytes(Feed feed)throws IOException{
+        if(feed.size()<1||feed.size()>CodexFeed.MAX_BYTES)throw conflict();
+        Object raw=get(FILES+"/"+id(feed.file())+"?alt=media").opt("raw");
+        if(!(raw instanceof byte[] bytes)||bytes.length!=feed.size())throw conflict();
+        try{
+            byte[] sha=MessageDigest.getInstance("SHA-256").digest(bytes);
+            StringBuilder hex=new StringBuilder(64);
+            for(byte b:sha)hex.append(Integer.toHexString(256+(b&255)),1,3);
+            if(!feed.hash().contentEquals(hex))throw conflict();
+        }catch(NoSuchAlgorithmException impossible){throw new AssertionError(impossible);}
+        return bytes;
+    }
+
     private JSONObject get(String path)throws IOException{return http.send("GET",path,null,null);}
     private static String id(String value)throws Failure{
         if(value==null||!value.matches("[a-zA-Z0-9_-]{1,256}"))throw conflict();
@@ -265,6 +330,13 @@ final class DriveApi {
                 case 429 -> "Drive is limiting requests. Try again shortly.";
                 default -> "Google Drive could not finish syncing. Try again later.";
             });
+            if(path.endsWith("?alt=media")){
+                try(InputStream in=connection.getInputStream()){
+                    byte[] bytes=in.readNBytes(CodexFeed.MAX_BYTES+1);
+                    if(bytes.length>CodexFeed.MAX_BYTES)throw conflict();
+                    return J.obj("raw",bytes);
+                }
+            }
             return read(connection.getInputStream());
         }catch(Failure known){throw known;}
         catch(IOException|JSONException unavailable){

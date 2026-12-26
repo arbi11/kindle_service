@@ -49,6 +49,8 @@
             android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/export_paths" />
         </provider>
+        <service android:name=".CodexJob" android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="true" />
         <service android:name=".DriveJob" android:permission="android.permission.BIND_JOB_SERVICE"
             android:exported="true" />
         <service android:name=".MarkdownJob" android:permission="android.permission.BIND_JOB_SERVICE"

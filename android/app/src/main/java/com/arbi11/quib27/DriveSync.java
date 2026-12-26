@@ -37,6 +37,7 @@ final class DriveSync {
     }
 
     void refresh(boolean force){
+        app.codex.refresh(force);
         if(!DriveAuth.connected(app))return;
         long ticket=epoch.get();
         worker.execute(()->{
@@ -57,6 +58,7 @@ final class DriveSync {
         DriveAuth.disconnect(app);
         epoch.incrementAndGet();
         paused=false;issue="";
+        app.codex.disconnect();
         DriveJob.cancel(app);
         worker.execute(()->{
             failures=0;retryAt=0;
@@ -134,6 +136,7 @@ final class DriveSync {
                 try{
                     store.db().execSQL(DriveQueue.TURN,new Object[]{key,generation});
                     mirror.push(api,key);
+                    if(key.startsWith("p"))app.codex.refresh(false);
                     if(active.getAsBoolean())store.db().execSQL(DriveQueue.ACK,new Object[]{key,generation});
                 }catch(DriveApi.MeetingExcluded ignored){
                     // Opt-out or deletion already cleared its queue. Never pause other meetings
@@ -166,6 +169,7 @@ final class DriveSync {
         JSONObject counts=store.one("SELECT count(*) AS pending,count(nullif(blocked,'')) AS blocked,"+
             "coalesce(max(blocked),'') AS issue FROM drive_pending");
         J.put(counts,"connected",true);
+        J.put(counts,"codex_issue",app.codex.issue());
         J.put(counts,"updated",mirror().lastSync());
         if(!issue.isEmpty())J.put(counts,"issue",issue);
         return counts;

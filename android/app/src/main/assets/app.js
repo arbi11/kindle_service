@@ -417,7 +417,7 @@ async function beginShared(projectId,id=incoming.id,current=route){
  if(route===current&&incoming?.id===id){incoming=value;renderShared();}
 }
 window.checkIncoming=async()=>{const value=await api('home');if(value.share_error)notice(value.share_error,true);};
-function projectForm(p={}){return `<form id="project-form"><input type="hidden" name="id" value="${esc(p.id||'')}"><div class="field"><label for="project-title">Project name</label><input id="project-title" name="title" maxlength="160" required value="${esc(p.title||'')}" placeholder="For example, TVS"></div><div class="field"><label for="project-brief">Your role and goals</label><textarea id="project-brief" name="brief" maxlength="10000" rows="5" placeholder="My name is… I’m working on… During meetings I want help understanding…">${esc(p.brief||'')}</textarea></div><div class="field web-pref">
+function projectForm(p={}){return `<form id="project-form"><input type="hidden" name="id" value="${esc(p.id||'')}"><div class="field"><label for="project-title">Project name</label><input id="project-title" name="title" maxlength="160" required value="${esc(p.title||'')}" placeholder="For example, Launch plan"></div><div class="field"><label for="project-brief">Your role and goals</label><textarea id="project-brief" name="brief" maxlength="10000" rows="5" placeholder="My name is… I’m working on… During meetings I want help understanding…">${esc(p.brief||'')}</textarea></div><div class="field web-pref">
  <label for="web-mode">${icon('globe',16)} Web search</label>
  <div class="picker"><select name="web_mode" id="web-mode" aria-describedby="web-help">
   ${option('ask','On request',p.web_mode||'ask')}${option('off','Off',p.web_mode)}
@@ -433,11 +433,12 @@ function contextFile(c,showOrigin=false,scopeLabel=""){
  const summary=d.pages?`${d.pages} page${d.pages===1?'':'s'}`:d.messages?`${d.messages} messages`:'';
  const origins=showOrigin?c.meetings?.map(m=>m.title).join(' · '):'';
  const locator=origins||c.first_locator||(d.passages?`${d.passages} passage${d.passages===1?'':'s'}`:'');
- const provider=d.format?.startsWith('claude-')?'Claude':d.import_method==='share_link'?'ChatGPT':'';
- const imported=c.created_at?new Date(c.created_at).toLocaleDateString():'';
+ const provider=d.import_method==='codex_drive'?'Codex':d.format?.startsWith('claude-')?'Claude':d.import_method==='share_link'?'ChatGPT':'';
+ const date=d.import_method==='codex_drive'?d.codex_updated_at:c.created_at;
+ const imported=date?new Date(date).toLocaleDateString():'';
  const meta=[provider,summary,scopeLabel,showOrigin?locator:d.last_locator||locator,d.messages?'':d.coverage,imported,markdownLabel(c)].filter(Boolean).join(' · ');
- const warning=d.warning&&d.warning!==routineOcrNote?`<span class="source-alert">${esc(d.warning)}</span>`:'';
- const info=`<span class="file-kind">${esc(type.toUpperCase())}</span>
+ const warning=d.import_method!=='codex_drive'&&d.warning&&d.warning!==routineOcrNote?`<span class="source-alert">${esc(d.warning)}</span>`:'';
+ const info=`<span class="file-kind${d.import_method==='codex_drive'?' codex-kind':''}">${d.import_method==='codex_drive'?'CODEX':esc(type.toUpperCase())}</span>
   <span class="file-info"><strong dir="auto">${esc(c.title)}</strong><span class="meta">${esc(meta)}</span>${warning}</span>`;
  return c.first_id?`<button type="button" class="source-row" data-scope="${esc(c.scope)}" aria-haspopup="dialog" data-file="${esc(c.first_id)}">${info}${icon('next',15)}</button>`:
   `<div class="source-row">${info}</div>`;
@@ -556,12 +557,37 @@ async function finishPicker(key,r,known=new Set()){
   notice('');
  }else toast(added.length===1?'Added.':'Added '+added.length+' files.');
 }
+function codexSummary(page){
+ const note=page?.codex?.message||'';
+ return note?'Codex · '+note:'';
+}
+async function refreshCodex(page){
+ if(!page?.codex||!('revision' in page.codex)||page!==project||loading)return;
+ const key=route;
+ const state=await api('codex_status',{title:page.project.title});
+ if(page!==project||key!==route||loading)return;
+ page.codex=state;
+ const text=$('#codex-summary');
+ if(text){text.textContent=codexSummary(page);text.hidden=!text.textContent;}
+ if(state.revision==null||page.codex_revision===state.revision)return;
+ const next=await api('project',{id:page.project.id});
+ if(page!==project||key!==route||loading)return;
+ const rows=$('#context-rows'),count=$('#context-count');
+ if(!rows||!count)return;
+ page.contexts=next.contexts;
+ page.codex_revision=next.codex_revision;
+ rows.innerHTML=contextRows(page);
+ count.textContent=page.contexts.length+' file'+(page.contexts.length===1?'':'s');
+}
+function contextRows(page){
+ return page.contexts.length?page.contexts.map(c=>contextFile(c,true)).join(''):'<p class="meta empty-context">No files yet.</p>';
+}
 function projectPage(){
  const count=project.contexts.length;
  return `<div class="start-actions">
  <button data-new-meeting>${icon('mic')}Start listening</button>
  <button class="secondary" data-choose="recording" aria-label="Import a recording">${icon('upload',17)}Import</button></div>
- <details id="context-details"><summary>${icon('clip',17)}Project context<span>${count} file${count===1?'':'s'}</span>${icon('next',14)}</summary><div class="context-content"><button class="plain" data-kb="review">Review meeting access</button>${project.contexts.length?project.contexts.map(c=>contextFile(c,true)).join(''):'<p class="meta empty-context">No files yet.</p>'}<div class="actions"><button class="secondary" data-choose="attachment">Add files</button><button class="secondary" data-choose="conversation">Text / chat files</button></div><p class="meta">For a Claude export, choose the ZIP or conversations.json in Text / chat files.</p><details class="paste-notes" id="paste-details"><summary>Paste text</summary><form id="paste-form"><div class="field"><label class="sr" for="chat-paste">Text</label><textarea id="chat-paste" name="text" maxlength="1000000" required placeholder="Paste notes, a transcript or a conversation…"></textarea></div><button class="secondary wide" type="submit">Add text</button></form></details><form id="link-form"><div class="field"><label for="chat-link">ChatGPT or Claude share link</label><input id="chat-link" name="url" type="url" placeholder="Paste a public share link…" maxlength="2000" required></div><button class="secondary wide" type="submit">Add conversation</button></form></div></details>
+ <details id="context-details"><summary>${icon('clip',17)}Project context<span id="context-count">${count} file${count===1?'':'s'}</span>${icon('next',14)}</summary><div class="context-content"><button class="plain" data-kb="review">Review meeting access</button><p class="meta" role="status" id="codex-summary" ${codexSummary(project)?'':'hidden'}>${esc(codexSummary(project))}</p><div id="context-rows">${contextRows(project)}</div><div class="actions"><button class="secondary" data-choose="attachment">Add files</button><button class="secondary" data-choose="conversation">Text / chat files</button></div><p class="meta">For a Claude export, choose the ZIP or conversations.json in Text / chat files.</p><details class="paste-notes" id="paste-details"><summary>Paste text</summary><form id="paste-form"><div class="field"><label class="sr" for="chat-paste">Text</label><textarea id="chat-paste" name="text" maxlength="1000000" required placeholder="Paste notes, a transcript or a conversation…"></textarea></div><button class="secondary wide" type="submit">Add text</button></form></details><form id="link-form"><div class="field"><label for="chat-link">ChatGPT or Claude share link</label><input id="chat-link" name="url" type="url" placeholder="Paste a public share link…" maxlength="2000" required></div><button class="secondary wide" type="submit">Add conversation</button></form></div></details>
  <section id="meeting-history" aria-label="Meetings">${meetingHistory()}</section>`;
 }
 
@@ -892,9 +918,9 @@ function driveSettings(d){
  return `<div class="row"><h2 id="drive-heading">Google Drive</h2>
   <span class="meta">${d.connected?'Connected':'Optional'}</span></div>
   <p class="meta">${d.connected?'Syncing to':'Choose the private folder'} <strong>My Drive → meeting notes</strong>.
-   Sync is on by default for existing and new meetings. Turn it off for any meeting in its ⋯ menu. Transcript saves speech and Assistant.json saves private suggestions, questions and replies. Folders follow name changes. Audio stays out of Drive.</p>
+   Sync is on by default for existing and new meetings. Turn it off for any meeting in its ⋯ menu. Transcript saves speech and Assistant.json saves private suggestions, questions and replies. Folders follow name changes. Audio stays out of Drive. Matching Codex sessions from your PC are added to Project context and can be used by the assistant.</p>
   ${d.connected?`<div role="status" class="meta">${esc(status.filter(Boolean).join(' · ')||'Ready to sync')}
-   ${d.issue?`<div class="inline-error">${esc(d.issue)}</div>`:''}</div>
+   ${d.issue?`<div class="inline-error">${esc(d.issue)}</div>`:''}${d.codex_issue?`<div class="meta">${esc(d.codex_issue)}</div>`:''}</div>
    <div class="usage-actions">
     <button class="plain" data-drive="retry">Sync now</button>
     <button class="plain" data-drive="connect">Reconnect</button>
@@ -1591,7 +1617,7 @@ async function poll(){
   else if(route.startsWith('#project/')||route==='#meetings'){
    const page=route==='#meetings'?allMeetings:project;
    if(page?.sessions.some(processingMeeting))await historyPage(false);
-   if(route.startsWith('#project/')&&page===project)await refreshProjectMarkdown(page);
+   if(route.startsWith('#project/')&&page===project){await refreshCodex(page);await refreshProjectMarkdown(page);}
   }
   else if(route==='#settings'){
    await refreshDrive();

@@ -96,12 +96,7 @@ final class MarkdownMigration {
         if(changed&&last+units.length()>1_000_000)throw new IOException("Too many passage revisions.");
         if(fallback)J.put(detail,"markdown_saved_text",true);else detail.remove("markdown_saved_text");
         MarkdownDocument.metadata(item,detail,last,changed);
-        List<String> bodies=new ArrayList<>(units.length()+1);
-        bodies.add(MarkdownDocument.header(item));
-        for(JSONObject unit:J.list(units)){
-            checkRunning();
-            bodies.add(MarkdownDocument.section(unit.optString("locator"),unit.optString("role"),unit.optString("text")));
-        }
+        List<String> bodies=render(item,units);
         // Do all expensive reading, OCR and rendering before taking a writer lock. Publish atomically.
         synchronized(store){
             SQLiteDatabase db=store.db();
@@ -112,14 +107,7 @@ final class MarkdownMigration {
                         id,project,item.optString("markdown"),item.optString("active_from")).isEmpty())return;
                 int first=changed?last+1:item.optInt("active_from",1);
                 if(changed)append(db,project,id,last,units);
-                db.delete("file_markdown","source_id=?",new String[]{id});
-                try(SQLiteStatement add=db.compileStatement("INSERT INTO file_markdown(source_id,ordinal,body) VALUES(?,?,?)")){
-                    add.bindString(1,id);
-                    for(int i=0;i<bodies.size();i++){
-                        checkRunning();
-                        add.bindLong(2,i);add.bindString(3,bodies.get(i));add.execute();
-                    }
-                }
+                replaceCache(db,id,bodies);
                 store.update("sources",J.obj("markdown",fallback?"saved_text":"ready","active_from",first,
                     "markdown_attempts",0,"detail",detail.toString()),"id=? AND project_id=?",id,project);
                 KnowledgeIndex.reindex(db,id);
@@ -129,6 +117,25 @@ final class MarkdownMigration {
         }
     }
 
+    static List<String> render(JSONObject item,JSONArray units){
+        List<String> bodies=new ArrayList<>(units.length()+1);
+        bodies.add(MarkdownDocument.header(item));
+        for(JSONObject unit:J.list(units)){
+            checkRunning();
+            bodies.add(MarkdownDocument.section(unit.optString("locator"),unit.optString("role"),unit.optString("text")));
+        }
+        return bodies;
+    }
+    static void replaceCache(SQLiteDatabase db,String id,List<String> bodies){
+        db.delete("file_markdown","source_id=?",new String[]{id});
+        try(SQLiteStatement add=db.compileStatement("INSERT INTO file_markdown(source_id,ordinal,body) VALUES(?,?,?)")){
+            add.bindString(1,id);
+            for(int i=0;i<bodies.size();i++){
+                checkRunning();
+                add.bindLong(2,i);add.bindString(3,bodies.get(i));add.execute();
+            }
+        }
+    }
     static boolean same(List<JSONObject> saved,JSONArray units){
         if(saved.size()!=units.length())return false;
         for(int i=0;i<saved.size();i++){
@@ -146,7 +153,7 @@ final class MarkdownMigration {
         }
         return true;
     }
-    private static void append(SQLiteDatabase db,String project,String id,int last,JSONArray units){
+    static void append(SQLiteDatabase db,String project,String id,int last,JSONArray units){
         try(SQLiteStatement add=db.compileStatement("INSERT INTO evidence(id,project_id,context_id,ordinal,locator,role,text,"+
                 "transcribed,reviewed) VALUES(?,?,?,?,?,?,?,1,1)")){
             add.bindString(2,project);add.bindString(3,id);

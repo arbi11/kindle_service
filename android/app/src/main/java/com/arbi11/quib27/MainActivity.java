@@ -62,7 +62,7 @@ public final class MainActivity extends Activity {
             if(!initial&&web!=null)web.evaluateJavascript("location.hash="+JSONObject.quote(route),null);
         }catch(Exception e){incomingError=app.keys.redact(e);if(!initial&&web!=null)web.evaluateJavascript("window.checkIncoming?.()",null);}
     }
-    @Override protected void onResume(){super.onResume();visible=true;app.drive.checkLabels();}
+    @Override protected void onResume(){super.onResume();visible=true;app.drive.checkLabels();app.codex.refresh(false);}
     @Override protected void onPause(){visible=false;if(web!=null)web.evaluateJavascript("window.pauseEvidence?.()",null);super.onPause();}
     @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);transfers.save(out);out.putString("picker_request",pickerRequest);out.putString("picker_kind",pickerKind);out.putString("picker_project",pickerProject);out.putString("picker_meeting",pickerMeeting);out.putString("route",route);out.putString("start_request",startRequest);if(startValues!=null)out.putString("start_values",startValues.toString());}
     @Override protected void onDestroy(){queries.shutdown();if(web!=null){web.removeJavascriptInterface("NativeHost");web.destroy();web=null;}super.onDestroy();}
@@ -198,11 +198,11 @@ public final class MainActivity extends Activity {
         new AlertDialog.Builder(this)
             .setTitle(disconnect?"Disconnect Google Drive?":"Sync meetings to Drive?")
             .setMessage(disconnect?
-                "This stops future uploads. A request already sent may finish. Existing folders and documents stay in Drive.":
+                "This stops future uploads and Codex imports. Existing Drive files and imported context stay in place.":
                 "Choose the private meeting notes folder in My Drive. The Quib syncs project names. Existing and new meetings sync by default. To exclude a meeting, turn off Sync to Google Drive in its ⋯ menu before connecting.\n\n"+
                 "For each included meeting, Drive gets the meeting name and two files. "+
                 "Transcript is a Google Doc of meeting speech. Assistant.json contains private suggestions, your questions and replies. These may quote sensitive information.\n\n"+
-                "Sync can replace edits to these files. Audio and attachments stay out of this sync.")
+                "Connected projects also import matching Codex conversations from the PC. These become project context and can be used by the assistant. Audio and attachments stay out of this sync.")
             .setPositiveButton(disconnect?"Disconnect":"Choose folder",(dialog,which)->{
                 if(!inForeground()||!route.equals("#settings")){reply(id,J.obj("cancelled",true),null);return;}
                 try{
@@ -299,7 +299,21 @@ public final class MainActivity extends Activity {
                                 app.keys.setEleven(values.optBoolean("clear_key")?"":J.text(values,"key",6000,true));
                                 result=J.obj("present",app.keys.elevenPresent());
                             }
-                            case "project" -> result=store.projectView(values.optString("id"));
+                            case "project" -> {
+                                long revision=app.codex.revision();
+                                JSONObject page=store.projectView(values.optString("id"));
+                                String title=page.optJSONObject("project").optString("title");
+                                if(DriveAuth.connected(app)){
+                                    app.codex.refresh(false);
+                                    J.put(page,"codex",app.codex.status(title));
+                                    J.put(page,"codex_revision",revision);
+                                }
+                                result=page;
+                            }
+                            case "codex_status" -> {
+                                app.codex.refresh(false);
+                                result=app.codex.status(values.optString("title"));
+                            }
                             case "meeting_history" -> result=store.meetingHistory(values.optString("project_id"),values.optString("before_id"),values.optLong("before_start"));
                             case "meeting_rename" -> {
                                 if(!route.equals("#meeting/"+values.optString("meeting_id")))throw new IllegalStateException("Reopen this meeting to rename it.");

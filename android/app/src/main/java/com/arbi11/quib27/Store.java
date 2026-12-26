@@ -438,12 +438,16 @@ final class Store extends SQLiteOpenHelper {
             return id;
         }finally{database.endTransaction();}
     }
-    synchronized String addSource(String projectId,String kind,String title,String url,String file,JSONArray units,JSONObject detail) {
-        project(projectId);
-        if(units==null||units.length()<1||units.length()>10000)throw new IllegalArgumentException("Use a source with 1–10,000 readable passages.");
+    static String passageDigest(JSONArray units){
         String digest;
         try{byte[] bytes=MessageDigest.getInstance("SHA-256").digest(units.toString().getBytes(StandardCharsets.UTF_8));StringBuilder b=new StringBuilder();for(byte v:bytes)b.append(String.format(Locale.ROOT,"%02x",v&255));digest=b.toString();}
         catch(Exception e){throw new IllegalStateException(e);}
+        return digest;
+    }
+    synchronized String addSource(String projectId,String kind,String title,String url,String file,JSONArray units,JSONObject detail) {
+        project(projectId);
+        if(units==null||units.length()<1||units.length()>10000)throw new IllegalArgumentException("Use a source with 1–10,000 readable passages.");
+        String digest=passageDigest(units);
         String passages=digest;
         boolean document=!file.isEmpty()&&!"chat".equals(kind);
         if(document){
